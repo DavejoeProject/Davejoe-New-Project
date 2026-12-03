@@ -22,6 +22,8 @@ import { AccountsDashboard } from './components/accounts/AccountsDashboard';
 import { AttendanceRegister } from './components/attendance/AttendanceRegister';
 import { ClientPortalDashboard } from './components/client-portal/ClientPortalDashboard';
 import { ClientInvitationAcceptPage } from './components/client-portal/ClientInvitationAcceptPage';
+import { ClientPortalEntryPage } from './components/client-portal/ClientPortalEntryPage';
+import { ClientPortalRouteGuard } from './components/client-portal/ClientPortalRouteGuard';
 import { useAuth } from './hooks/useAuth';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAUpdateToast } from './components/pwa/PWAUpdateToast';
@@ -121,7 +123,7 @@ const RootRedirect: React.FC = () => {
       return <Navigate to="/social-media" replace />;
     }
     if (currentRoleKey === 'client_partner') {
-      return <Navigate to="/client" replace />;
+      return <Navigate to="/client-portal/dashboard" replace />;
     }
     return <Navigate to="/access-denied" replace />;
   }
@@ -139,22 +141,49 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/access-denied" element={<AccessDenied />} />
 
-          {/* Secure Client / Project Partner Invitation Onboarding & Portal */}
+          {/* Dedicated Client / Project Partner Portal Entry & Session-Isolated Dashboard */}
+          <Route path="/client-portal" element={<ClientPortalEntryPage />} />
+          <Route
+            path="/client-portal/dashboard"
+            element={
+              <ClientPortalRouteGuard>
+                <ClientPortalDashboard />
+              </ClientPortalRouteGuard>
+            }
+          />
+          <Route
+            path="/client-portal/projects/:projectId"
+            element={
+              <ClientPortalRouteGuard>
+                <ClientPortalDashboard />
+              </ClientPortalRouteGuard>
+            }
+          />
+          <Route
+            path="/client-portal/*"
+            element={
+              <ClientPortalRouteGuard>
+                <ClientPortalDashboard />
+              </ClientPortalRouteGuard>
+            }
+          />
+
+          {/* Backward-Compatible Client Portal & Invitation Routes */}
           <Route path="/client/invite/:token" element={<ClientInvitationAcceptPage />} />
           <Route
             path="/client"
             element={
-              <ProtectedRoute allowedRoles={['client_partner', 'management', 'executive_director']}>
+              <ClientPortalRouteGuard>
                 <ClientPortalDashboard />
-              </ProtectedRoute>
+              </ClientPortalRouteGuard>
             }
           />
           <Route
             path="/client/*"
             element={
-              <ProtectedRoute allowedRoles={['client_partner', 'management', 'executive_director']}>
+              <ClientPortalRouteGuard>
                 <ClientPortalDashboard />
-              </ProtectedRoute>
+              </ClientPortalRouteGuard>
             }
           />
 

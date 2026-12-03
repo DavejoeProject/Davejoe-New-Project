@@ -1,0 +1,553 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  resolveClientDashboardProfile,
+  canContactViewProjectFinancials,
+} from '../src/lib/clientDesignation';
+import {
+  ALLOWED_CLIENT_PREWORK_DECISIONS,
+  isAllowedClientPreworkDecision,
+  sanitizeClientPortalError,
+} from '../src/lib/portalSecurity';
+import {
+  CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE,
+  normalizeClientEmail,
+} from '../src/services/clientPortalAccessService';
+import type { ClientProjectAccess } from '../src/services/clientPortalService';
+import type { EffectiveAuthorityEvaluation } from '../src/services/corporateAuthorityService';
+
+interface TestResult {
+  suite: string;
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+const results: TestResult[] = [];
+
+function assert(suite: string, name: string, condition: boolean, detail: string) {
+  results.push({ suite, name, passed: Boolean(condition), detail });
+}
+
+function readRepoFile(relPath: string): string {
+  return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+}
+
+function makeAccess(overrides: Partial<ClientProjectAccess> = {}): ClientProjectAccess {
+  return {
+    id: 'cpa-1',
+    client_id: 'client-1',
+    client_contact_id: 'contact-1',
+    project_id: 'proj-1',
+    user_id: 'user-1',
+    party_role: 'local_representative',
+    authority_level: 2,
+    is_authorized_signatory: false,
+    can_view_commercial: false,
+    can_approve_quotations: false,
+    can_approve_specifications: false,
+    can_approve_variations: false,
+    can_acknowledge_completions: false,
+    can_approve_payments: false,
+    can_view_financials: false,
+    hide_subcontract_pricing: true,
+    can_submit_requests_complaints: true,
+    is_active: true,
+    granted_at: '2026-11-26T00:00:00Z',
+    revoked_at: null,
+    contact: {
+      id: 'contact-1',
+      client_id: 'client-1',
+      user_id: 'user-1',
+      full_name: 'Adaeze Okonkwo',
+      email: 'adaeze@clientcorp.ng',
+      designation: 'Project Representative',
+      party_role: 'local_representative',
+      is_primary: false,
+      is_authorized_signatory: false,
+      authority_level: 2,
+      can_delegate_authority: false,
+      corporate_portfolio_access: false,
+      is_active: true,
+      created_at: '2026-11-25T00:00:00Z',
+    },
+    client: {
+      id: 'client-1',
+      name: 'Client Corp Ltd',
+      company_name: 'Client Corp Ltd',
+      account_type: 'corporate',
+      portal_enabled: true,
+    },
+    ...overrides,
+  };
+}
+
+// ============================================================================
+// SUITE 1: Dedicated /client-portal Entry & Login Page Button (Part 1)
+// ============================================================================
+const loginPageSrc = readRepoFile('src/components/LoginPage.tsx');
+const accessPanelSrc = readRepoFile('src/components/client-portal/ClientPortalAccessPanel.tsx');
+const entryPageSrc = readRepoFile('src/components/client-portal/ClientPortalEntryPage.tsx');
+const accessServiceSrc = readRepoFile('src/services/clientPortalAccessService.ts');
+const appSrc = readRepoFile('src/App.tsx');
+
+assert(
+  '1. Dedicated Client Portal Access',
+  'Top-right CLIENT PORTAL button on /login keeping staff LoginForm intact',
+  loginPageSrc.includes('CLIENT PORTAL') &&
+    loginPageSrc.includes('<LoginForm />') &&
+    loginPageSrc.includes('#18b892'),
+  'LoginPage includes bold #18b892 CLIENT PORTAL button and preserves existing staff LoginForm'
+);
+
+assert(
+  '1. Dedicated Client Portal Access',
+  'Access interface has exact required heading, subtitle, and button copy',
+  accessPanelSrc.includes('Access Your Project') &&
+    accessPanelSrc.includes(
+      'Enter the email address registered with Davejoe Interiors to access your project portal.'
+    ) &&
+    accessPanelSrc.includes('Access Project'),
+  'ClientPortalAccessPanel renders exact required heading, subtitle, and Access Project button'
+);
+
+assert(
+  '1. Dedicated Client Portal Access',
+  'Email normalization + OTP verification without auto-creating accounts',
+  normalizeClientEmail('  Client.Name@Example.COM  ') === 'client.name@example.com' &&
+    accessServiceSrc.includes('shouldCreateUser: false') &&
+    accessServiceSrc.includes('check_client_portal_access_eligibility') &&
+    accessServiceSrc.includes('verifyOtp'),
+  'Email is normalized, eligibility RPC checked first, and signInWithOtp uses shouldCreateUser: false'
+);
+
+// ============================================================================
+// SUITE 2: Unknown / Inactive / Staff Email Rejection & Non-Enumeration (Part 1)
+// ============================================================================
+const sectionCSql = readRepoFile(
+  'supabase/migrations/20261203000001_v3_r1a_section_c_client_portal_access.sql'
+);
+
+assert(
+  '2. Unknown & Inactive Client Rejection',
+  'Generic non-enumerating message does not reveal whether an email exists',
+  CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('if this email address is registered') &&
+    !CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('not found') &&
+    !CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('does not exist'),
+  'Generic verification message prevents email enumeration'
+);
+
+assert(
+  '2. Unknown & Inactive Client Rejection',
+  'Eligibility RPC requires active profile, active contact, portal_enabled, active project access, and excludes internal staff',
+  sectionCSql.includes("pr.status = 'active'") &&
+    sectionCSql.includes('cc.is_active = true') &&
+    sectionCSql.includes('COALESCE(c.portal_enabled, true) = true') &&
+    sectionCSql.includes('cpa.is_active = true') &&
+    sectionCSql.includes('cpa.revoked_at IS NULL') &&
+    sectionCSql.includes('NOT public.auth_is_internal_staff(u.id)'),
+  'SQL eligibility RPC rejects unknown, inactive, suspended, disabled-portal, revoked, and staff emails'
+);
+
+// ============================================================================
+// SUITE 3: Designation-to-Dashboard Mapping & Read-Only Enforcement (Part 2)
+// ============================================================================
+const principalProfile = resolveClientDashboardProfile(
+  makeAccess({
+    party_role: 'owner',
+    authority_level: 5,
+    is_authorized_signatory: true,
+    can_view_commercial: true,
+    can_approve_quotations: true,
+    can_approve_specifications: true,
+    can_approve_variations: true,
+    can_acknowledge_completions: true,
+    can_approve_payments: true,
+    can_view_financials: true,
+    contact: {
+      ...makeAccess().contact!,
+      designation: 'Managing Director',
+      party_role: 'owner',
+      authority_level: 5,
+      is_authorized_signatory: true,
+      corporate_portfolio_access: true,
+    },
+  }),
+  null,
+  2
+);
+
+const financeProfile = resolveClientDashboardProfile(
+  makeAccess({
+    party_role: 'quantity_surveyor',
+    authority_level: 3,
+    can_view_commercial: true,
+    can_approve_quotations: true,
+    can_view_financials: true,
+    can_approve_specifications: false,
+    can_acknowledge_completions: false,
+    contact: {
+      ...makeAccess().contact!,
+      designation: 'Senior Quantity Surveyor',
+      party_role: 'quantity_surveyor',
+      authority_level: 3,
+    },
+  }),
+  null,
+  1
+);
+
+const siteRepProfile = resolveClientDashboardProfile(
+  makeAccess({
+    party_role: 'project_manager',
+    authority_level: 2,
+    can_view_commercial: false,
+    can_view_financials: false,
+    can_approve_specifications: true,
+    can_acknowledge_completions: true,
+    can_approve_quotations: false,
+    can_approve_variations: false,
+    contact: {
+      ...makeAccess().contact!,
+      designation: 'Site Project Representative',
+      party_role: 'project_manager',
+      authority_level: 2,
+    },
+  }),
+  null,
+  1
+);
+
+const observerProfile = resolveClientDashboardProfile(
+  makeAccess({
+    party_role: 'local_representative',
+    authority_level: 1,
+    can_view_commercial: false,
+    can_view_financials: false,
+    can_approve_quotations: false,
+    can_approve_specifications: false,
+    can_approve_variations: false,
+    can_acknowledge_completions: false,
+    can_approve_payments: false,
+    can_submit_requests_complaints: false,
+    contact: {
+      ...makeAccess().contact!,
+      designation: 'Observer',
+      party_role: 'local_representative',
+      authority_level: 1,
+    },
+  }),
+  null,
+  1
+);
+
+assert(
+  '3. Designation-to-Dashboard Mapping',
+  'Distinct dashboard profiles resolved from existing client_contacts + client_project_access flags',
+  principalProfile.key === 'principal_signatory' &&
+    financeProfile.key === 'commercial_finance' &&
+    siteRepProfile.key === 'project_representative' &&
+    observerProfile.key === 'project_observer',
+  `Resolved profiles: ${principalProfile.key}, ${financeProfile.key}, ${siteRepProfile.key}, ${observerProfile.key}`
+);
+
+assert(
+  '3. Designation-to-Dashboard Mapping',
+  'Commercial tab hidden for contacts without can_view_commercial; portfolio shown only for multi-project/portfolio contacts',
+  principalProfile.visibleSections.includes('quotations') &&
+    principalProfile.visibleSections.includes('portfolio') &&
+    !siteRepProfile.visibleSections.includes('quotations') &&
+    !siteRepProfile.visibleSections.includes('portfolio'),
+  'Quotations and Portfolio navigation tabs adapt strictly to existing authority flags'
+);
+
+assert(
+  '3. Designation-to-Dashboard Mapping',
+  'Read-only observer has zero write/approval/submission capabilities',
+  observerProfile.capabilities.isReadOnly === true &&
+    observerProfile.capabilities.canApproveQuotations === false &&
+    observerProfile.capabilities.canApproveSpecifications === false &&
+    observerProfile.capabilities.canDecidePrework === false &&
+    observerProfile.capabilities.canAcknowledgeCompletions === false &&
+    observerProfile.capabilities.canApproveVariations === false &&
+    observerProfile.capabilities.canSubmitRequestsComplaints === false &&
+    observerProfile.capabilities.canRespondDamage === false,
+  'Read-only observer is locked out of all approval, pre-work, damage response, and ticket submission controls'
+);
+
+// ============================================================================
+// SUITE 4: Active Delegation vs Expired/Revoked Delegation (Parts 2 & 3)
+// ============================================================================
+const delegatedAuthEval: EffectiveAuthorityEvaluation = {
+  authorityLevel: 2,
+  isAuthorizedSignatory: false,
+  corporatePortfolioAccess: false,
+  canDelegateAuthority: false,
+  currency: 'NGN',
+  canApproveQuotations: false,
+  quotationLimit: null,
+  canApproveSpecifications: true,
+  canApproveVariations: true,
+  variationLimit: 500_000,
+  canAcknowledgeCompletions: true,
+  canApprovePayments: false,
+  paymentLimit: null,
+  activeDelegationsReceived: [
+    {
+      id: 'del-1',
+      client_id: 'client-1',
+      project_id: 'proj-1',
+      delegator_contact_id: 'contact-boss',
+      delegate_contact_id: 'contact-1',
+      delegated_authorities: {
+        can_approve_specifications: true,
+        can_approve_variations: true,
+        can_acknowledge_completions: true,
+      },
+      max_approval_limit: 500_000,
+      starts_at: '2026-12-01T00:00:00Z',
+      ends_at: '2026-12-31T23:59:59Z',
+      status: 'active',
+      created_at: '2026-12-01T00:00:00Z',
+    },
+  ],
+};
+
+const delegatedProfile = resolveClientDashboardProfile(
+  makeAccess({
+    can_approve_specifications: false,
+    can_approve_variations: false,
+    can_acknowledge_completions: false,
+    can_submit_requests_complaints: true,
+  }),
+  delegatedAuthEval,
+  1
+);
+
+const phase2AuthSql = readRepoFile(
+  'supabase/migrations/20261125000003_phase2_m1_corporate_authority_portfolios.sql'
+);
+
+assert(
+  '4. Delegations & Revoked Access',
+  'Active time-bounded delegation elevates effective spec, prework, completion, and variation authority within cap',
+  delegatedProfile.capabilities.hasActiveDelegations === true &&
+    delegatedProfile.capabilities.canApproveSpecifications === true &&
+    delegatedProfile.capabilities.canDecidePrework === true &&
+    delegatedProfile.capabilities.canAcknowledgeCompletions === true &&
+    delegatedProfile.capabilities.canApproveVariations === true &&
+    delegatedProfile.capabilities.variationLimit === 500_000,
+  'Delegated authorities and ₦500,000 variation cap are honored accurately'
+);
+
+assert(
+  '4. Delegations & Revoked Access',
+  'Database RLS helper enforces active, non-revoked, time-bounded delegations (rejecting expired/revoked)',
+  phase2AuthSql.includes("d.status = 'active'") &&
+    phase2AuthSql.includes('d.revoked_at IS NULL') &&
+    phase2AuthSql.includes('now() BETWEEN d.starts_at AND d.ends_at') &&
+    phase2AuthSql.includes('delegate_cc.is_active = true') &&
+    phase2AuthSql.includes('delegator_cc.is_active = true'),
+  'auth_client_has_project_access & auth_client_can_approve_amount reject expired, revoked, or inactive delegations'
+);
+
+// ============================================================================
+// SUITE 5: Pre-Work Decision Workflow Integrity (Part 4)
+// ============================================================================
+const portalServiceSrc = readRepoFile('src/services/clientPortalService.ts');
+const dashboardSrc = readRepoFile('src/components/client-portal/ClientPortalDashboard.tsx');
+const restoreSql = readRepoFile(
+  'supabase/migrations/20261126000002_v3_r1a_minimal_restore.sql'
+);
+
+const preworkFnMatch = portalServiceSrc.match(
+  /static async recordClientPreworkDecision[\s\S]*?static async togglePreworkClearance/
+);
+const preworkFnBody = preworkFnMatch ? preworkFnMatch[0] : '';
+
+assert(
+  '5. Client Pre-Work Decision Workflow',
+  'recordClientPreworkDecision never mutates clearance_to_proceed or sends spoofed decider identity',
+  preworkFnBody.length > 0 &&
+    !preworkFnBody.includes('payload.clearance_to_proceed') &&
+    !preworkFnBody.includes('client_decided_by:') &&
+    !preworkFnBody.includes('client_decided_by_name:') &&
+    preworkFnBody.includes(".eq('client_decision', 'pending')") &&
+    preworkFnBody.includes(".eq('clearance_to_proceed', false)"),
+  'Client pre-work update payload contains only client_decision & notes; actor derived from auth.uid() by DB trigger'
+);
+
+assert(
+  '5. Client Pre-Work Decision Workflow',
+  'Allowed decision validator rejects pending or invalid values',
+  ALLOWED_CLIENT_PREWORK_DECISIONS.length === 4 &&
+    isAllowedClientPreworkDecision('proceed_after_correction') &&
+    isAllowedClientPreworkDecision('hold_work') &&
+    !isAllowedClientPreworkDecision('pending') &&
+    !isAllowedClientPreworkDecision('qc_approved'),
+  'Only the 4 valid client pre-work decisions are permitted'
+);
+
+assert(
+  '5. Client Pre-Work Decision Workflow',
+  'RLS policy and BEFORE UPDATE trigger both prevent clients from altering finalized/cleared inspections or clearance_to_proceed',
+  restoreSql.includes('NEW.clearance_to_proceed IS DISTINCT FROM OLD.clearance_to_proceed') &&
+    restoreSql.includes("IF OLD.client_decision <> 'pending'") &&
+    sectionCSql.includes("AND client_decision = 'pending'") &&
+    sectionCSql.includes('AND COALESCE(clearance_to_proceed, false) = false'),
+  'Both RLS and trigger guard protect clearance_to_proceed and finalized records'
+);
+
+assert(
+  '5. Client Pre-Work Decision Workflow',
+  'UI clearly distinguishes Technical QC Clearance from Client Instruction',
+  dashboardSrc.includes('Technical QC: Cleared') &&
+    dashboardSrc.includes('Technical QC: Pending') &&
+    dashboardSrc.includes('Client responses do not replace Davejoe Technical Inspection / QC clearance.'),
+  'UI separates Technical QC clearance status from Client Instruction status'
+);
+
+// ============================================================================
+// SUITE 6: Progress, Weekly Summaries, Subcontract Pricing & Service Hardening (Parts 5 & 7)
+// ============================================================================
+const corpServiceSrc = readRepoFile('src/services/corporateAuthorityService.ts');
+
+assert(
+  '6. Financial & Subcontract Protection',
+  'canContactViewProjectFinancials fails closed for non-financial contacts and subcontract models with hide_subcontract_pricing=true',
+  canContactViewProjectFinancials({ can_view_financials: false, hide_subcontract_pricing: false }, 'direct_residential') === false &&
+    canContactViewProjectFinancials({ can_view_financials: true, hide_subcontract_pricing: true }, 'main_contractor_subcontract') === false &&
+    canContactViewProjectFinancials({ can_view_financials: true, hide_subcontract_pricing: true }, 'multi_party_commercial') === false &&
+    canContactViewProjectFinancials({ can_view_financials: true, hide_subcontract_pricing: false }, 'main_contractor_subcontract') === true &&
+    canContactViewProjectFinancials({ can_view_financials: true, hide_subcontract_pricing: true }, 'direct_corporate') === true,
+  'Subcontract pricing and financial totals are properly masked across delivery models'
+);
+
+assert(
+  '6. Financial & Subcontract Protection',
+  'ClientPortalService & CorporateAuthorityService contain ZERO unsafe projects(*) or weekly_summaries(*) client fallbacks',
+  !portalServiceSrc.includes('project:projects(*)') &&
+    !portalServiceSrc.includes('fallbackProj') &&
+    !portalServiceSrc.includes('fallbackSummaries') &&
+    !corpServiceSrc.includes('can_view_financials: true'),
+  'Unsafe SELECT * fallbacks removed; services fail closed to DB-boundary RPCs'
+);
+
+assert(
+  '6. Financial & Subcontract Protection',
+  'get_client_authorized_projects uses explicit allowlist (zero p.* or to_jsonb) and get_client_weekly_summaries restricts drafts & strips financials',
+  restoreSql.includes('CREATE FUNCTION public.get_client_authorized_projects') &&
+    !restoreSql.includes('to_jsonb(d)') &&
+    restoreSql.includes("ws.status = 'released'") &&
+    restoreSql.includes("- 'subcontract_value'") &&
+    restoreSql.includes("- 'contract_value'"),
+  'Database RPCs enforce explicit project column allowlist and weekly summary release/financial stripping'
+);
+
+assert(
+  '6. Financial & Subcontract Protection',
+  'ClientPortalService excludes internal_notes from client_requests_complaints projection',
+  portalServiceSrc.includes('clientRequestsColumns') &&
+    !portalServiceSrc
+      .slice(portalServiceSrc.indexOf('clientRequestsColumns'), portalServiceSrc.indexOf('clientVariationsColumns'))
+      .includes('internal_notes'),
+  'Client ticket query omits internal_notes at projection boundary'
+);
+
+// ============================================================================
+// SUITE 7: Error Sanitization & Confidential Protection (Parts 6 & 7)
+// ============================================================================
+const leakedPgErr = sanitizeClientPortalError(
+  new Error('PGRST204: column "internal_cost" of relation "projects" violates row-level security policy')
+);
+const safeDomainErr = sanitizeClientPortalError(
+  new Error('Approval denied: this variation amount exceeds your authorized variation approval limit.')
+);
+
+assert(
+  '7. Error Sanitization & Confidentiality',
+  'Raw Postgres/PostgREST errors are sanitized while safe domain limit guidance is preserved',
+  !leakedPgErr.includes('PGRST204') &&
+    !leakedPgErr.includes('relation') &&
+    safeDomainErr.includes('exceeds your authorized variation approval limit'),
+  'Raw DB internals stripped; safe authority-limit messages preserved'
+);
+
+assert(
+  '7. Error Sanitization & Confidentiality',
+  'Confidential worker disclosures & complaints enforce universal subject_user_id exclusion',
+  restoreSql.includes('AND (subject_user_id IS NULL OR subject_user_id <> auth.uid())'),
+  'Universal subject_user_id exclusion verified in SQL policies'
+);
+
+// ============================================================================
+// SUITE 8: Routing, Cross-Client URL Guard & Session Isolation (Parts 3 & 8)
+// ============================================================================
+const routeGuardSrc = readRepoFile('src/components/client-portal/ClientPortalRouteGuard.tsx');
+const authCtxSrc = readRepoFile('src/context/AuthContext.tsx');
+const invitePageSrc = readRepoFile('src/components/client-portal/ClientInvitationAcceptPage.tsx');
+
+assert(
+  '8. Routing & Session Isolation',
+  'Permanent /client-portal, /client-portal/dashboard, and /client-portal/projects/:projectId routes registered with ClientPortalRouteGuard',
+  appSrc.includes('path="/client-portal"') &&
+    appSrc.includes('path="/client-portal/dashboard"') &&
+    appSrc.includes('path="/client-portal/projects/:projectId"') &&
+    appSrc.includes('<ClientPortalRouteGuard>') &&
+    invitePageSrc.includes("navigate('/client-portal/dashboard'"),
+  'Dedicated client portal routes and guarded dashboard routes configured'
+);
+
+assert(
+  '8. Routing & Session Isolation',
+  'Staff sessions NEVER auto-grant client portal access (no isLeadershipPreview bypass)',
+  !dashboardSrc.includes('isLeadershipPreview') &&
+    !appSrc.includes("allowedRoles={['client_partner', 'management', 'executive_director']}") &&
+    routeGuardSrc.includes('resolved.isInternalStaff') &&
+    entryPageSrc.includes('Staff Session Active') &&
+    authCtxSrc.includes("if (pathname.startsWith('/client-portal') || pathname.startsWith('/client'))"),
+  'Staff sessions strictly isolated from client portal dashboard across App, AuthContext, RouteGuard, EntryPage, and Dashboard'
+);
+
+assert(
+  '8. Routing & Session Isolation',
+  'Direct URL project spoofing blocked cleanly without querying unauthorized project',
+  dashboardSrc.includes('setUnauthorizedProjectBlocked(true)') &&
+    dashboardSrc.includes("match(/^\\/client(?:-portal)?\\/projects\\/([^/?#]+)/)"),
+  'Spoofed project UUIDs in /client-portal/projects/:projectId are blocked before bundle loading'
+);
+
+assert(
+  '8. Routing & Session Isolation',
+  'Logout clears client portal state cleanly and returns to /client-portal',
+  dashboardSrc.includes('handleClientSignOut') &&
+    dashboardSrc.includes('setAccessRecords([])') &&
+    dashboardSrc.includes('setBundle(null)') &&
+    dashboardSrc.includes("navigate('/client-portal', { replace: true })"),
+  'Client sign-out clears in-memory project state before redirecting to /client-portal'
+);
+
+// ============================================================================
+// SUMMARY OUTPUT
+// ============================================================================
+let failed = 0;
+console.log('\n=====================================================================');
+console.log('DAVEJOE INTERIORS OMS V3.0 — SECTION C CLIENT PORTAL VERIFICATION');
+console.log('=====================================================================\n');
+
+for (const r of results) {
+  const icon = r.passed ? 'PASS' : 'FAIL';
+  if (!r.passed) failed += 1;
+  console.log(`[${icon}] [${r.suite}] ${r.name}`);
+  if (!r.passed) {
+    console.log(`       Detail: ${r.detail}`);
+  }
+}
+
+console.log('\n---------------------------------------------------------------------');
+console.log(`Total checks: ${results.length} | Passed: ${results.length - failed} | Failed: ${failed}`);
+console.log('---------------------------------------------------------------------\n');
+
+if (failed > 0) {
+  process.exit(1);
+}

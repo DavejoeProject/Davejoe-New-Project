@@ -1,5 +1,10 @@
 import { supabase } from '../lib/supabase';
 import { AuditLogger } from '../lib/audit';
+import {
+  canContactViewProjectFinancials,
+  isAllowedClientPreworkDecision,
+  sanitizeClientPortalError,
+} from '../lib/portalSecurity';
 
 // ==============================================================================
 // TYPES & CONSTANTS — DAVEJOE CLIENT EXPERIENCE & PROJECT PARTNER PORTAL (PHASE 1)
@@ -1146,37 +1151,57 @@ export class ClientPortalService {
       supabase
         .from('client_project_access')
         .select(
-          '*, client:clients(*), contact:client_contacts!client_project_access_client_contact_id_fkey(*), project:projects(*)'
+          'id, client_id, client_contact_id, project_id, user_id, party_role, access_scope, authority_level, is_authorized_signatory, can_view_commercial, can_approve_quotations, can_approve_specifications, can_approve_variations, can_acknowledge_completions, can_approve_payments, can_view_financials, hide_subcontract_pricing, can_submit_requests_complaints, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active, granted_at, revoked_at, client:clients(id, name, company_name, account_type, portal_enabled, contact_person, email, phone), contact:client_contacts!client_project_access_client_contact_id_fkey(id, client_id, user_id, full_name, email, phone, designation, party_role, is_primary, is_authorized_signatory, authority_level, can_delegate_authority, corporate_portfolio_access, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active)'
         )
-        .eq('user_id', userId)
         .eq('is_active', true)
         .is('revoked_at', null)
         .order('granted_at', { ascending: false }),
       supabase.rpc('get_client_authorized_projects', { p_project_id: null }),
     ]);
 
-    if (accessRes.error) throw new Error(accessRes.error.message);
-
-    // Prefer DB-boundary masked project records from get_client_authorized_projects when available
-    const maskedById = new Map<string, Record<string, any>>();
-    if (!maskedProjectsRes.error && Array.isArray(maskedProjectsRes.data)) {
-      for (const item of maskedProjectsRes.data as Record<string, any>[]) {
-        if (item?.id) maskedById.set(String(item.id), item);
-      }
+    if (accessRes.error) {
+      throw new Error(
+        sanitizeClientPortalError(
+          accessRes.error,
+          'Unable to verify your authorized project access.'
+        )
+      );
     }
 
-    const records = ((accessRes.data || []) as unknown as Array<ClientProjectAccess & { project?: Record<string, any> | null }>)
-      .filter((r) => Boolean(r.project) || maskedById.has(r.project_id))
+    if (maskedProjectsRes.error || !Array.isArray(maskedProjectsRes.data)) {
+      throw new Error(
+        sanitizeClientPortalError(
+          maskedProjectsRes.error,
+          'Authorized project data is temporarily unavailable. Please try again later.'
+        )
+      );
+    }
+
+    // Strictly rely on DB-boundary allowlisted project records from get_client_authorized_projects
+    const maskedById = new Map<string, Record<string, any>>();
+    for (const item of maskedProjectsRes.data as Record<string, any>[]) {
+      if (item?.id) maskedById.set(String(item.id), item);
+    }
+
+    const records = ((accessRes.data || []) as unknown as ClientProjectAccess[])
+      .filter((r) => {
+        const matchesUser = r.user_id === userId || r.contact?.user_id === userId;
+        const contactActive = r.contact ? r.contact.is_active !== false : false;
+        const portalEnabled = r.client ? r.client.portal_enabled !== false : false;
+        return (
+          matchesUser &&
+          r.is_active &&
+          !r.revoked_at &&
+          contactActive &&
+          portalEnabled &&
+          maskedById.has(r.project_id)
+        );
+      })
       .map((r) => {
-        const dbMasked = maskedById.get(r.project_id);
-        const rawProject = dbMasked || r.project;
-        if (!rawProject) return { ...r, project: undefined };
-        const summary = normalizeProjectSummary(rawProject);
-        // Defense-in-depth mirror if remote DB has not yet applied Release 1A migration
-        const isSubcontractModel =
-          summary.project_delivery_model === 'main_contractor_subcontract' ||
-          summary.project_delivery_model === 'multi_party_commercial';
-        if (!r.can_view_financials || (isSubcontractModel && r.hide_subcontract_pricing)) {
+        const dbMasked = maskedById.get(r.project_id)!;
+        const summary = normalizeProjectSummary(dbMasked);
+        // Defense-in-depth mirror of DB-boundary financial & subcontract masking
+        if (!canContactViewProjectFinancials(r, summary.project_delivery_model)) {
           summary.contract_value = null;
           summary.budget_amount = null;
         }
@@ -1203,6 +1228,14 @@ export class ClientPortalService {
     const isClientView = Boolean(options?.isClientView);
     const access = options?.access;
 
+    const clientRequestsColumns = isClientView
+      ? 'id, reference_no, project_id, client_id, record_kind, category, priority, subject, description, is_confidential_management, subject_user_id, subject_person_name, attachments, submitted_by_user_id, submitted_by_contact_id, submitted_by_name, status, assigned_to_name, resolution_summary, resolved_by_name, resolved_at, created_at, updated_at'
+      : '*';
+
+    const clientVariationsColumns = isClientView
+      ? 'id, variation_ref, project_id, work_package_id, source_damage_incident_id, source_request_id, title, rework_classification, original_spec_summary, revised_spec_summary, scope_and_quantity_notes, is_chargeable, estimated_cost, currency, time_impact_days, contract_variation_type, workflow_stage, requested_by_name, client_decided_by, client_decided_by_name, client_decided_at, client_decision_notes, revised_instruction_notes, verified_at, reconciled_amount, reconciled_at, is_subcontract_confidential, created_at, updated_at'
+      : '*';
+
     const [
       projectRes,
       maskedProjectRes,
@@ -1216,7 +1249,7 @@ export class ClientPortalService {
       variationsRes,
       requestsRes,
       summariesRpcRes,
-      summariesFallbackRes,
+      summariesStaffRes,
       photosRes,
     ] = await Promise.all([
       isClientView
@@ -1225,18 +1258,24 @@ export class ClientPortalService {
       isClientView
         ? supabase.rpc('get_client_authorized_projects', { p_project_id: projectId })
         : Promise.resolve({ data: null, error: null }),
-      supabase.from('project_work_packages').select('*').eq('project_id', projectId).order('sort_order', { ascending: true }),
+      supabase
+        .from('project_work_packages')
+        .select('*')
+        .eq('project_id', projectId)
+        .order('sort_order', { ascending: true }),
       supabase
         .from('project_specifications')
         .select('*')
         .eq('project_id', projectId)
         .order('spec_code', { ascending: true })
         .order('version_number', { ascending: false }),
-      supabase
-        .from('client_quotations_contracts')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('created_at', { ascending: false }),
+      isClientView && access && access.can_view_commercial === false
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from('client_quotations_contracts')
+            .select('*')
+            .eq('project_id', projectId)
+            .order('created_at', { ascending: false }),
       supabase
         .from('prework_surface_inspections')
         .select('*')
@@ -1259,12 +1298,12 @@ export class ClientPortalService {
         .order('discovered_date', { ascending: false }),
       supabase
         .from('project_variations')
-        .select('*')
+        .select(clientVariationsColumns)
         .eq('project_id', projectId)
         .order('created_at', { ascending: false }),
       supabase
         .from('client_requests_complaints')
-        .select('*')
+        .select(clientRequestsColumns)
         .eq('project_id', projectId)
         .order('created_at', { ascending: false }),
       isClientView
@@ -1290,38 +1329,45 @@ export class ClientPortalService {
 
     let rawProjectData: Record<string, any> | null = null;
     if (isClientView) {
-      if (!maskedProjectRes.error && Array.isArray(maskedProjectRes.data) && maskedProjectRes.data.length > 0) {
-        rawProjectData = maskedProjectRes.data[0] as Record<string, any>;
-      } else {
-        // Graceful fallback if Release 1A migration has not been applied to remote Supabase yet
-        const fallbackProj = await supabase.from('projects').select('*').eq('id', projectId).single();
-        if (fallbackProj.error) throw new Error(fallbackProj.error.message);
-        rawProjectData = fallbackProj.data as Record<string, any>;
+      // Fail closed: clients MUST receive allowlisted project fields from get_client_authorized_projects
+      if (
+        maskedProjectRes.error ||
+        !Array.isArray(maskedProjectRes.data) ||
+        maskedProjectRes.data.length === 0
+      ) {
+        throw new Error('You do not have active authorized access to this project.');
       }
+      rawProjectData = maskedProjectRes.data[0] as Record<string, any>;
     } else {
-      if (projectRes.error) throw new Error(projectRes.error.message);
+      if (projectRes.error) {
+        throw new Error(sanitizeClientPortalError(projectRes.error, 'Unable to load project details.'));
+      }
       rawProjectData = projectRes.data as Record<string, any>;
     }
 
     const project = normalizeProjectSummary(rawProjectData);
+    const canViewFinancials =
+      !isClientView || canContactViewProjectFinancials(access, project.project_delivery_model);
+
+    if (isClientView && !canViewFinancials) {
+      project.contract_value = null;
+      project.budget_amount = null;
+    }
+
     let quotations = (quotesRes.data || []) as ClientQuotationContract[];
-    let variations = (variationsRes.data || []) as ProjectVariation[];
+    let variations = (variationsRes.data || []) as unknown as ProjectVariation[];
     let specifications = (specsRes.data || []) as ProjectSpecification[];
     let summaries: ClientWeeklySummary[] = [];
 
     if (isClientView) {
+      // Fail closed: clients MUST receive weekly summaries from get_client_weekly_summaries RPC
       if (!summariesRpcRes.error && Array.isArray(summariesRpcRes.data)) {
         summaries = summariesRpcRes.data as ClientWeeklySummary[];
       } else {
-        const fallbackSummaries = await supabase
-          .from('client_weekly_summaries')
-          .select('*')
-          .eq('project_id', projectId)
-          .order('week_end_date', { ascending: false });
-        summaries = (fallbackSummaries.data || []) as ClientWeeklySummary[];
+        summaries = [];
       }
     } else {
-      summaries = (summariesFallbackRes.data || []) as ClientWeeklySummary[];
+      summaries = (summariesStaffRes.data || []) as ClientWeeklySummary[];
     }
 
     // Resolve signed URLs for client-visible completion photos linked via area_completion_id
@@ -1382,9 +1428,15 @@ export class ClientPortalService {
       if (hideSubcontract) {
         variations = variations.filter((v) => !v.is_subcontract_confidential);
       }
+      if (!canViewFinancials) {
+        variations = variations.map((v) => ({
+          ...v,
+          estimated_cost: 0,
+          reconciled_amount: null,
+        }));
+      }
     }
 
-    const canViewFinancials = !isClientView || Boolean(access?.can_view_financials);
     const acceptedContractsTotal = quotations
       .filter((q) => q.status === 'accepted')
       .reduce((sum, q) => sum + Number(q.total_amount || 0), 0);
@@ -1409,7 +1461,7 @@ export class ClientPortalService {
       areaCompletions: (completionsRes.data || []) as ProjectAreaCompletion[],
       damageIncidents: (damageRes.data || []) as SubsequentDamageIncident[],
       variations,
-      requestsComplaints: (requestsRes.data || []) as ClientRequestComplaint[],
+      requestsComplaints: (requestsRes.data || []) as unknown as ClientRequestComplaint[],
       weeklySummaries: summaries,
       verifiedPhotos,
       financialSummary: {
@@ -1868,37 +1920,65 @@ export class ClientPortalService {
     return data as PreworkSurfaceInspection;
   }
 
+  /**
+   * Records an authorized client's pre-work surface decision.
+   *
+   * Security & workflow invariants (Part 4):
+   *  - NEVER sets or alters `clearance_to_proceed` or `clearance_notes` (those
+   *    remain exclusively Technical Inspection / QC fields).
+   *  - Actor identity (`client_decided_by`, `client_decided_by_name`,
+   *    `client_decided_at`) is derived authoritatively server-side from
+   *    `auth.uid()` by `trg_guard_client_prework_update()`.
+   *  - Only pending, unreleased-for-work (`clearance_to_proceed = false`)
+   *    inspections may be decided by clients.
+   */
   static async recordClientPreworkDecision(params: {
     inspectionId: string;
     decision: PreworkSurfaceInspection['client_decision'];
     notes?: string;
-    userId: string;
-    deciderName: string;
+    userId?: string;
+    deciderName?: string;
   }): Promise<void> {
-    const clearance =
-      params.decision === 'proceed_with_noted_limitations' ? true : params.decision === 'hold_work' ? false : undefined;
+    if (!isAllowedClientPreworkDecision(params.decision)) {
+      throw new Error('Please select a valid client pre-work decision.');
+    }
 
     const payload: Record<string, unknown> = {
       client_decision: params.decision,
       client_decision_notes: params.notes?.trim() || null,
-      client_decided_by: params.userId,
-      client_decided_by_name: params.deciderName,
-      client_decided_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
     };
-    if (clearance !== undefined) {
-      payload.clearance_to_proceed = clearance;
+
+    const { data, error } = await supabase
+      .from('prework_surface_inspections')
+      .update(payload)
+      .eq('id', params.inspectionId)
+      .eq('client_visible', true)
+      .eq('client_decision', 'pending')
+      .eq('clearance_to_proceed', false)
+      .select('id')
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(
+        sanitizeClientPortalError(
+          error,
+          'Unable to record your pre-work decision. Verify your project authority or refresh the page.'
+        )
+      );
     }
 
-    const { error } = await supabase.from('prework_surface_inspections').update(payload).eq('id', params.inspectionId);
-    if (error) throw new Error(error.message);
+    if (!data) {
+      throw new Error(
+        'This pre-work inspection is finalized, already decided, or outside your authorized decision scope.'
+      );
+    }
 
     await AuditLogger.log({
       action: 'client_portal.prework_client_decision',
       module: 'client_portal',
       tableName: 'prework_surface_inspections',
       recordId: params.inspectionId,
-      newValues: { decision: params.decision, decider: params.deciderName },
+      newValues: { decision: params.decision },
     });
   }
 

@@ -362,13 +362,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!profile?.status || profile.status.toLowerCase().trim() !== 'active') {
         return false;
       }
+
+      const isInternalStaff =
+        hasRole('management') ||
+        hasRole('executive_director') ||
+        hasRole('admin') ||
+        hasRole('technical') ||
+        hasRole('supervisor') ||
+        hasRole('procurement') ||
+        hasRole('accounts') ||
+        hasRole('artisan') ||
+        hasRole('social_media_manager');
+
+      // Client portal routes require a non-staff client_partner session
+      if (pathname.startsWith('/client-portal') || pathname.startsWith('/client')) {
+        return !isInternalStaff && (currentRoleKey === 'client_partner' || hasRole('client_partner'));
+      }
+
       const isLeadership =
         currentRoleKey === 'management' ||
         currentRoleKey === 'executive_director' ||
         hasRole('management') ||
         hasRole('executive_director');
 
-      // Leadership has operational oversight across all operational modules
+      // Leadership has operational oversight across all internal operational modules
       if (isLeadership) return true;
 
       if (pathname.startsWith('/admin')) {
@@ -400,9 +417,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (pathname.startsWith('/social-media') || pathname.startsWith('/social')) {
         return currentRoleKey === 'social_media_manager' || hasRole('social_media_manager');
-      }
-      if (pathname.startsWith('/client')) {
-        return currentRoleKey === 'client_partner' || hasRole('client_partner');
       }
       return false;
     },

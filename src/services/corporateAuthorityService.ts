@@ -540,54 +540,21 @@ export class CorporateAuthorityService {
 
     if (error) {
       if (isMissingSchemaError(error)) {
-        // Fallback read from existing projects table so UI remains informative pre-migration
-        let q = supabase.from('projects').select('*').order('project_code', { ascending: true });
-        if (clientId) q = q.eq('client_id', clientId);
-        const { data: fallbackProjects } = await q;
-        const rows: CorporatePortfolioProjectRow[] = (fallbackProjects || []).map((p: any) => ({
-          id: p.id,
-          project_code: p.project_code,
-          name: p.name,
-          client_id: p.client_id ?? null,
-          status: p.status || 'planning',
-          location: [p.city, p.state, p.country].filter(Boolean).join(', ') || null,
-          currency: p.currency || 'NGN',
-          contract_value: p.contract_value != null ? Number(p.contract_value) : null,
-          can_view_financials: true,
-          start_date: p.start_date ?? null,
-          expected_completion_date: p.expected_completion_date ?? null,
-          project_delivery_model: p.project_delivery_model ?? null,
-          client_visible_stage: p.client_visible_stage ?? null,
-          verified_progress_pct: Number(p.verified_progress_pct ?? 0),
-          total_work_packages: 0,
-          completed_work_packages: 0,
-          active_blockers: 0,
-          pending_quotations: 0,
-          pending_specs: 0,
-          pending_variations: 0,
-          pending_completions: 0,
-          open_tickets: 0,
-        }));
-        const avg =
-          rows.length > 0
-            ? Math.round(
-                (rows.reduce((s, r) => s + r.verified_progress_pct, 0) / rows.length) * 10
-              ) / 10
-            : 0;
+        // Fail closed: never query projects(*) directly or synthesize financial visibility
         return {
-          project_count: rows.length,
-          average_verified_progress: avg,
-          total_contract_value: rows.reduce((s, r) => s + (r.contract_value || 0), 0),
+          project_count: 0,
+          average_verified_progress: 0,
+          total_contract_value: 0,
           total_work_packages: 0,
           completed_work_packages: 0,
           active_blockers: 0,
           total_pending_approvals: 0,
           open_tickets: 0,
-          projects: rows,
+          projects: [],
           migrationPending: true,
         };
       }
-      throw new Error(error.message);
+      throw new Error('Unable to load portfolio summary right now.');
     }
 
     const payload = (data || {}) as any;

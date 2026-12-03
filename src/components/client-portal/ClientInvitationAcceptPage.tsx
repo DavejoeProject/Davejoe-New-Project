@@ -52,7 +52,7 @@ export const ClientInvitationAcceptPage: React.FC = () => {
       sessionStorage.setItem('davejoe_active_role_preference', 'client_partner');
     }
     await refreshProfile();
-    navigate('/client', { replace: true });
+    navigate('/client-portal/dashboard', { replace: true });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

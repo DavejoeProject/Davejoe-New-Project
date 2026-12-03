@@ -111,7 +111,7 @@ export const ROLE_CONFIGS: Record<StandardRoleKey, RoleConfig> = {
   client_partner: {
     key: 'client_partner',
     label: 'Client / Project Partner',
-    route: '/client',
+    route: '/client-portal/dashboard',
     aliases: [
       'client_partner',
       'client / project partner',

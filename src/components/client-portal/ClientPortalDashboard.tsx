@@ -70,6 +70,8 @@ import {
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
+import { resolveClientDashboardProfile } from '../../lib/clientDesignation';
+import { sanitizeClientPortalError } from '../../lib/portalSecurity';
 
 type ClientSection =
   | 'portfolio'
@@ -83,11 +85,10 @@ type ClientSection =
   | 'requests';
 
 export const ClientPortalDashboard: React.FC = () => {
-  const { user, profile, currentRoleKey, logout } = useAuth();
+  const { user, profile, logout } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
   const location = useLocation();
   const navigate = useNavigate();
-  const isLeadershipPreview = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
 
   const [loading, setLoading] = useState(true);
   const [bundleLoading, setBundleLoading] = useState(false);
@@ -149,9 +150,9 @@ export const ClientPortalDashboard: React.FC = () => {
     [accessRecords, selectedProjectId]
   );
 
-  // Extract optional deep-linked projectId from /client/projects/:projectId or ?projectId=...
+  // Extract optional deep-linked projectId from /client-portal/projects/:projectId, /client/projects/:projectId, or ?projectId=...
   const requestedUrlProjectId = useMemo(() => {
-    const pathMatch = location.pathname.match(/^\/client\/projects\/([^/?#]+)/);
+    const pathMatch = location.pathname.match(/^\/client(?:-portal)?\/projects\/([^/?#]+)/);
     if (pathMatch && pathMatch[1]) {
       return decodeURIComponent(pathMatch[1]).trim();
     }
@@ -160,7 +161,7 @@ export const ClientPortalDashboard: React.FC = () => {
     return qId ? qId.trim() : null;
   }, [location.pathname, location.search]);
 
-  // Load accessible projects for this client user (or leadership preview)
+  // Load strictly authorized projects for this authenticated client contact
   useEffect(() => {
     let mounted = true;
     async function init() {
@@ -170,31 +171,7 @@ export const ClientPortalDashboard: React.FC = () => {
       setUnauthorizedProjectBlocked(false);
       try {
         const ctx = await ClientPortalService.getMyClientPortalContext(user.id);
-        let records = ctx.accessRecords;
-
-        if (records.length === 0 && isLeadershipPreview) {
-          const allProjects = await ClientPortalService.getAllProjectsSummary();
-          records = allProjects.slice(0, 20).map((p) => ({
-            id: `preview-${p.id}`,
-            client_id: p.client_id || '',
-            client_contact_id: '',
-            project_id: p.id,
-            user_id: user.id,
-            party_role: 'corporate_client',
-            can_view_commercial: true,
-            can_approve_quotations: false,
-            can_approve_specifications: false,
-            can_approve_variations: false,
-            can_acknowledge_completions: false,
-            can_approve_payments: false,
-            can_view_financials: true,
-            hide_subcontract_pricing: false,
-            can_submit_requests_complaints: true,
-            is_active: true,
-            granted_at: new Date().toISOString(),
-            project: p,
-          }));
-        }
+        const records = ctx.accessRecords;
 
         if (mounted) {
           setAccessRecords(records);
@@ -229,7 +206,9 @@ export const ClientPortalDashboard: React.FC = () => {
           }
         }
       } catch (err: any) {
-        if (mounted) setError(err?.message || 'Unable to load your authorized projects.');
+        if (mounted) {
+          setError(sanitizeClientPortalError(err, 'Unable to load your authorized projects.'));
+        }
       } finally {
         if (mounted) setLoading(false);
       }
@@ -238,7 +217,7 @@ export const ClientPortalDashboard: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [user, isLeadershipPreview, requestedUrlProjectId]);
+  }, [user, requestedUrlProjectId]);
 
   const refreshBundle = useCallback(async () => {
     if (!selectedProjectId) return;
@@ -247,7 +226,7 @@ export const ClientPortalDashboard: React.FC = () => {
     try {
       const [data, wpData, authEval] = await Promise.all([
         ClientPortalService.getProjectPortalBundle(selectedProjectId, {
-          isClientView: !isLeadershipPreview,
+          isClientView: true,
           access: activeAccess || undefined,
         }),
         Phase2ControlsService.getProjectWorkPackageBundle(selectedProjectId, {
@@ -261,11 +240,11 @@ export const ClientPortalDashboard: React.FC = () => {
       setWpBundle(wpData);
       setEffectiveAuthority(authEval);
     } catch (err: any) {
-      setError(err?.message || 'Unable to load project details.');
+      setError(sanitizeClientPortalError(err, 'Unable to load project details.'));
     } finally {
       setBundleLoading(false);
     }
-  }, [selectedProjectId, activeAccess, isLeadershipPreview, user]);
+  }, [selectedProjectId, activeAccess, user]);
 
   useEffect(() => {
     refreshBundle();
@@ -278,12 +257,11 @@ export const ClientPortalDashboard: React.FC = () => {
       if (!user || accessRecords.length === 0) return;
       const shouldLoad =
         accessRecords.length > 1 ||
-        Boolean(effectiveAuthority?.corporatePortfolioAccess) ||
-        isLeadershipPreview;
+        Boolean(effectiveAuthority?.corporatePortfolioAccess);
       if (!shouldLoad) return;
       try {
         const pf = await CorporateAuthorityService.getCorporatePortfolioSummary(
-          isLeadershipPreview ? null : activeAccess?.client_id || null
+          activeAccess?.client_id || null
         );
         if (active) setPortfolioSummary(pf);
       } catch {
@@ -294,7 +272,7 @@ export const ClientPortalDashboard: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [user, accessRecords.length, effectiveAuthority?.corporatePortfolioAccess, isLeadershipPreview, activeAccess?.client_id]);
+  }, [user, accessRecords.length, effectiveAuthority?.corporatePortfolioAccess, activeAccess?.client_id]);
 
   const showSuccess = (msg: string) => {
     setNotice(msg);
@@ -321,7 +299,7 @@ export const ClientPortalDashboard: React.FC = () => {
 
   // Actions
   const handleQuotationView = async (q: ClientQuotationContract) => {
-    if (user && !q.viewed_at && !isLeadershipPreview) {
+    if (user && !q.viewed_at) {
       await ClientPortalService.markQuotationViewed(q.id, user.id);
     }
     setQuoteActionId(quoteActionId === q.id ? null : q.id);
@@ -443,13 +421,13 @@ export const ClientPortalDashboard: React.FC = () => {
         inspectionId: item.id,
         decision,
         notes: preworkNotes[item.id],
-        userId: user.id,
-        deciderName: actorName,
       });
       await refreshBundle();
-      showSuccess(`Decision recorded for Pre-Work Inspection ${item.inspection_ref}.`);
+      showSuccess(
+        `Client instruction recorded for Pre-Work Inspection ${item.inspection_ref}. Technical QC clearance remains managed by Davejoe Technical / QC.`
+      );
     } catch (err: any) {
-      setError(err?.message || 'Unable to record pre-work decision.');
+      setError(sanitizeClientPortalError(err, 'Unable to record pre-work decision.'));
     } finally {
       setSubmittingAction(false);
     }
@@ -600,10 +578,42 @@ export const ClientPortalDashboard: React.FC = () => {
     document.body.removeChild(a);
   };
 
-  const showPortfolioNav =
-    accessRecords.length > 1 ||
-    Boolean(effectiveAuthority?.corporatePortfolioAccess) ||
-    isLeadershipPreview;
+  // Designation-based dashboard profile strictly derived from existing contact & access records
+  const dashboardProfile = useMemo(
+    () =>
+      resolveClientDashboardProfile(
+        activeAccess,
+        effectiveAuthority,
+        accessRecords.length
+      ),
+    [activeAccess, effectiveAuthority, accessRecords.length]
+  );
+
+  const showPortfolioNav = dashboardProfile.visibleSections.includes('portfolio');
+  const showQuotationsNav = dashboardProfile.visibleSections.includes('quotations');
+  const showVariationsNav = dashboardProfile.visibleSections.includes('variations');
+
+  // Ensure activeSection stays within sections permitted for the active project's authority
+  useEffect(() => {
+    if (activeSection === 'quotations' && !showQuotationsNav) {
+      setActiveSection('overview');
+    } else if (activeSection === 'portfolio' && !showPortfolioNav) {
+      setActiveSection('overview');
+    } else if (activeSection === 'variations' && !showVariationsNav) {
+      setActiveSection('overview');
+    }
+  }, [activeSection, showQuotationsNav, showPortfolioNav, showVariationsNav]);
+
+  const handleClientSignOut = async () => {
+    setAccessRecords([]);
+    setSelectedProjectId('');
+    setBundle(null);
+    setWpBundle(null);
+    setPortfolioSummary(null);
+    setEffectiveAuthority(null);
+    await logout();
+    navigate('/client-portal', { replace: true });
+  };
 
   const handleNavigateNotification = useCallback(
     (notification: AppNotification): boolean => {
@@ -615,17 +625,17 @@ export const ClientPortalDashboard: React.FC = () => {
       }
       const mod = notification.source_module;
       if (mod === 'work_packages') setActiveSection('work-packages');
-      else if (mod === 'quotations') setActiveSection('quotations');
+      else if (mod === 'quotations' && showQuotationsNav) setActiveSection('quotations');
       else if (mod === 'specifications') setActiveSection('brief');
       else if (mod === 'technical_qc') setActiveSection('progress');
       else if (mod === 'completions') setActiveSection('completions');
-      else if (mod === 'variations') setActiveSection('variations');
+      else if (mod === 'variations' && showVariationsNav) setActiveSection('variations');
       else if (mod === 'requests_complaints') setActiveSection('requests');
       else setActiveSection('overview');
       setMobileMenuOpen(false);
       return true;
     },
-    [accessRecords]
+    [accessRecords, showQuotationsNav, showVariationsNav]
   );
 
   const navItems: {
@@ -638,11 +648,15 @@ export const ClientPortalDashboard: React.FC = () => {
     ...(showPortfolioNav ? [{ id: 'portfolio' as ClientSection, label: 'Corporate Portfolio', icon: Briefcase }] : []),
     { id: 'overview', label: 'Project Overview', icon: LayoutDashboard, alertCount: getModuleUnreadCount(['client_portal', 'projects']) },
     { id: 'work-packages', label: 'Work Packages & Milestones', icon: Layers, alertCount: getModuleUnreadCount(['work_packages']) },
-    { id: 'quotations', label: 'Quotations & Contracts', icon: FileText, count: pendingCounts.quotations, alertCount: getModuleUnreadCount(['quotations']) },
-    { id: 'brief', label: 'Brief & Colour Approvals', icon: Palette, count: pendingCounts.specs, alertCount: getModuleUnreadCount(['specifications']) },
-    { id: 'progress', label: 'Progress & Pre-Work QC', icon: ClipboardCheck, count: pendingCounts.prework, alertCount: getModuleUnreadCount(['technical_qc']) },
-    { id: 'completions', label: 'Area Completions & Releases', icon: ShieldCheck, count: pendingCounts.completions, alertCount: getModuleUnreadCount(['completions']) },
-    { id: 'variations', label: 'Variations & Rework', icon: GitBranch, count: pendingCounts.variations, alertCount: getModuleUnreadCount(['variations']) },
+    ...(showQuotationsNav
+      ? [{ id: 'quotations' as ClientSection, label: 'Quotations & Contracts', icon: FileText, count: dashboardProfile.capabilities.canApproveQuotations ? pendingCounts.quotations : undefined, alertCount: getModuleUnreadCount(['quotations']) }]
+      : []),
+    { id: 'brief', label: 'Brief & Colour Approvals', icon: Palette, count: dashboardProfile.capabilities.canApproveSpecifications ? pendingCounts.specs : undefined, alertCount: getModuleUnreadCount(['specifications']) },
+    { id: 'progress', label: 'Progress & Pre-Work QC', icon: ClipboardCheck, count: dashboardProfile.capabilities.canDecidePrework ? pendingCounts.prework : undefined, alertCount: getModuleUnreadCount(['technical_qc']) },
+    { id: 'completions', label: 'Area Completions & Releases', icon: ShieldCheck, count: dashboardProfile.capabilities.canAcknowledgeCompletions ? pendingCounts.completions : undefined, alertCount: getModuleUnreadCount(['completions']) },
+    ...(showVariationsNav
+      ? [{ id: 'variations' as ClientSection, label: 'Variations & Rework', icon: GitBranch, count: dashboardProfile.capabilities.canApproveVariations ? pendingCounts.variations : undefined, alertCount: getModuleUnreadCount(['variations']) }]
+      : []),
     { id: 'requests', label: 'Requests & Complaints', icon: MessageSquareWarning, alertCount: getModuleUnreadCount(['requests_complaints']) },
   ];
 
@@ -666,16 +680,18 @@ export const ClientPortalDashboard: React.FC = () => {
   }, [bundle, briefViewMode]);
 
   const authoritySummary = useMemo(() => {
-    if (!activeAccess) return [];
+    const caps = dashboardProfile.capabilities;
+    if (caps.isReadOnly) return ['Read-Only Project Visibility'];
     const items: string[] = [];
-    if (activeAccess.can_approve_quotations) items.push('Approve Quotations');
-    if (activeAccess.can_approve_specifications) items.push('Approve Colours & Specs');
-    if (activeAccess.can_approve_variations) items.push('Approve Variations');
-    if (activeAccess.can_acknowledge_completions) items.push('Acknowledge Completions');
-    if (activeAccess.can_approve_payments) items.push('Approve Payments');
-    if (activeAccess.can_view_financials) items.push('View Financials');
+    if (caps.canApproveQuotations) items.push('Approve Quotations');
+    if (caps.canApproveSpecifications) items.push('Approve Colours & Specs');
+    if (caps.canApproveVariations) items.push('Approve Variations');
+    if (caps.canAcknowledgeCompletions) items.push('Acknowledge Completions');
+    if (caps.canApprovePayments) items.push('Approve Payments');
+    if (caps.canViewFinancials) items.push('View Financials');
+    if (caps.canSubmitRequestsComplaints) items.push('Submit Requests & Complaints');
     return items;
-  }, [activeAccess]);
+  }, [dashboardProfile]);
 
   if (loading) {
     return (
@@ -708,8 +724,11 @@ export const ClientPortalDashboard: React.FC = () => {
             <p className="text-xs font-semibold text-slate-900 truncate">
               {activeAccess.client?.company_name || activeAccess.client?.name || 'Authorized Account'}
             </p>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">
-              {actorName} · {PARTY_ROLE_LABELS[activeAccess.party_role]}
+            <p className="text-[11px] text-slate-600 truncate mt-0.5">
+              {actorName}
+            </p>
+            <p className="text-[11px] text-[#118c6e] font-medium truncate mt-0.5">
+              {dashboardProfile.designationLabel}
             </p>
           </div>
         )}
@@ -784,7 +803,7 @@ export const ClientPortalDashboard: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => logout()}
+            onClick={handleClientSignOut}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" /> Sign Out
@@ -843,7 +862,7 @@ export const ClientPortalDashboard: React.FC = () => {
           })}
           <button
             type="button"
-            onClick={() => logout()}
+            onClick={handleClientSignOut}
             className="w-full mt-2 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600"
           >
             <LogOut className="w-3.5 h-3.5" /> Sign Out
@@ -856,14 +875,10 @@ export const ClientPortalDashboard: React.FC = () => {
         {/* Top Project Switcher Bar */}
         <header className="bg-white border-b border-slate-200/90 px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>{activeAccess?.client?.account_type ? ACCOUNT_TYPE_LABELS[activeAccess.client.account_type] : 'Project Workspace'}</span>
-              {isLeadershipPreview && (
-                <>
-                  <span>·</span>
-                  <span className="text-[#18b892] font-semibold">Leadership Preview Mode</span>
-                </>
-              )}
+              <span>·</span>
+              <span className="font-semibold text-[#118c6e]">{dashboardProfile.primaryFocusLabel}</span>
             </div>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate mt-0.5">
               {bundle?.project.name || 'No Assigned Projects Yet'}
@@ -881,9 +896,7 @@ export const ClientPortalDashboard: React.FC = () => {
                   const nextId = e.target.value;
                   setUnauthorizedProjectBlocked(false);
                   setSelectedProjectId(nextId);
-                  if (location.pathname !== '/client') {
-                    navigate(`/client/projects/${nextId}`, { replace: true });
-                  }
+                  navigate(`/client-portal/projects/${nextId}`, { replace: true });
                 }}
                 aria-label="Switch project"
                 className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#18b892]"
@@ -941,7 +954,7 @@ export const ClientPortalDashboard: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setUnauthorizedProjectBlocked(false);
-                    navigate('/client', { replace: true });
+                    navigate('/client-portal/dashboard', { replace: true });
                     if (accessRecords.length > 0) {
                       setSelectedProjectId(accessRecords[0].project_id);
                     }
@@ -1068,6 +1081,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                   onClick={() => {
                                     setSelectedProjectId(p.id);
                                     setActiveSection('overview');
+                                    navigate(`/client-portal/projects/${p.id}`, { replace: true });
                                   }}
                                   className="text-xs font-semibold text-[#18b892] hover:underline inline-flex items-center gap-1 cursor-pointer"
                                 >
@@ -1237,7 +1251,28 @@ export const ClientPortalDashboard: React.FC = () => {
               {/* ================================================================= */}
               {activeSection === 'overview' && (
                 <div className="space-y-6">
-                  {/* KPI Band */}
+                  {/* Designation-Scoped Workspace Context Banner */}
+                  <div className="bg-white rounded-xl border border-slate-200/90 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#118c6e]">
+                        {dashboardProfile.designationLabel}
+                      </p>
+                      <h2 className="text-base font-bold text-slate-900">
+                        {dashboardProfile.title}
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {dashboardProfile.subtitle}
+                      </p>
+                    </div>
+                    {dashboardProfile.capabilities.isReadOnly && (
+                      <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
+                        <Eye className="w-4 h-4 text-slate-500" />
+                        <span>Read-Only Access — Approvals &amp; Submissions Disabled</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Designation-Tailored KPI Band */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white rounded-xl border border-slate-200/90 p-5">
                       <p className="text-xs font-medium text-slate-500">Verified Progress</p>
@@ -1255,16 +1290,40 @@ export const ClientPortalDashboard: React.FC = () => {
                       </p>
                     </div>
 
-                    <div className="bg-white rounded-xl border border-slate-200/90 p-5">
-                      <p className="text-xs font-medium text-slate-500">Outstanding Decisions</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                        {pendingCounts.total}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
-                        {pendingCounts.quotations} quotes · {pendingCounts.specs} specs · {pendingCounts.completions} areas ·{' '}
-                        {pendingCounts.variations} variations
-                      </p>
-                    </div>
+                    {dashboardProfile.key === 'project_observer' ? (
+                      <div className="bg-white rounded-xl border border-slate-200/90 p-5">
+                        <p className="text-xs font-medium text-slate-500">Released Weekly Summaries</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                          {bundle.weeklySummaries.length}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
+                          {bundle.workPackages.length} work packages · {bundle.progressUpdates.length} verified logs
+                        </p>
+                      </div>
+                    ) : dashboardProfile.key === 'project_representative' ? (
+                      <div className="bg-white rounded-xl border border-slate-200/90 p-5">
+                        <p className="text-xs font-medium text-slate-500">Technical &amp; Site Actions</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                          {(dashboardProfile.capabilities.canApproveSpecifications ? pendingCounts.specs : 0) +
+                            (dashboardProfile.capabilities.canDecidePrework ? pendingCounts.prework : 0) +
+                            (dashboardProfile.capabilities.canAcknowledgeCompletions ? pendingCounts.completions : 0)}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
+                          {pendingCounts.specs} specs · {pendingCounts.prework} pre-work · {pendingCounts.completions} areas
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-xl border border-slate-200/90 p-5">
+                        <p className="text-xs font-medium text-slate-500">Outstanding Decisions</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                          {pendingCounts.total}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-3 leading-relaxed">
+                          {showQuotationsNav ? `${pendingCounts.quotations} quotes · ` : ''}
+                          {pendingCounts.specs} specs · {pendingCounts.completions} areas · {pendingCounts.variations} variations
+                        </p>
+                      </div>
+                    )}
 
                     <div className="bg-white rounded-xl border border-slate-200/90 p-5">
                       <p className="text-xs font-medium text-slate-500">Areas Verified / Released</p>
@@ -1278,7 +1337,11 @@ export const ClientPortalDashboard: React.FC = () => {
                     </div>
 
                     <div className="bg-white rounded-xl border border-slate-200/90 p-5">
-                      <p className="text-xs font-medium text-slate-500">Permitted Commercial Summary</p>
+                      <p className="text-xs font-medium text-slate-500">
+                        {bundle.financialSummary.permitted
+                          ? 'Permitted Commercial Summary'
+                          : 'Work Packages & Governance'}
+                      </p>
                       {bundle.financialSummary.permitted ? (
                         <>
                           <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
@@ -1297,10 +1360,10 @@ export const ClientPortalDashboard: React.FC = () => {
                       ) : (
                         <>
                           <p className="text-sm font-semibold text-slate-700 mt-2 flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5 text-slate-400" /> Restricted Scope
+                            <Lock className="w-3.5 h-3.5 text-slate-400" /> Financial Scope Restricted
                           </p>
                           <p className="text-[11px] text-slate-500 mt-2">
-                            Financial totals are restricted for your contact role.
+                            Financial figures are restricted for your contact role or subcontract confidentiality policy.
                           </p>
                         </>
                       )}
@@ -1881,7 +1944,7 @@ export const ClientPortalDashboard: React.FC = () => {
                             {specs.map((spec) => {
                               const canDecide =
                                 (spec.status === 'awaiting_approval' || spec.status === 'submitted') &&
-                                Boolean(activeAccess?.can_approve_specifications);
+                                dashboardProfile.capabilities.canApproveSpecifications;
                               return (
                                 <div key={spec.id} className="bg-white rounded-xl border border-slate-200/90 p-5 space-y-3">
                                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -2064,10 +2127,18 @@ export const ClientPortalDashboard: React.FC = () => {
                                     {ins.area_label} {ins.substrate_type ? `(${ins.substrate_type})` : ''}
                                   </h3>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <StatusText
-                                    label={ins.clearance_to_proceed ? 'Cleared to Proceed' : 'Awaiting Clearance'}
+                                    label={ins.clearance_to_proceed ? 'Technical QC: Cleared' : 'Technical QC: Pending'}
                                     tone={ins.clearance_to_proceed ? 'emerald' : 'amber'}
+                                  />
+                                  <StatusText
+                                    label={
+                                      ins.client_decision === 'pending'
+                                        ? 'Client Instruction: Pending'
+                                        : `Client: ${ins.client_decision.replace(/_/g, ' ')}`
+                                    }
+                                    tone={ins.client_decision === 'pending' ? 'slate' : 'emerald'}
                                   />
                                 </div>
                               </div>
@@ -2095,7 +2166,9 @@ export const ClientPortalDashboard: React.FC = () => {
                                   <span className="capitalize font-semibold">
                                     {ins.scope_responsibility.replace(/_/g, ' ')}
                                   </span>
-                                  {ins.estimated_cost_impact ? ` · Est. Cost: ${formatCurrency(ins.estimated_cost_impact)}` : ''}
+                                  {bundle.financialSummary.permitted && ins.estimated_cost_impact
+                                    ? ` · Est. Cost: ${formatCurrency(ins.estimated_cost_impact)}`
+                                    : ''}
                                   {ins.estimated_time_impact_days ? ` · Est. Time: +${ins.estimated_time_impact_days}d` : ''}
                                 </p>
                               )}
@@ -2103,17 +2176,29 @@ export const ClientPortalDashboard: React.FC = () => {
                               <EvidenceMediaGallery items={ins.evidence_media || []} />
 
                               {ins.client_decision !== 'pending' ? (
-                                <p className="text-xs text-slate-600 pt-2 border-t border-slate-100">
-                                  Client Decision:{' '}
-                                  <strong className="capitalize text-slate-900">
-                                    {ins.client_decision.replace(/_/g, ' ')}
-                                  </strong>{' '}
-                                  by {ins.client_decided_by_name} on {formatDateTime(ins.client_decided_at)}
-                                  {ins.client_decision_notes ? ` — "${ins.client_decision_notes}"` : ''}
+                                <div className="text-xs text-slate-600 pt-2 border-t border-slate-100 space-y-1">
+                                  <p>
+                                    Client Instruction:{' '}
+                                    <strong className="capitalize text-slate-900">
+                                      {ins.client_decision.replace(/_/g, ' ')}
+                                    </strong>{' '}
+                                    by {ins.client_decided_by_name} on {formatDateTime(ins.client_decided_at)}
+                                    {ins.client_decision_notes ? ` — "${ins.client_decision_notes}"` : ''}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500">
+                                    This recorded client decision is locked. Internal technical clearance to proceed is issued separately by Davejoe Technical / QC.
+                                  </p>
+                                </div>
+                              ) : ins.clearance_to_proceed ? (
+                                <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                                  Technical QC has already finalized and cleared this inspection record; client edits are locked.
                                 </p>
                               ) : (
-                                (activeAccess?.can_approve_specifications || activeAccess?.can_acknowledge_completions) && (
+                                dashboardProfile.capabilities.canDecidePrework && (
                                   <div className="pt-3 border-t border-slate-100 space-y-2">
+                                    <p className="text-[11px] text-slate-500">
+                                      Record your client instruction below. Client responses do not replace Davejoe Technical Inspection / QC clearance.
+                                    </p>
                                     <input
                                       type="text"
                                       value={preworkNotes[ins.id] || ''}
@@ -2128,7 +2213,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                         type="button"
                                         disabled={submittingAction}
                                         onClick={() => handlePreworkDecision(ins, 'proceed_after_correction')}
-                                        className="px-3 py-1.5 rounded-lg bg-[#18b892] text-white text-xs font-semibold cursor-pointer"
+                                        className="px-3 py-1.5 rounded-lg bg-[#18b892] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                                       >
                                         Proceed After Correction
                                       </button>
@@ -2136,7 +2221,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                         type="button"
                                         disabled={submittingAction}
                                         onClick={() => handlePreworkDecision(ins, 'proceed_with_noted_limitations')}
-                                        className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold cursor-pointer"
+                                        className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
                                       >
                                         Proceed With Noted Limitations
                                       </button>
@@ -2144,7 +2229,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                         type="button"
                                         disabled={submittingAction}
                                         onClick={() => handlePreworkDecision(ins, 'variation_requested')}
-                                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+                                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
                                       >
                                         Request Remediation Variation
                                       </button>
@@ -2152,7 +2237,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                         type="button"
                                         disabled={submittingAction}
                                         onClick={() => handlePreworkDecision(ins, 'hold_work')}
-                                        className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold cursor-pointer"
+                                        className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
                                       >
                                         Hold Work
                                       </button>
@@ -2215,7 +2300,7 @@ export const ClientPortalDashboard: React.FC = () => {
                             <ProgressStageTrack current={up.verification_stage} />
                             <EvidenceMediaGallery items={up.media_items || []} />
 
-                            {up.verification_stage === 'verified_completed' && activeAccess?.can_acknowledge_completions && (
+                            {up.verification_stage === 'verified_completed' && dashboardProfile.capabilities.canAcknowledgeCompletions && (
                               <div className="pt-3 border-t border-slate-100 flex justify-end">
                                 <button
                                   type="button"
@@ -2312,7 +2397,7 @@ export const ClientPortalDashboard: React.FC = () => {
                               emptyText="No completion photos or videos attached yet."
                             />
 
-                            {area.client_acknowledgement_status === 'pending' && activeAccess?.can_acknowledge_completions && (
+                            {area.client_acknowledgement_status === 'pending' && dashboardProfile.capabilities.canAcknowledgeCompletions && (
                               <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
                                 <input
                                   type="text"
@@ -2379,7 +2464,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                       <p className="text-slate-700 bg-white rounded-md border border-slate-200 p-2.5">
                                         <strong>Your Recorded Response:</strong> {inc.external_response}
                                       </p>
-                                    ) : (
+                                    ) : dashboardProfile.capabilities.canRespondDamage ? (
                                       <div className="flex gap-2 pt-1">
                                         <input
                                           type="text"
@@ -2399,7 +2484,7 @@ export const ClientPortalDashboard: React.FC = () => {
                                           Submit Response
                                         </button>
                                       </div>
-                                    )}
+                                    ) : null}
                                   </div>
                                 ))}
                               </div>
@@ -2457,7 +2542,11 @@ export const ClientPortalDashboard: React.FC = () => {
                               </div>
                               <div className="text-right">
                                 <p className="text-base font-bold font-mono tabular-nums text-slate-900">
-                                  {v.is_chargeable ? formatCurrency(v.estimated_cost, v.currency) : 'Non-Chargeable (₦0)'}
+                                  {!bundle.financialSummary.permitted
+                                    ? 'Financial Figure Restricted'
+                                    : v.is_chargeable
+                                      ? formatCurrency(v.estimated_cost, v.currency)
+                                      : 'Non-Chargeable (₦0)'}
                                 </p>
                                 <p className="text-[11px] text-slate-500 font-mono">
                                   Time impact: {v.time_impact_days > 0 ? `+${v.time_impact_days} days` : 'None'}
@@ -2539,7 +2628,8 @@ export const ClientPortalDashboard: React.FC = () => {
               {/* ================================================================= */}
               {activeSection === 'requests' && (
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-                  {/* Submission Form */}
+                  {/* Submission Form (gated by can_submit_requests_complaints) */}
+                  {dashboardProfile.capabilities.canSubmitRequestsComplaints ? (
                   <form
                     onSubmit={handleSubmitTicket}
                     className="lg:col-span-2 bg-white rounded-xl border border-slate-200/90 p-5 space-y-4 h-fit"
@@ -2689,6 +2779,17 @@ export const ClientPortalDashboard: React.FC = () => {
                           : 'Submit Project Request'}
                     </button>
                   </form>
+                  ) : (
+                  <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200/90 p-5 space-y-2 h-fit">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <Lock className="w-4 h-4 text-slate-400" />
+                      <span>Read-Only Request &amp; Complaint History</span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Your current project designation provides read-only visibility and does not include permission to submit new requests or complaints.
+                    </p>
+                  </div>
+                  )}
 
                   {/* Ticket History */}
                   <div className="lg:col-span-3 space-y-3">
