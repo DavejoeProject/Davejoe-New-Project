@@ -127,6 +127,14 @@ export interface ClientContact {
   timezone?: string | null;
   is_primary_contact: boolean;
   is_active: boolean;
+  authority_level?: number;
+  is_authorized_signatory?: boolean;
+  corporate_portfolio_access?: boolean;
+  can_delegate_authority?: boolean;
+  quotation_approval_limit?: number | null;
+  variation_approval_limit?: number | null;
+  payment_approval_limit?: number | null;
+  approval_currency?: string;
   created_at?: string;
 }
 
@@ -149,6 +157,13 @@ export interface ClientProjectAccess extends ProjectAuthorityMatrix {
   project_id: string;
   user_id?: string | null;
   party_role: PartyRole;
+  access_scope?: 'project' | 'corporate_portfolio';
+  authority_level?: number;
+  is_authorized_signatory?: boolean;
+  quotation_approval_limit?: number | null;
+  variation_approval_limit?: number | null;
+  payment_approval_limit?: number | null;
+  approval_currency?: string;
   is_active: boolean;
   granted_by?: string | null;
   granted_at: string;
@@ -1003,7 +1018,7 @@ export class ClientPortalService {
     let query = supabase
       .from('client_project_access')
       .select(
-        '*, client:clients(*), contact:client_contacts!client_project_access_client_contact_id_fkey(*), project:projects(*)'
+        '*, client:clients(*), contact:client_contacts!client_project_access_client_contact_id_fkey(*), project:projects(id, project_code, name, client_id, status, city, state, country, currency, start_date, expected_completion_date, client_visible_stage, verified_progress_pct, project_delivery_model)'
       )
       .order('created_at', { ascending: false });
 
@@ -1151,7 +1166,7 @@ export class ClientPortalService {
       supabase
         .from('client_project_access')
         .select(
-          'id, client_id, client_contact_id, project_id, user_id, party_role, access_scope, authority_level, is_authorized_signatory, can_view_commercial, can_approve_quotations, can_approve_specifications, can_approve_variations, can_acknowledge_completions, can_approve_payments, can_view_financials, hide_subcontract_pricing, can_submit_requests_complaints, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active, granted_at, revoked_at, client:clients(id, name, company_name, account_type, portal_enabled, contact_person, email, phone), contact:client_contacts!client_project_access_client_contact_id_fkey(id, client_id, user_id, full_name, email, phone, designation, party_role, is_primary, is_authorized_signatory, authority_level, can_delegate_authority, corporate_portfolio_access, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active)'
+          'id, client_id, client_contact_id, project_id, user_id, party_role, access_scope, authority_level, is_authorized_signatory, can_view_commercial, can_approve_quotations, can_approve_specifications, can_approve_variations, can_acknowledge_completions, can_approve_payments, can_view_financials, hide_subcontract_pricing, can_submit_requests_complaints, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active, granted_at, revoked_at, client:clients(id, name, company_name, account_type, portal_enabled, contact_person, email, phone), contact:client_contacts!client_project_access_client_contact_id_fkey(id, client_id, user_id, full_name, email, phone, designation, party_role, is_primary_contact, is_authorized_signatory, authority_level, can_delegate_authority, corporate_portfolio_access, quotation_approval_limit, variation_approval_limit, payment_approval_limit, is_active)'
         )
         .eq('is_active', true)
         .is('revoked_at', null)

@@ -16,7 +16,6 @@ import {
   ResolvedClientPortalSession,
 } from '../../services/clientPortalAccessService';
 import { ClientPortalAccessPanel } from './ClientPortalAccessPanel';
-import { supabase } from '../../lib/supabase';
 
 export const ClientPortalEntryPage: React.FC = () => {
   const { user, currentRoleKey, isLoading: authLoading, isInitialized, logout, refreshProfile } = useAuth();
@@ -42,15 +41,6 @@ export const ClientPortalEntryPage: React.FC = () => {
   const evaluateCurrentSession = useCallback(async () => {
     setCheckingSession(true);
     try {
-      // Allow PKCE magic-link callback params (?code=...) to settle if present
-      const params = new URLSearchParams(window.location.search);
-      const authCode = params.get('code');
-      if (authCode) {
-        await supabase.auth.exchangeCodeForSession(authCode).catch(() => {});
-        const cleanUrl = window.location.pathname;
-        window.history.replaceState({}, document.title, cleanUrl);
-      }
-
       const resolved =
         await ClientPortalAccessService.resolveAuthenticatedClientPortalSession();
       setResolvedSession(resolved);
@@ -138,10 +128,11 @@ export const ClientPortalEntryPage: React.FC = () => {
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                   <ShieldCheck className="w-4 h-4 text-[#18b892]" />
-                  <span>Verified Identity Access</span>
+                  <span>Direct Registered Access</span>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                  Protected by one-time email verification and project-level authority controls.
+                  Instant sign-in with your registered project email and project-level authority
+                  controls.
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">

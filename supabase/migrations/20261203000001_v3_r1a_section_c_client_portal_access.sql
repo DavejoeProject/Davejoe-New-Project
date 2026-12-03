@@ -86,8 +86,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.check_client_portal_access_eligibility(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.check_client_portal_access_eligibility(text) TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.check_client_portal_access_eligibility(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_client_portal_access_eligibility(text) TO service_role;
 
 -- ------------------------------------------------------------------------------
 -- 2. AUTHENTICATED CLIENT PORTAL IDENTITY RESOLVER (STRICTLY auth.uid()-DERIVED)
@@ -147,7 +147,7 @@ BEGIN
     cc.phone,
     cc.designation,
     cc.party_role,
-    cc.is_primary,
+    cc.is_primary_contact,
     cc.is_authorized_signatory,
     cc.authority_level,
     cc.can_delegate_authority,
@@ -166,7 +166,7 @@ BEGIN
   WHERE cc.user_id = v_uid
     AND cc.is_active = true
     AND COALESCE(c.portal_enabled, true) = true
-  ORDER BY cc.is_primary DESC, cc.is_authorized_signatory DESC, cc.created_at ASC
+  ORDER BY cc.is_primary_contact DESC, cc.is_authorized_signatory DESC, cc.created_at ASC
   LIMIT 1;
 
   IF NOT FOUND THEN
@@ -240,7 +240,7 @@ BEGIN
       'phone', v_contact.phone,
       'designation', v_contact.designation,
       'party_role', v_contact.party_role,
-      'is_primary', v_contact.is_primary,
+      'is_primary_contact', v_contact.is_primary_contact,
       'is_authorized_signatory', v_contact.is_authorized_signatory,
       'authority_level', v_contact.authority_level,
       'can_delegate_authority', v_contact.can_delegate_authority,

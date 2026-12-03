@@ -3,27 +3,14 @@ import { ClientRateLimiter, validateEmail } from '../lib/validation';
 import { ClientPortalService } from './clientPortalService';
 export { sanitizeClientPortalError } from '../lib/portalSecurity';
 
-const emailRequestLimiter = new ClientRateLimiter(5, 60_000);
-const otpVerifyLimiter = new ClientRateLimiter(8, 60_000);
-
-/**
- * Generic confirmation returned regardless of whether an email belongs to an
- * active registered client contact, preventing client email enumeration.
- */
-export const CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE =
-  'If this email address is registered for an active Davejoe Interiors project, a verification code and sign-in link have been sent to your inbox.';
+const emailLoginLimiter = new ClientRateLimiter(8, 60_000);
 
 export const CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE =
-  'Project portal access is currently unavailable for this account. Please contact your Davejoe Interiors representative.';
+  'Project portal access is not available for this email address. Please verify the registered address or contact your Davejoe Interiors representative.';
 
-export interface ClientPortalAccessRequestResult {
-  submitted: boolean;
-  normalizedEmail: string;
-  message: string;
-}
-
-export interface ClientPortalOtpVerifyResult {
+export interface ClientPortalEmailAuthResult {
   success: boolean;
+  normalizedEmail: string;
   error?: string;
   isInternalStaff?: boolean;
 }
@@ -41,7 +28,7 @@ export interface ResolvedClientPortalSession {
     phone?: string | null;
     designation?: string | null;
     party_role: string;
-    is_primary: boolean;
+    is_primary_contact: boolean;
     is_authorized_signatory: boolean;
     authority_level: number;
     can_delegate_authority: boolean;
@@ -79,7 +66,7 @@ function isMissingRpcError(error: any): boolean {
  * Constant-floor delay so non-eligible lookups do not return significantly faster
  * than eligible lookups in the UI.
  */
-async function ensureMinimumElapsed(startedAt: number, minMs: number = 280): Promise<void> {
+async function ensureMinimumElapsed(startedAt: number, minMs: number = 220): Promise<void> {
   const elapsed = Date.now() - startedAt;
   if (elapsed < minMs) {
     await new Promise((resolve) => setTimeout(resolve, minMs - elapsed));
@@ -88,127 +75,128 @@ async function ensureMinimumElapsed(startedAt: number, minMs: number = 280): Pro
 
 export class ClientPortalAccessService {
   /**
-   * Step 1 of dedicated `/client-portal` access:
-   * - Normalizes email
-   * - Looks up registered, active, non-staff client portal eligibility via RPC
-   * - Never creates a new client account (`shouldCreateUser: false`)
-   * - Initiates Supabase Auth OTP / magic link ONLY when eligible
-   * - Always returns a generic, non-enumerating response
+   * Direct Email-Only Client Portal Authentication (No OTP required):
+   *  - Normalizes and validates the client email
+   *  - Invokes the `client-portal-email-login` Edge Function, which verifies
+   *    active client status, portal_enabled, active project access, and strict
+   *    internal-staff exclusion server-side before issuing a real Supabase Auth session
+   *  - Stores the verified session via `supabase.auth.setSession`
+   *  - Double-verifies client authorization from `auth.uid()` before proceeding
    */
-  static async requestClientPortalAccess(
+  static async authenticateClientByEmail(
     rawEmail: string
-  ): Promise<ClientPortalAccessRequestResult> {
+  ): Promise<ClientPortalEmailAuthResult> {
     const emailValidation = validateEmail(rawEmail);
+    const normalizedEmail = normalizeClientEmail(rawEmail);
+
     if (!emailValidation.valid) {
-      throw new Error(emailValidation.error || 'Please enter a valid email address.');
+      return {
+        success: false,
+        normalizedEmail,
+        error: emailValidation.error || 'Please enter a valid email address.',
+      };
     }
 
-    const rate = emailRequestLimiter.check();
+    const rate = emailLoginLimiter.check();
     if (!rate.allowed) {
-      throw new Error(
-        `Too many verification requests. Please wait ${rate.retryAfterSec} seconds before trying again.`
-      );
+      return {
+        success: false,
+        normalizedEmail,
+        error: `Too many access attempts. Please wait ${rate.retryAfterSec} seconds before trying again.`,
+      };
     }
 
     const startedAt = Date.now();
-    const normalizedEmail = normalizeClientEmail(rawEmail);
 
-    let isEligible = false;
-    try {
-      const { data, error } = await supabase.rpc('check_client_portal_access_eligibility', {
-        p_email: normalizedEmail,
-      });
-
-      if (!error && data && typeof data === 'object') {
-        isEligible = Boolean((data as { eligible?: boolean }).eligible);
-      } else if (error && !isMissingRpcError(error)) {
-        // Fail closed on unexpected RPC errors without exposing DB details
-        isEligible = false;
+    const { data, error } = await supabase.functions.invoke(
+      'client-portal-email-login',
+      {
+        body: { email: normalizedEmail },
       }
-    } catch {
-      isEligible = false;
-    }
+    );
 
-    if (isEligible) {
-      const emailRedirectTo =
-        typeof window !== 'undefined'
-          ? `${window.location.origin}/client-portal`
-          : undefined;
+    if (error) {
+      await ensureMinimumElapsed(startedAt);
+      let parsedBody: Record<string, any> | null = null;
+      try {
+        const ctx = (error as any).context;
+        if (ctx && typeof ctx.json === 'function') {
+          parsedBody = await ctx.json();
+        }
+      } catch {
+        parsedBody = null;
+      }
 
-      // Never auto-create users; rely on existing Supabase Auth account
-      await supabase.auth
-        .signInWithOtp({
-          email: normalizedEmail,
-          options: {
-            shouldCreateUser: false,
-            emailRedirectTo,
-          },
-        })
-        .catch(() => {
-          // Swallow provider error details to prevent email enumeration
-        });
-    }
+      if (parsedBody?.is_internal_staff) {
+        return {
+          success: false,
+          normalizedEmail,
+          isInternalStaff: true,
+          error:
+            'This email belongs to a Davejoe staff account. Please sign in through the staff login page.',
+        };
+      }
 
-    await ensureMinimumElapsed(startedAt, 280);
+      const fnStatus = Number((error as any)?.context?.status || 0);
+      if (fnStatus === 404) {
+        return {
+          success: false,
+          normalizedEmail,
+          error:
+            'Client email sign-in service is not yet deployed on the server. Please deploy the client-portal-email-login Edge Function.',
+        };
+      }
 
-    return {
-      submitted: true,
-      normalizedEmail,
-      message: CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE,
-    };
-  }
-
-  /**
-   * Step 2 of dedicated `/client-portal` access:
-   * Verifies email ownership using the Supabase email OTP code, then verifies
-   * active client identity & project access. Signs out immediately if the
-   * verified user is not an active authorized client contact.
-   */
-  static async verifyClientPortalOtp(
-    rawEmail: string,
-    rawToken: string
-  ): Promise<ClientPortalOtpVerifyResult> {
-    const emailValidation = validateEmail(rawEmail);
-    if (!emailValidation.valid) {
-      return { success: false, error: 'Please enter a valid email address.' };
-    }
-
-    const cleanCode = String(rawToken || '').replace(/\s+/g, '').trim();
-    if (!/^\d{6,8}$/.test(cleanCode)) {
       return {
         success: false,
-        error: 'Please enter the 6-digit verification code sent to your email.',
+        normalizedEmail,
+        error:
+          typeof parsedBody?.error === 'string' && parsedBody.error.trim()
+            ? parsedBody.error
+            : CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
       };
     }
 
-    const rate = otpVerifyLimiter.check();
-    if (!rate.allowed) {
+    const accessToken =
+      data && typeof data === 'object' ? String((data as any).access_token || '') : '';
+    const refreshToken =
+      data && typeof data === 'object' ? String((data as any).refresh_token || '') : '';
+
+    if (!accessToken || !refreshToken) {
+      await ensureMinimumElapsed(startedAt);
       return {
         success: false,
-        error: `Too many verification attempts. Please wait ${rate.retryAfterSec} seconds.`,
+        normalizedEmail,
+        error: CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
       };
     }
 
-    const normalizedEmail = normalizeClientEmail(rawEmail);
-
-    const { data, error } = await supabase.auth.verifyOtp({
-      email: normalizedEmail,
-      token: cleanCode,
-      type: 'email',
+    const { error: sessionErr } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
     });
 
-    if (error || !data?.session || !data?.user) {
+    if (sessionErr) {
+      await ensureMinimumElapsed(startedAt);
       return {
         success: false,
-        error: 'The verification code is invalid or has expired. Please request a new code.',
+        normalizedEmail,
+        error: 'Unable to establish your project portal session. Please try again.',
       };
+    }
+
+    // Store client role preference for AuthContext role resolution
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('davejoe_active_role_preference', 'client_partner');
     }
 
     const resolved = await this.resolveAuthenticatedClientPortalSession();
-    if (!resolved.authorized) {
+    if (!resolved.authorized || resolved.isInternalStaff) {
       await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      await ensureMinimumElapsed(startedAt);
       return {
         success: false,
+        normalizedEmail,
         isInternalStaff: resolved.isInternalStaff,
         error: resolved.isInternalStaff
           ? 'This email belongs to a Davejoe staff account. Please sign in through the staff login page.'
@@ -216,7 +204,11 @@ export class ClientPortalAccessService {
       };
     }
 
-    return { success: true };
+    await ensureMinimumElapsed(startedAt);
+    return {
+      success: true,
+      normalizedEmail,
+    };
   }
 
   /**
@@ -353,7 +345,7 @@ export class ClientPortalAccessService {
               phone: primary.contact.phone,
               designation: primary.contact.designation,
               party_role: primary.contact.party_role,
-              is_primary: primary.contact.is_primary,
+              is_primary_contact: Boolean(primary.contact.is_primary_contact),
               is_authorized_signatory: Boolean(primary.contact.is_authorized_signatory),
               authority_level: Number(primary.contact.authority_level ?? 1),
               can_delegate_authority: Boolean(primary.contact.can_delegate_authority),

@@ -39,7 +39,6 @@ import {
   PreworkSurfaceInspection,
   MediaEvidenceItem,
   ACCOUNT_TYPE_LABELS,
-  PARTY_ROLE_LABELS,
   REWORK_CLASSIFICATION_LABELS,
   REQUEST_CATEGORIES,
   COMPLAINT_CATEGORIES,
@@ -1559,7 +1558,7 @@ export const ClientPortalDashboard: React.FC = () => {
                     )}
                   </div>
 
-                  {!activeAccess?.can_view_commercial && !isLeadershipPreview ? (
+                  {!dashboardProfile.capabilities.canViewCommercial ? (
                     <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-2">
                       <Lock className="w-7 h-7 text-slate-400 mx-auto" />
                       <p className="text-sm font-semibold text-slate-800">Commercial Documents Restricted</p>

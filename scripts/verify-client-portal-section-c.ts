@@ -10,7 +10,7 @@ import {
   sanitizeClientPortalError,
 } from '../src/lib/portalSecurity';
 import {
-  CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE,
+  CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
   normalizeClientEmail,
 } from '../src/services/clientPortalAccessService';
 import type { ClientProjectAccess } from '../src/services/clientPortalService';
@@ -63,7 +63,7 @@ function makeAccess(overrides: Partial<ClientProjectAccess> = {}): ClientProject
       email: 'adaeze@clientcorp.ng',
       designation: 'Project Representative',
       party_role: 'local_representative',
-      is_primary: false,
+      is_primary_contact: false,
       is_authorized_signatory: false,
       authority_level: 2,
       can_delegate_authority: false,
@@ -111,14 +111,19 @@ assert(
   'ClientPortalAccessPanel renders exact required heading, subtitle, and Access Project button'
 );
 
+const edgeFnSrc = readRepoFile('supabase/functions/client-portal-email-login/index.ts');
+
 assert(
   '1. Dedicated Client Portal Access',
-  'Email normalization + OTP verification without auto-creating accounts',
+  'Email normalization + direct OTP-free Edge Function authentication without auto-creating accounts',
   normalizeClientEmail('  Client.Name@Example.COM  ') === 'client.name@example.com' &&
-    accessServiceSrc.includes('shouldCreateUser: false') &&
-    accessServiceSrc.includes('check_client_portal_access_eligibility') &&
-    accessServiceSrc.includes('verifyOtp'),
-  'Email is normalized, eligibility RPC checked first, and signInWithOtp uses shouldCreateUser: false'
+    !accessPanelSrc.toLowerCase().includes('otp') &&
+    !accessServiceSrc.includes('signInWithOtp') &&
+    accessServiceSrc.includes("functions.invoke(\n      'client-portal-email-login'") &&
+    accessServiceSrc.includes('setSession') &&
+    edgeFnSrc.includes('generateLink') &&
+    edgeFnSrc.includes('verifyOtp'),
+  'Clients sign in directly with email only (zero OTP prompt) via server-side Edge Function session minting'
 );
 
 // ============================================================================
@@ -130,23 +135,27 @@ const sectionCSql = readRepoFile(
 
 assert(
   '2. Unknown & Inactive Client Rejection',
-  'Generic non-enumerating message does not reveal whether an email exists',
-  CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('if this email address is registered') &&
-    !CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('not found') &&
-    !CLIENT_PORTAL_GENERIC_VERIFICATION_MESSAGE.toLowerCase().includes('does not exist'),
-  'Generic verification message prevents email enumeration'
+  'Generic unavailable message does not leak database internals or grant unverified access',
+  CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('not available') &&
+    !CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('sql') &&
+    !CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('pgrst'),
+  'Client unavailable message stays clean and non-technical'
 );
 
 assert(
   '2. Unknown & Inactive Client Rejection',
-  'Eligibility RPC requires active profile, active contact, portal_enabled, active project access, and excludes internal staff',
+  'Edge Function & SQL enforce active profile, active contact, portal_enabled, active project access, and strict staff exclusion',
   sectionCSql.includes("pr.status = 'active'") &&
     sectionCSql.includes('cc.is_active = true') &&
     sectionCSql.includes('COALESCE(c.portal_enabled, true) = true') &&
     sectionCSql.includes('cpa.is_active = true') &&
     sectionCSql.includes('cpa.revoked_at IS NULL') &&
-    sectionCSql.includes('NOT public.auth_is_internal_staff(u.id)'),
-  'SQL eligibility RPC rejects unknown, inactive, suspended, disabled-portal, revoked, and staff emails'
+    sectionCSql.includes('NOT public.auth_is_internal_staff(u.id)') &&
+    edgeFnSrc.includes('INTERNAL_STAFF_SLUGS') &&
+    edgeFnSrc.includes('hasStaffRole') &&
+    edgeFnSrc.includes('.eq("is_active", true)') &&
+    edgeFnSrc.includes('.is("revoked_at", null)'),
+  'Server-side Edge Function and SQL eligibility reject unknown, inactive, suspended, disabled-portal, revoked, and staff emails'
 );
 
 // ============================================================================
@@ -305,6 +314,8 @@ const delegatedAuthEval: EffectiveAuthorityEvaluation = {
         can_acknowledge_completions: true,
       },
       max_approval_limit: 500_000,
+      currency: 'NGN',
+      reason: 'Scheduled executive coverage',
       starts_at: '2026-12-01T00:00:00Z',
       ends_at: '2026-12-31T23:59:59Z',
       status: 'active',
@@ -433,11 +444,15 @@ assert(
   'Unsafe SELECT * fallbacks removed; services fail closed to DB-boundary RPCs'
 );
 
+const getClientAuthProjectsBody = restoreSql.slice(
+  restoreSql.indexOf('CREATE FUNCTION public.get_client_authorized_projects')
+);
+
 assert(
   '6. Financial & Subcontract Protection',
   'get_client_authorized_projects uses explicit allowlist (zero p.* or to_jsonb) and get_client_weekly_summaries restricts drafts & strips financials',
   restoreSql.includes('CREATE FUNCTION public.get_client_authorized_projects') &&
-    !restoreSql.includes('to_jsonb(d)') &&
+    !getClientAuthProjectsBody.slice(0, getClientAuthProjectsBody.indexOf('$$;')).includes('to_jsonb(') &&
     restoreSql.includes("ws.status = 'released'") &&
     restoreSql.includes("- 'subcontract_value'") &&
     restoreSql.includes("- 'contract_value'"),
