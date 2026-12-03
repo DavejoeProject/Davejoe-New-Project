@@ -86,6 +86,12 @@ export const ClientPortalAccountsPanel: React.FC<{
   const [invAuth, setInvAuth] = useState<ProjectAuthorityMatrix>(DEFAULT_AUTHORITIES);
   const [generatedLink, setGeneratedLink] = useState<{ url: string; email: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [recentlyCreatedAccount, setRecentlyCreatedAccount] = useState<{
+    id: string;
+    name: string;
+    contactPerson: string;
+    email: string;
+  } | null>(null);
 
   const openEditAccount = (acc: ClientAccount) => {
     setEditingAccountId(acc.id);
@@ -119,7 +125,7 @@ export const ClientPortalAccountsPanel: React.FC<{
     e.preventDefault();
     setSaving(true);
     try {
-      await ClientPortalService.upsertClientAccount({
+      const savedAccount = await ClientPortalService.upsertClientAccount({
         id: editingAccountId || undefined,
         name: accName,
         account_type: accType,
@@ -132,14 +138,36 @@ export const ClientPortalAccountsPanel: React.FC<{
         address: accAddress || undefined,
         portal_enabled: true,
       });
+      const wasEditing = Boolean(editingAccountId);
       resetAccountForm();
       await onRefresh();
-      onSuccess(editingAccountId ? 'Client account updated.' : 'Client account created.');
+      if (!wasEditing && savedAccount?.id) {
+        setRecentlyCreatedAccount({
+          id: savedAccount.id,
+          name: savedAccount.company_name || savedAccount.name,
+          contactPerson: savedAccount.contact_person || savedAccount.name,
+          email: savedAccount.email || '',
+        });
+      }
+      onSuccess(
+        wasEditing
+          ? 'Client account updated.'
+          : 'Client account created. Issue a portal invitation or Client/Project Partner credential so the client can sign in.'
+      );
     } catch (err: any) {
       onError(err?.message || 'Unable to save client account.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleOpenQuickInviteForNewAccount = () => {
+    if (!recentlyCreatedAccount) return;
+    setInvClientId(recentlyCreatedAccount.id);
+    setInvName(recentlyCreatedAccount.contactPerson);
+    setInvEmail(recentlyCreatedAccount.email);
+    setShowInviteForm(true);
+    setRecentlyCreatedAccount(null);
   };
 
   const applyRolePreset = (role: PartyRole) => {
@@ -299,6 +327,38 @@ export const ClientPortalAccountsPanel: React.FC<{
           </button>
         </div>
       </div>
+
+      {/* Newly Created Client Account Portal Activation Prompt */}
+      {recentlyCreatedAccount && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-amber-950">
+              Next Step: Activate Portal Login for {recentlyCreatedAccount.name}
+            </p>
+            <p className="text-[11px] text-amber-800 leading-relaxed">
+              Creating a commercial client record does not automatically create a portal password or project link. Issue a secure invitation to authorize their projects.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenQuickInviteForNewAccount}
+              className="px-3.5 py-2 rounded-lg bg-[#18b892] hover:bg-[#149f7e] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Issue Portal Invite for {recentlyCreatedAccount.name}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecentlyCreatedAccount(null)}
+              aria-label="Dismiss portal invite prompt"
+              className="p-1.5 text-amber-700 hover:text-amber-950 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Generated Invite Link Banner */}
       {generatedLink && (

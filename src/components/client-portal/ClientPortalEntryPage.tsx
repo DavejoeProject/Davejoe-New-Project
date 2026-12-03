@@ -9,10 +9,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { supabase } from '../../lib/supabase';
 import { getRouteForRole } from '../../services/authService';
 import {
   ClientPortalAccessService,
-  CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
+  getClientPortalReasonMessage,
   ResolvedClientPortalSession,
 } from '../../services/clientPortalAccessService';
 import { ClientPortalAccessPanel } from './ClientPortalAccessPanel';
@@ -25,6 +26,11 @@ export const ClientPortalEntryPage: React.FC = () => {
   const [checkingSession, setCheckingSession] = useState(true);
   const [resolvedSession, setResolvedSession] = useState<ResolvedClientPortalSession | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [isRecoveryMode, setIsRecoveryMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('mode') === 'recovery' || window.location.hash.includes('type=recovery');
+  });
 
   const requestedReturnPath = (() => {
     const state = location.state as { from?: string } | null;
@@ -38,7 +44,38 @@ export const ClientPortalEntryPage: React.FC = () => {
     return '/client-portal/dashboard';
   })();
 
+  // Support Supabase PASSWORD_RECOVERY auth event & PKCE recovery links right inside /client-portal
+  useEffect(() => {
+    let active = true;
+
+    const params = new URLSearchParams(location.search);
+    const code = params.get('code');
+    if (params.get('mode') === 'recovery' && code) {
+      void supabase.auth.exchangeCodeForSession(code).then(({ error }) => {
+        if (active && !error) {
+          setIsRecoveryMode(true);
+        }
+      });
+    }
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (active && event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [location.search]);
+
   const evaluateCurrentSession = useCallback(async () => {
+    if (isRecoveryMode) {
+      setCheckingSession(false);
+      return;
+    }
+
     setCheckingSession(true);
     try {
       const resolved =
@@ -51,7 +88,7 @@ export const ClientPortalEntryPage: React.FC = () => {
     } finally {
       setCheckingSession(false);
     }
-  }, [navigate, requestedReturnPath]);
+  }, [isRecoveryMode, navigate, requestedReturnPath]);
 
   useEffect(() => {
     if (isInitialized && !authLoading) {
@@ -60,8 +97,15 @@ export const ClientPortalEntryPage: React.FC = () => {
   }, [isInitialized, authLoading, user?.id, evaluateCurrentSession]);
 
   const handleVerified = async () => {
+    setIsRecoveryMode(false);
     await refreshProfile();
     navigate(requestedReturnPath, { replace: true });
+  };
+
+  const handleCancelRecovery = async () => {
+    setIsRecoveryMode(false);
+    navigate('/client-portal', { replace: true });
+    await evaluateCurrentSession();
   };
 
   const handleStaffSignOut = async () => {
@@ -131,8 +175,8 @@ export const ClientPortalEntryPage: React.FC = () => {
                   <span>Direct Registered Access</span>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                  Instant sign-in with your registered project email and project-level authority
-                  controls.
+                  Dedicated sign-in with your registered project email, portal password, and
+                  project-level authority controls.
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -150,7 +194,13 @@ export const ClientPortalEntryPage: React.FC = () => {
 
           {/* Right Column: Access Card / Session Isolation State */}
           <section className="lg:col-span-6 w-full max-w-md mx-auto lg:max-w-none">
-            {checkingSession || authLoading ? (
+            {isRecoveryMode ? (
+              <ClientPortalAccessPanel
+                onVerified={handleVerified}
+                initialRecoveryMode
+                onCancelRecovery={handleCancelRecovery}
+              />
+            ) : checkingSession || authLoading ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center shadow-sm">
                 <Loader2 className="w-7 h-7 text-[#18b892] animate-spin mx-auto mb-3" />
                 <p className="text-sm font-medium text-slate-700">
@@ -211,10 +261,12 @@ export const ClientPortalEntryPage: React.FC = () => {
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      Client Access Unavailable
+                      {resolvedSession.reason === 'service_unavailable'
+                        ? 'Portal Service Temporarily Unavailable'
+                        : 'Client Access Unavailable'}
                     </h2>
                     <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                      {CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE}
+                      {getClientPortalReasonMessage(resolvedSession.reason)}
                     </p>
                   </div>
                 </div>

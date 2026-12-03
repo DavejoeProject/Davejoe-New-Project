@@ -1,17 +1,51 @@
 import { supabase } from '../lib/supabase';
 import { ClientRateLimiter, validateEmail } from '../lib/validation';
+import { sanitizeClientPortalError } from '../lib/portalSecurity';
 import { ClientPortalService } from './clientPortalService';
 export { sanitizeClientPortalError } from '../lib/portalSecurity';
 
-const emailLoginLimiter = new ClientRateLimiter(8, 60_000);
+const emailCheckLimiter = new ClientRateLimiter(10, 60_000);
+const passwordLoginLimiter = new ClientRateLimiter(8, 60_000);
+const passwordResetLimiter = new ClientRateLimiter(5, 60_000);
 
 export const CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE =
   'Project portal access is not available for this email address. Please verify the registered address or contact your Davejoe Interiors representative.';
 
-export interface ClientPortalEmailAuthResult {
+export const CLIENT_PORTAL_SERVICE_UNAVAILABLE_MESSAGE =
+  'Your sign-in succeeded, but the project portal database service is temporarily unavailable. Please contact Davejoe support.';
+
+export type ClientPortalEligibilityStatus =
+  | 'ready'
+  | 'pending_invitation'
+  | 'portal_setup_required'
+  | 'inactive'
+  | 'no_project_access'
+  | 'internal_staff'
+  | 'not_found'
+  | 'invalid_email'
+  | 'rpc_unavailable'
+  | 'service_error';
+
+export interface ClientPortalEligibilityResult {
+  canProceedToPassword: boolean;
+  normalizedEmail: string;
+  status: ClientPortalEligibilityStatus;
+  message?: string;
+  isInternalStaff?: boolean;
+}
+
+export interface ClientPortalAuthResult {
   success: boolean;
   normalizedEmail: string;
   error?: string;
+  isInternalStaff?: boolean;
+  reason?: string;
+}
+
+export interface ClientPortalPasswordResetResult {
+  success: boolean;
+  normalizedEmail: string;
+  message: string;
   isInternalStaff?: boolean;
 }
 
@@ -51,6 +85,23 @@ export function normalizeClientEmail(raw: string | null | undefined): string {
   return String(raw || '').trim().toLowerCase();
 }
 
+export function getClientPortalReasonMessage(reason?: string): string {
+  switch (reason) {
+    case 'staff_session_isolated':
+      return 'This email belongs to a Davejoe staff account. Please sign in through the staff login page.';
+    case 'inactive_account':
+      return 'Your portal account is currently inactive or suspended. Please contact your Davejoe Interiors representative.';
+    case 'no_active_client_contact':
+      return 'Your sign-in succeeded, but no active client contact record is linked to this account yet. Please contact your Davejoe Interiors representative.';
+    case 'no_active_project_access':
+      return 'Your account is active, but no projects have been assigned to your portal profile yet. Please ask your Davejoe Interiors representative to grant project access.';
+    case 'service_unavailable':
+      return CLIENT_PORTAL_SERVICE_UNAVAILABLE_MESSAGE;
+    default:
+      return CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE;
+  }
+}
+
 function isMissingRpcError(error: any): boolean {
   const code = String(error?.code || '');
   const msg = String(error?.message || '').toLowerCase();
@@ -66,26 +117,133 @@ function isMissingRpcError(error: any): boolean {
  * Constant-floor delay so non-eligible lookups do not return significantly faster
  * than eligible lookups in the UI.
  */
-async function ensureMinimumElapsed(startedAt: number, minMs: number = 220): Promise<void> {
+async function ensureMinimumElapsed(startedAt: number, minMs: number = 200): Promise<void> {
   const elapsed = Date.now() - startedAt;
   if (elapsed < minMs) {
     await new Promise((resolve) => setTimeout(resolve, minMs - elapsed));
   }
 }
 
+function mapEligibilityStatusToMessage(status: ClientPortalEligibilityStatus): string {
+  switch (status) {
+    case 'internal_staff':
+      return 'This email belongs to a Davejoe staff account. Please sign in through the staff login page.';
+    case 'pending_invitation':
+      return 'Your project portal invitation is waiting to be accepted. Please open your Davejoe invitation link to set your portal password, or contact your Davejoe Interiors representative to resend it.';
+    case 'portal_setup_required':
+      return 'Your client profile exists, but your project portal login has not been activated yet. Please ask your Davejoe Interiors representative to issue your portal invitation or credentials.';
+    case 'inactive':
+      return 'Your portal access is currently inactive or suspended. Please contact your Davejoe Interiors representative.';
+    case 'no_project_access':
+      return 'Your account is active, but no projects have been assigned to your portal profile yet. Please ask your Davejoe Interiors representative to grant project access.';
+    case 'invalid_email':
+      return 'Please enter a valid email address.';
+    case 'service_error':
+      return 'Unable to reach portal verification right now. Please try again shortly.';
+    case 'not_found':
+    default:
+      return CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE;
+  }
+}
+
 export class ClientPortalAccessService {
   /**
-   * Direct Email-Only Client Portal Authentication (No OTP required):
-   *  - Normalizes and validates the client email
-   *  - Invokes the `client-portal-email-login` Edge Function, which verifies
-   *    active client status, portal_enabled, active project access, and strict
-   *    internal-staff exclusion server-side before issuing a real Supabase Auth session
-   *  - Stores the verified session via `supabase.auth.setSession`
-   *  - Double-verifies client authorization from `auth.uid()` before proceeding
+   * Step 1 on `/client-portal`:
+   * Checks PII-free eligibility for the normalized email without creating accounts
+   * or issuing sessions. If the eligibility RPC is not yet deployed on the live DB,
+   * falls back cleanly (`rpc_unavailable`) so existing password-provisioned client
+   * accounts can still sign in via Step 2.
    */
-  static async authenticateClientByEmail(
+  static async checkClientEmailEligibility(
     rawEmail: string
-  ): Promise<ClientPortalEmailAuthResult> {
+  ): Promise<ClientPortalEligibilityResult> {
+    const emailValidation = validateEmail(rawEmail);
+    const normalizedEmail = normalizeClientEmail(rawEmail);
+
+    if (!emailValidation.valid) {
+      return {
+        canProceedToPassword: false,
+        normalizedEmail,
+        status: 'invalid_email',
+        message: emailValidation.error || 'Please enter a valid email address.',
+      };
+    }
+
+    const rate = emailCheckLimiter.check();
+    if (!rate.allowed) {
+      return {
+        canProceedToPassword: false,
+        normalizedEmail,
+        status: 'service_error',
+        message: `Too many access attempts. Please wait ${rate.retryAfterSec} seconds before trying again.`,
+      };
+    }
+
+    const startedAt = Date.now();
+
+    try {
+      const { data, error } = await supabase.rpc('check_client_portal_access_eligibility', {
+        p_email: normalizedEmail,
+      });
+
+      await ensureMinimumElapsed(startedAt);
+
+      if (error) {
+        if (isMissingRpcError(error)) {
+          return {
+            canProceedToPassword: true,
+            normalizedEmail,
+            status: 'rpc_unavailable',
+          };
+        }
+
+        return {
+          canProceedToPassword: false,
+          normalizedEmail,
+          status: 'service_error',
+          message: mapEligibilityStatusToMessage('service_error'),
+        };
+      }
+
+      const payload = (data && typeof data === 'object' ? data : {}) as Record<string, any>;
+      const statusCode = String(payload.status_code || (payload.eligible ? 'ready' : 'not_found')) as ClientPortalEligibilityStatus;
+
+      if (payload.eligible === true || statusCode === 'ready') {
+        return {
+          canProceedToPassword: true,
+          normalizedEmail,
+          status: 'ready',
+        };
+      }
+
+      return {
+        canProceedToPassword: false,
+        normalizedEmail,
+        status: statusCode,
+        isInternalStaff: statusCode === 'internal_staff',
+        message: mapEligibilityStatusToMessage(statusCode),
+      };
+    } catch {
+      await ensureMinimumElapsed(startedAt);
+      return {
+        canProceedToPassword: false,
+        normalizedEmail,
+        status: 'service_error',
+        message: mapEligibilityStatusToMessage('service_error'),
+      };
+    }
+  }
+
+  /**
+   * Step 2 on `/client-portal`:
+   * Authenticates the client using standard Supabase Auth email + password,
+   * enforces strict staff-vs-client session isolation, and verifies active
+   * client contact + project access from `auth.uid()`.
+   */
+  static async authenticateClientWithPassword(
+    rawEmail: string,
+    password: string
+  ): Promise<ClientPortalAuthResult> {
     const emailValidation = validateEmail(rawEmail);
     const normalizedEmail = normalizeClientEmail(rawEmail);
 
@@ -97,95 +255,59 @@ export class ClientPortalAccessService {
       };
     }
 
-    const rate = emailLoginLimiter.check();
+    if (!password || !password.trim()) {
+      return {
+        success: false,
+        normalizedEmail,
+        error: 'Please enter your portal password.',
+      };
+    }
+
+    const rate = passwordLoginLimiter.check();
     if (!rate.allowed) {
       return {
         success: false,
         normalizedEmail,
-        error: `Too many access attempts. Please wait ${rate.retryAfterSec} seconds before trying again.`,
+        error: `Too many sign-in attempts. Please wait ${rate.retryAfterSec} seconds before trying again.`,
       };
     }
 
     const startedAt = Date.now();
 
-    const { data, error } = await supabase.functions.invoke(
-      'client-portal-email-login',
-      {
-        body: { email: normalizedEmail },
-      }
-    );
-
-    if (error) {
-      await ensureMinimumElapsed(startedAt);
-      let parsedBody: Record<string, any> | null = null;
-      try {
-        const ctx = (error as any).context;
-        if (ctx && typeof ctx.json === 'function') {
-          parsedBody = await ctx.json();
-        }
-      } catch {
-        parsedBody = null;
-      }
-
-      if (parsedBody?.is_internal_staff) {
-        return {
-          success: false,
-          normalizedEmail,
-          isInternalStaff: true,
-          error:
-            'This email belongs to a Davejoe staff account. Please sign in through the staff login page.',
-        };
-      }
-
-      const fnStatus = Number((error as any)?.context?.status || 0);
-      if (fnStatus === 404) {
-        return {
-          success: false,
-          normalizedEmail,
-          error:
-            'Client email sign-in service is not yet deployed on the server. Please deploy the client-portal-email-login Edge Function.',
-        };
-      }
-
-      return {
-        success: false,
-        normalizedEmail,
-        error:
-          typeof parsedBody?.error === 'string' && parsedBody.error.trim()
-            ? parsedBody.error
-            : CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
-      };
-    }
-
-    const accessToken =
-      data && typeof data === 'object' ? String((data as any).access_token || '') : '';
-    const refreshToken =
-      data && typeof data === 'object' ? String((data as any).refresh_token || '') : '';
-
-    if (!accessToken || !refreshToken) {
-      await ensureMinimumElapsed(startedAt);
-      return {
-        success: false,
-        normalizedEmail,
-        error: CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
-      };
-    }
-
-    const { error: sessionErr } = await supabase.auth.setSession({
-      access_token: accessToken,
-      refresh_token: refreshToken,
+    const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
     });
 
-    if (sessionErr) {
+    if (signInErr || !signInData?.session) {
       await ensureMinimumElapsed(startedAt);
+      const rawMsg = String(signInErr?.message || '').toLowerCase();
+      if (rawMsg.includes('email not confirmed')) {
+        return {
+          success: false,
+          normalizedEmail,
+          error:
+            'Your email address has not been confirmed yet. Use the password setup option below or contact your Davejoe Interiors representative.',
+        };
+      }
+      if (rawMsg.includes('invalid login credentials') || rawMsg.includes('invalid_credentials')) {
+        return {
+          success: false,
+          normalizedEmail,
+          error:
+            'Incorrect password or unactivated portal login. Verify your password or use the password setup link below.',
+        };
+      }
       return {
         success: false,
         normalizedEmail,
-        error: 'Unable to establish your project portal session. Please try again.',
+        error: sanitizeClientPortalError(
+          signInErr,
+          'Unable to sign in to the project portal right now. Please try again.'
+        ),
       };
     }
 
-    // Store client role preference for AuthContext role resolution
     if (typeof window !== 'undefined') {
       sessionStorage.setItem('davejoe_active_role_preference', 'client_partner');
     }
@@ -194,13 +316,13 @@ export class ClientPortalAccessService {
     if (!resolved.authorized || resolved.isInternalStaff) {
       await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       await ensureMinimumElapsed(startedAt);
+      const reason = resolved.isInternalStaff ? 'staff_session_isolated' : resolved.reason;
       return {
         success: false,
         normalizedEmail,
         isInternalStaff: resolved.isInternalStaff,
-        error: resolved.isInternalStaff
-          ? 'This email belongs to a Davejoe staff account. Please sign in through the staff login page.'
-          : CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE,
+        reason,
+        error: getClientPortalReasonMessage(reason),
       };
     }
 
@@ -208,6 +330,139 @@ export class ClientPortalAccessService {
     return {
       success: true,
       normalizedEmail,
+    };
+  }
+
+  /**
+   * Sends a password setup / reset email redirecting strictly back to `/client-portal?mode=recovery`
+   * so clients never get sent to the staff `/login` workflow. Blocks internal staff accounts.
+   */
+  static async requestClientPasswordReset(
+    rawEmail: string
+  ): Promise<ClientPortalPasswordResetResult> {
+    const emailValidation = validateEmail(rawEmail);
+    const normalizedEmail = normalizeClientEmail(rawEmail);
+
+    if (!emailValidation.valid) {
+      return {
+        success: false,
+        normalizedEmail,
+        message: emailValidation.error || 'Please enter a valid email address.',
+      };
+    }
+
+    const rate = passwordResetLimiter.check();
+    if (!rate.allowed) {
+      return {
+        success: false,
+        normalizedEmail,
+        message: `Too many requests. Please wait ${rate.retryAfterSec} seconds before trying again.`,
+      };
+    }
+
+    const eligibility = await this.checkClientEmailEligibility(normalizedEmail);
+    if (eligibility.isInternalStaff) {
+      return {
+        success: false,
+        normalizedEmail,
+        isInternalStaff: true,
+        message:
+          'This email belongs to a Davejoe staff account. Please use password recovery on the staff login page.',
+      };
+    }
+
+    if (eligibility.status === 'service_error') {
+      return {
+        success: false,
+        normalizedEmail,
+        message: eligibility.message || 'Unable to verify email right now. Please try again shortly.',
+      };
+    }
+
+    const redirectTo =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/client-portal?mode=recovery`
+        : undefined;
+
+    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo,
+    });
+
+    if (error) {
+      return {
+        success: false,
+        normalizedEmail,
+        message: sanitizeClientPortalError(
+          error,
+          'Unable to send password setup email right now. Please contact your Davejoe Interiors representative.'
+        ),
+      };
+    }
+
+    return {
+      success: true,
+      normalizedEmail,
+      message:
+        'If this email is registered for the Client Portal, a password setup link has been sent to your inbox.',
+    };
+  }
+
+  /**
+   * Completes client password setup/recovery right inside `/client-portal`.
+   */
+  static async completeClientPasswordRecovery(
+    newPassword: string
+  ): Promise<ClientPortalAuthResult> {
+    if (!newPassword || newPassword.length < 8) {
+      return {
+        success: false,
+        normalizedEmail: '',
+        error: 'Password must be at least 8 characters long.',
+      };
+    }
+
+    if (newPassword.length > 128) {
+      return {
+        success: false,
+        normalizedEmail: '',
+        error: 'Password exceeds maximum length (128 characters).',
+      };
+    }
+
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    const email = normalizeClientEmail(data?.user?.email);
+
+    if (error) {
+      return {
+        success: false,
+        normalizedEmail: email,
+        error: sanitizeClientPortalError(
+          error,
+          'Unable to update your password. Your link may have expired—request a new setup email.'
+        ),
+      };
+    }
+
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('davejoe_active_role_preference', 'client_partner');
+    }
+
+    const resolved = await this.resolveAuthenticatedClientPortalSession();
+    if (!resolved.authorized || resolved.isInternalStaff) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      const reason = resolved.isInternalStaff ? 'staff_session_isolated' : resolved.reason;
+      return {
+        success: false,
+        normalizedEmail: email,
+        isInternalStaff: resolved.isInternalStaff,
+        reason,
+        error: getClientPortalReasonMessage(reason),
+      };
+    }
+
+    return {
+      success: true,
+      normalizedEmail: email,
     };
   }
 
@@ -251,13 +506,13 @@ export class ClientPortalAccessService {
       };
     }
 
-    // Safe fail-closed fallback ONLY if the new RPC migration has not been applied yet
+    // Real DB / network error must fail closed as service_unavailable, not blame the user's email
     if (rpcErr && !isMissingRpcError(rpcErr)) {
       return {
         authenticated: true,
         authorized: false,
         isInternalStaff: false,
-        reason: 'verification_unavailable',
+        reason: 'service_unavailable',
         activeProjectIds: [],
       };
     }
@@ -274,7 +529,17 @@ export class ClientPortalAccessService {
         .eq('user_id', user.id),
     ]);
 
-    if (profileRes.error || profileRes.data?.status !== 'active') {
+    if (profileRes.error || rolesRes.error) {
+      return {
+        authenticated: true,
+        authorized: false,
+        isInternalStaff: false,
+        reason: 'service_unavailable',
+        activeProjectIds: [],
+      };
+    }
+
+    if (!profileRes.data || profileRes.data.status !== 'active') {
       return {
         authenticated: true,
         authorized: false,
@@ -371,7 +636,7 @@ export class ClientPortalAccessService {
         authenticated: true,
         authorized: false,
         isInternalStaff: false,
-        reason: 'verification_unavailable',
+        reason: 'service_unavailable',
         activeProjectIds: [],
       };
     }

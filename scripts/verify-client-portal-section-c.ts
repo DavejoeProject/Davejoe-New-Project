@@ -89,6 +89,9 @@ const loginPageSrc = readRepoFile('src/components/LoginPage.tsx');
 const accessPanelSrc = readRepoFile('src/components/client-portal/ClientPortalAccessPanel.tsx');
 const entryPageSrc = readRepoFile('src/components/client-portal/ClientPortalEntryPage.tsx');
 const accessServiceSrc = readRepoFile('src/services/clientPortalAccessService.ts');
+const projectServiceSrc = readRepoFile('src/services/projectService.ts');
+const accountsPanelSrc = readRepoFile('src/components/client-portal/ClientPortalAccountsPanel.tsx');
+const partnersModuleSrc = readRepoFile('src/components/client-portal/ClientPartnersManagementModule.tsx');
 const appSrc = readRepoFile('src/App.tsx');
 
 assert(
@@ -102,32 +105,39 @@ assert(
 
 assert(
   '1. Dedicated Client Portal Access',
-  'Access interface has exact required heading, subtitle, and button copy',
+  'Access interface has exact required heading, subtitle, Registered Email Address, and Access Project button',
   accessPanelSrc.includes('Access Your Project') &&
     accessPanelSrc.includes(
       'Enter the email address registered with Davejoe Interiors to access your project portal.'
     ) &&
+    accessPanelSrc.includes('Registered Email Address') &&
     accessPanelSrc.includes('Access Project'),
-  'ClientPortalAccessPanel renders exact required heading, subtitle, and Access Project button'
+  'ClientPortalAccessPanel renders exact required heading, subtitle, email field, and Access Project button'
 );
 
-const edgeFnSrc = readRepoFile('supabase/functions/client-portal-email-login/index.ts');
+const emailOnlyEdgeFnPath = path.resolve(
+  process.cwd(),
+  'supabase/functions/client-portal-email-login/index.ts'
+);
 
 assert(
   '1. Dedicated Client Portal Access',
-  'Email normalization + direct OTP-free Edge Function authentication without auto-creating accounts',
-  normalizeClientEmail('  Client.Name@Example.COM  ') === 'client.name@example.com' &&
+  'Email-only impersonation removed; two-step password-backed Supabase Auth + inline /client-portal recovery active (no OTP)',
+  !fs.existsSync(emailOnlyEdgeFnPath) &&
+    normalizeClientEmail('  Client.Name@Example.COM  ') === 'client.name@example.com' &&
     !accessPanelSrc.toLowerCase().includes('otp') &&
     !accessServiceSrc.includes('signInWithOtp') &&
-    accessServiceSrc.includes("functions.invoke(\n      'client-portal-email-login'") &&
-    accessServiceSrc.includes('setSession') &&
-    edgeFnSrc.includes('generateLink') &&
-    edgeFnSrc.includes('verifyOtp'),
-  'Clients sign in directly with email only (zero OTP prompt) via server-side Edge Function session minting'
+    !accessServiceSrc.includes('client-portal-email-login') &&
+    accessServiceSrc.includes('checkClientEmailEligibility') &&
+    accessServiceSrc.includes('supabase.auth.signInWithPassword') &&
+    accessServiceSrc.includes('resetPasswordForEmail') &&
+    accessServiceSrc.includes('/client-portal?mode=recovery') &&
+    entryPageSrc.includes('PASSWORD_RECOVERY'),
+  'Email-only impersonation Edge Function deleted; clients authenticate via two-step email check + password or inline recovery on /client-portal'
 );
 
 // ============================================================================
-// SUITE 2: Unknown / Inactive / Staff Email Rejection & Non-Enumeration (Part 1)
+// SUITE 2: Eligibility Classification, Service Error Separation & Admin Flows
 // ============================================================================
 const sectionCSql = readRepoFile(
   'supabase/migrations/20261203000001_v3_r1a_section_c_client_portal_access.sql'
@@ -135,27 +145,41 @@ const sectionCSql = readRepoFile(
 
 assert(
   '2. Unknown & Inactive Client Rejection',
-  'Generic unavailable message does not leak database internals or grant unverified access',
+  'Generic unavailable & service unavailable messages stay clean and distinguish DB unavailability from invalid email',
   CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('not available') &&
     !CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('sql') &&
-    !CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('pgrst'),
-  'Client unavailable message stays clean and non-technical'
+    !CLIENT_PORTAL_GENERIC_ACCESS_UNAVAILABLE_MESSAGE.toLowerCase().includes('pgrst') &&
+    accessServiceSrc.includes("status: 'rpc_unavailable'") &&
+    accessServiceSrc.includes("reason: 'service_unavailable'") &&
+    entryPageSrc.includes("resolvedSession.reason === 'service_unavailable'"),
+  'Service/RPC unavailability is distinguished from bad client credentials without exposing technical internals'
 );
 
 assert(
   '2. Unknown & Inactive Client Rejection',
-  'Edge Function & SQL enforce active profile, active contact, portal_enabled, active project access, and strict staff exclusion',
+  'SQL eligibility RPC returns PII-free status codes, enforces active/non-staff rules, and grants anon/authenticated execute',
   sectionCSql.includes("pr.status = 'active'") &&
     sectionCSql.includes('cc.is_active = true') &&
     sectionCSql.includes('COALESCE(c.portal_enabled, true) = true') &&
     sectionCSql.includes('cpa.is_active = true') &&
     sectionCSql.includes('cpa.revoked_at IS NULL') &&
     sectionCSql.includes('NOT public.auth_is_internal_staff(u.id)') &&
-    edgeFnSrc.includes('INTERNAL_STAFF_SLUGS') &&
-    edgeFnSrc.includes('hasStaffRole') &&
-    edgeFnSrc.includes('.eq("is_active", true)') &&
-    edgeFnSrc.includes('.is("revoked_at", null)'),
-  'Server-side Edge Function and SQL eligibility reject unknown, inactive, suspended, disabled-portal, revoked, and staff emails'
+    sectionCSql.includes("'pending_invitation'") &&
+    sectionCSql.includes("'portal_setup_required'") &&
+    sectionCSql.includes("'no_project_access'") &&
+    sectionCSql.includes("'internal_staff'") &&
+    sectionCSql.includes('GRANT EXECUTE ON FUNCTION public.check_client_portal_access_eligibility(text) TO anon, authenticated;'),
+  'SQL eligibility function enforces active profile/contact/portal/project rules, strict staff exclusion, and PII-free status classification'
+);
+
+assert(
+  '2. Unknown & Inactive Client Rejection',
+  'Admin registration normalizes client email, guides portal activation, and copies /client-portal instead of /login',
+  projectServiceSrc.includes('payload.email?.trim().toLowerCase() || null') &&
+    accountsPanelSrc.includes('Issue Portal Invite for') &&
+    partnersModuleSrc.includes('/client-portal') &&
+    !partnersModuleSrc.includes('`${window.location.origin}/login`'),
+  'Client email normalization, portal-invite prompt after account creation, and /client-portal credential sharing verified'
 );
 
 // ============================================================================

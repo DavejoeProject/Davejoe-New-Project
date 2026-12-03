@@ -305,7 +305,7 @@ export class ProjectService {
         .from('clients')
         .insert({
           name: payload.name.trim(),
-          email: payload.email?.trim() || null,
+          email: payload.email?.trim().toLowerCase() || null,
           phone: payload.phone?.trim() || null,
           address: payload.address?.trim() || null,
           city: payload.city?.trim() || null,

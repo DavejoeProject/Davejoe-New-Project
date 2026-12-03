@@ -334,6 +334,12 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 </div>
               </div>
             )}
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Creating a client organization here links the project record only. To grant Client Portal login access, issue credentials or an invitation under{' '}
+              <span className="font-semibold text-slate-700">Client/Project Partners</span> or{' '}
+              <span className="font-semibold text-slate-700">Accounts &amp; Invitations</span>.
+            </p>
           </div>
 
           {/* Section: Status & Financial Value */}

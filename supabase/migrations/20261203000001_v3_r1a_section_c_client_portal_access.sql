@@ -45,20 +45,44 @@ STABLE
 AS $$
 DECLARE
   v_email text := lower(trim(COALESCE(p_email, '')));
-  v_eligible boolean := false;
+  v_is_staff boolean := false;
+  v_is_ready boolean := false;
+  v_has_pending_invite boolean := false;
+  v_has_active_linked_contact boolean := false;
+  v_has_inactive_record boolean := false;
+  v_has_unactivated_setup boolean := false;
 BEGIN
   -- Basic format check before touching any tables
   IF v_email = '' OR length(v_email) > 254 OR position('@' in v_email) < 2 THEN
-    RETURN jsonb_build_object('eligible', false);
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'invalid_email'
+    );
   END IF;
 
-  -- Eligibility requires:
-  --   1. Existing Supabase Auth account (no automatic account creation)
-  --   2. Active public.profiles row
-  --   3. NOT an internal Davejoe staff account (strict staff-vs-client isolation)
-  --   4. Active client_contacts row bound to that auth user (and matching email)
-  --   5. Parent clients row has portal_enabled = true
-  --   6. At least one active, non-revoked client_project_access row
+  -- 1. Strict staff-vs-client session isolation check
+  SELECT EXISTS (
+    SELECT 1
+    FROM auth.users u
+    WHERE lower(trim(COALESCE(u.email, ''))) = v_email
+      AND u.deleted_at IS NULL
+      AND public.auth_is_internal_staff(u.id)
+  ) INTO v_is_staff;
+
+  IF v_is_staff THEN
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'internal_staff'
+    );
+  END IF;
+
+  -- 2. Ready for password authentication:
+  --    - Existing non-deleted, unbanned auth.users account
+  --    - Active public.profiles row
+  --    - Non-staff
+  --    - Active client_contacts row bound to that auth user (matching email)
+  --    - Parent clients row has portal_enabled = true
+  --    - At least one active, non-revoked client_project_access row
   SELECT EXISTS (
     SELECT 1
     FROM auth.users u
@@ -79,15 +103,150 @@ BEGIN
      AND cpa.revoked_at IS NULL
     WHERE lower(trim(COALESCE(u.email, ''))) = v_email
       AND u.deleted_at IS NULL
+      AND (u.banned_until IS NULL OR u.banned_until <= now())
       AND NOT public.auth_is_internal_staff(u.id)
-  ) INTO v_eligible;
+  ) INTO v_is_ready;
 
-  RETURN jsonb_build_object('eligible', COALESCE(v_eligible, false));
+  IF v_is_ready THEN
+    RETURN jsonb_build_object(
+      'eligible', true,
+      'status_code', 'ready'
+    );
+  END IF;
+
+  -- 3. Pending unexpired invitation awaiting acceptance
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.client_invitations ci
+    JOIN public.clients c
+      ON c.id = ci.client_id
+    WHERE lower(trim(COALESCE(ci.email, ''))) = v_email
+      AND ci.status = 'pending'
+      AND ci.expires_at > now()
+      AND COALESCE(c.portal_enabled, true) = true
+  ) INTO v_has_pending_invite;
+
+  IF v_has_pending_invite THEN
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'pending_invitation'
+    );
+  END IF;
+
+  -- 4. Active linked client account without any active project assignment
+  SELECT EXISTS (
+    SELECT 1
+    FROM auth.users u
+    JOIN public.profiles pr
+      ON pr.id = u.id
+     AND pr.status = 'active'
+    JOIN public.client_contacts cc
+      ON cc.user_id = u.id
+     AND cc.is_active = true
+     AND lower(trim(COALESCE(cc.email, ''))) = v_email
+    JOIN public.clients c
+      ON c.id = cc.client_id
+     AND COALESCE(c.portal_enabled, true) = true
+    WHERE lower(trim(COALESCE(u.email, ''))) = v_email
+      AND u.deleted_at IS NULL
+      AND (u.banned_until IS NULL OR u.banned_until <= now())
+      AND NOT public.auth_is_internal_staff(u.id)
+  ) INTO v_has_active_linked_contact;
+
+  IF v_has_active_linked_contact THEN
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'no_project_access'
+    );
+  END IF;
+
+  -- 5. Suspended, deactivated, or portal-disabled account/contact/client
+  SELECT (
+    EXISTS (
+      SELECT 1
+      FROM auth.users u
+      LEFT JOIN public.profiles pr ON pr.id = u.id
+      LEFT JOIN public.client_contacts cc
+        ON cc.user_id = u.id
+       AND lower(trim(COALESCE(cc.email, ''))) = v_email
+      LEFT JOIN public.clients c ON c.id = cc.client_id
+      WHERE lower(trim(COALESCE(u.email, ''))) = v_email
+        AND u.deleted_at IS NULL
+        AND NOT public.auth_is_internal_staff(u.id)
+        AND (
+          pr.status IS DISTINCT FROM 'active'
+          OR (u.banned_until IS NOT NULL AND u.banned_until > now())
+          OR (cc.id IS NOT NULL AND cc.is_active = false)
+          OR (c.id IS NOT NULL AND COALESCE(c.portal_enabled, true) = false)
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM public.clients c
+      WHERE lower(trim(COALESCE(c.email, ''))) = v_email
+        AND COALESCE(c.portal_enabled, true) = false
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM public.client_contacts cc
+      LEFT JOIN public.clients c ON c.id = cc.client_id
+      WHERE lower(trim(COALESCE(cc.email, ''))) = v_email
+        AND (cc.is_active = false OR (c.id IS NOT NULL AND COALESCE(c.portal_enabled, true) = false))
+    )
+  ) INTO v_has_inactive_record;
+
+  IF v_has_inactive_record THEN
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'inactive'
+    );
+  END IF;
+
+  -- 6. Commercial client / unlinked contact / auth user missing portal contact or invitation
+  SELECT (
+    EXISTS (
+      SELECT 1
+      FROM public.clients c
+      WHERE lower(trim(COALESCE(c.email, ''))) = v_email
+        AND COALESCE(c.portal_enabled, true) = true
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM public.client_contacts cc
+      JOIN public.clients c ON c.id = cc.client_id
+      WHERE lower(trim(COALESCE(cc.email, ''))) = v_email
+        AND cc.is_active = true
+        AND COALESCE(c.portal_enabled, true) = true
+        AND cc.user_id IS NULL
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM auth.users u
+      JOIN public.profiles pr ON pr.id = u.id AND pr.status = 'active'
+      WHERE lower(trim(COALESCE(u.email, ''))) = v_email
+        AND u.deleted_at IS NULL
+        AND (u.banned_until IS NULL OR u.banned_until <= now())
+        AND NOT public.auth_is_internal_staff(u.id)
+    )
+  ) INTO v_has_unactivated_setup;
+
+  IF v_has_unactivated_setup THEN
+    RETURN jsonb_build_object(
+      'eligible', false,
+      'status_code', 'portal_setup_required'
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'eligible', false,
+    'status_code', 'not_found'
+  );
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.check_client_portal_access_eligibility(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.check_client_portal_access_eligibility(text) TO service_role;
+REVOKE ALL ON FUNCTION public.check_client_portal_access_eligibility(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.check_client_portal_access_eligibility(text) TO anon, authenticated;
+
 
 -- ------------------------------------------------------------------------------
 -- 2. AUTHENTICATED CLIENT PORTAL IDENTITY RESOLVER (STRICTLY auth.uid()-DERIVED)

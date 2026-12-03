@@ -475,13 +475,13 @@ export const ClientPartnersManagementModule: React.FC<ClientPartnersManagementMo
 
   const handleCopyCredentials = async () => {
     if (!createdCredentials) return;
-    const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : '/login';
+    const loginUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}/client-portal` : '/client-portal';
     const text = [
       'Davejoe Interiors — Client & Project Partner Portal Access',
       `Name: ${createdCredentials.full_name}`,
       createdCredentials.company_name ? `Company: ${createdCredentials.company_name}` : null,
-      `Portal Login URL: ${loginUrl}`,
-      'Sign In As Role: Client / Project Partner',
+      `Client Portal URL: ${loginUrl}`,
       `Email: ${createdCredentials.email}`,
       `Temporary Password: ${createdCredentials.password}`,
     ]
@@ -850,7 +850,7 @@ export const ClientPartnersManagementModule: React.FC<ClientPartnersManagementMo
             </div>
           </div>
           <p className="text-2xl font-bold text-slate-900 mt-2">{metrics.active}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Authorized to sign in at /login</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Authorized to sign in at /client-portal</p>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs">
@@ -1206,7 +1206,7 @@ export const ClientPartnersManagementModule: React.FC<ClientPartnersManagementMo
                     <p className="text-xs text-emerald-800 mt-0.5">
                       {createdCredentials.full_name} is now registered in Client/Project Partners with{' '}
                       <strong>{createdCredentials.assigned_project_count}</strong> assigned project(s) and can sign in at{' '}
-                      <code className="font-mono bg-emerald-100 px-1 rounded">/login</code>.
+                      <code className="font-mono bg-emerald-100 px-1 rounded">/client-portal</code>.
                     </p>
                   </div>
                 </div>
@@ -2328,9 +2328,10 @@ export const ClientPartnersManagementModule: React.FC<ClientPartnersManagementMo
                         Login Email: <span className="font-mono text-slate-800">{selectedPartner.email}</span>
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        Portal Route: <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">/login</code>{' '}
-                        &rarr; select <strong>Client / Project Partner</strong> &rarr; redirects to{' '}
-                        <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">/client</code>
+                        Portal Route:{' '}
+                        <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">/client-portal</code>{' '}
+                        &rarr; opens{' '}
+                        <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">/client-portal/dashboard</code>
                       </p>
                     </div>
 
