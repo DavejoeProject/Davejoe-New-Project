@@ -41,6 +41,9 @@ import {
   Handshake,
   Layers,
   UserCheck,
+  Camera,
+  Send,
+  Inbox,
 } from 'lucide-react';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import { ProjectMaterialRemnantsModule } from '../remnants/ProjectMaterialRemnantsModule';
@@ -58,6 +61,9 @@ import { AddMaterialModal } from '../dashboard/AddMaterialModal';
 import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOperationsModule';
 import { ClientPartnersManagementModule } from '../client-portal/ClientPartnersManagementModule';
 import { WorkPackagesWorkspaceModule } from '../client-portal/WorkPackagesWorkspaceModule';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
+import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
+import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { UnifiedInventoryModule } from '../inventory/UnifiedInventoryModule';
 import { WorkforceDirectoryModule } from '../workforce/WorkforceDirectoryModule';
 import { VendorsPartnersModule } from '../vendors/VendorsPartnersModule';
@@ -76,6 +82,9 @@ type AdminTab =
   | 'vendors-partners'
   | 'projects'
   | 'work-packages'
+  | 'evidence-register'
+  | 'client-release'
+  | 'client-submissions'
   | 'attendance'
   | 'clients'
   | 'client-partners'
@@ -136,6 +145,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
     if (path.includes('/admin/attendance')) return 'attendance';
     if (path.includes('/admin/my-projects')) return 'my-projects';
     if (path.includes('/admin/work-packages')) return 'work-packages';
+    if (path.includes('/admin/evidence-register')) return 'evidence-register';
+    if (path.includes('/admin/client-release')) return 'client-release';
+    if (path.includes('/admin/client-submissions')) return 'client-submissions';
     if (path.includes('/admin/projects')) return 'projects';
     if (path.includes('/admin/client-partners')) return 'client-partners';
     if (path.includes('/admin/clients')) return 'clients';
@@ -276,6 +288,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
         { key: 'my-projects' as AdminTab, label: 'My Assigned Projects', icon: FolderKanban },
         { key: 'projects' as AdminTab, label: 'Projects', icon: FolderKanban, count: metrics.projectsCount },
         { key: 'work-packages' as AdminTab, label: 'Work Packages', icon: Layers },
+        { key: 'evidence-register' as AdminTab, label: 'Evidence Register', icon: Camera },
         { key: 'tasks' as AdminTab, label: 'Task Specifications', icon: ClipboardList },
         { key: 'workforce' as AdminTab, label: 'Staff', icon: Users, count: metrics.workforceCount },
         ...(canAccessWorkforceDirectory
@@ -292,6 +305,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
       title: 'COMMERCIAL & INTAKE',
       items: [
         { key: 'client-partners' as AdminTab, label: 'Client/Project Partners', icon: UserCheck },
+        { key: 'client-release' as AdminTab, label: 'Client Release Queue', icon: Send },
+        { key: 'client-submissions' as AdminTab, label: 'Client Evidence Submissions', icon: Inbox },
         { key: 'service-requests' as AdminTab, label: 'Service Requests', icon: FileQuestion },
         { key: 'inventory' as AdminTab, label: 'Inventory & Sales', icon: Package },
       ],
@@ -331,6 +346,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
         return getModuleUnreadCount(['projects', 'technical_qc']);
       case 'tasks':
         return getModuleUnreadCount(['tasks']);
+      case 'client-release':
+        return getModuleUnreadCount(['client_portal', 'completions']);
+      case 'client-submissions':
+        return getModuleUnreadCount(['requests_complaints']);
       case 'clients':
         return getModuleUnreadCount([
           'client_portal',
@@ -377,6 +396,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
     }
     if (mod === 'overtime' || mod === 'workforce') {
       handleSelectTab('workforce');
+      return true;
+    }
+    if (
+      mod === 'client_portal' &&
+      notification.related_table === 'evidence_verification_records'
+    ) {
+      handleSelectTab('client-release');
+      return true;
+    }
+    if (
+      mod === 'requests_complaints' &&
+      notification.related_table === 'client_submitted_evidence'
+    ) {
+      handleSelectTab('client-submissions');
       return true;
     }
     if (
@@ -608,6 +641,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
                 {activeTab === 'vendors-partners' && 'Vendors & Partners'}
                 {activeTab === 'projects' && 'Enterprise Projects'}
                 {activeTab === 'work-packages' && 'Work Packages'}
+                {activeTab === 'evidence-register' && 'Internal Evidence Register'}
+                {activeTab === 'client-release' && 'Client Release Queue'}
+                {activeTab === 'client-submissions' && 'Client Evidence Submissions'}
                 {activeTab === 'clients' && 'Client Management'}
                 {activeTab === 'photos' && 'Job Completion Photos'}
                 {activeTab === 'tasks' && 'Task Instructions & Specifications'}
@@ -629,6 +665,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
                 {activeTab === 'vendors-partners' && 'Suppliers, trade partners, settlement banking details, and private CAC documents.'}
                 {activeTab === 'projects' && 'Enterprise construction and civil engineering projects.'}
                 {activeTab === 'work-packages' && 'Structured trade packages, responsible supervisors, milestone verification, and blockers.'}
+                {activeTab === 'evidence-register' && 'Internal site evidence uploads held separately from QC sign-off and client release.'}
+                {activeTab === 'client-release' && 'Authorise QC-verified evidence for client visibility or append auditable corrections and withdrawals.'}
+                {activeTab === 'client-submissions' && 'Triage and respond to client concerns, defect reports, and confidential escalations.'}
                 {activeTab === 'clients' && 'Corporate and residential client accounts.'}
                 {activeTab === 'tasks' && 'Issue mandatory specifications, PPE, deliverables, and verify task handovers.'}
                 {activeTab === 'tools' && 'Track tool assignments, dispatch custody, returns, and damage condition audits.'}
@@ -1081,6 +1120,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
           {activeTab === 'work-packages' && (
             <WorkPackagesWorkspaceModule onBackToDashboard={() => handleSelectTab('dashboard')} />
           )}
+
+          {/* TAB: INTERNAL EVIDENCE REGISTER */}
+          {activeTab === 'evidence-register' && <EvidenceRegisterModule />}
+
+          {/* TAB: CLIENT RELEASE QUEUE */}
+          {activeTab === 'client-release' && <ClientReleaseQueueModule />}
+
+          {/* TAB: CLIENT EVIDENCE SUBMISSIONS */}
+          {activeTab === 'client-submissions' && <ClientSubmissionsReviewModule />}
 
           {/* TAB: ATTENDANCE */}
           {activeTab === 'attendance' && (

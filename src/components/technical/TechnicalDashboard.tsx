@@ -20,6 +20,8 @@ import {
   Wrench,
   RotateCcw,
   ShieldCheck,
+  Camera,
+  Inbox,
 } from 'lucide-react';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import { ProjectMaterialRemnantsModule } from '../remnants/ProjectMaterialRemnantsModule';
@@ -27,6 +29,9 @@ import { ToolsEquipmentModule } from '../tools/ToolsEquipmentModule';
 import { TaskInstructionsPanel } from '../tasks/TaskInstructionsPanel';
 import { AssignedProjectsSection } from '../projects/AssignedProjectsSection';
 import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOperationsModule';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
+import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
+import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
@@ -34,7 +39,17 @@ import { AppNotification } from '../../services/notificationService';
 export const TechnicalDashboard: React.FC = () => {
   const { user, profile, logout } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
-  const [activeTab, setActiveTab] = useState<'inspections' | 'client-qc' | 'projects' | 'tasks' | 'tools' | 'remnants'>('inspections');
+  const [activeTab, setActiveTab] = useState<
+    | 'inspections'
+    | 'qc-verification'
+    | 'evidence-register'
+    | 'client-submissions'
+    | 'client-qc'
+    | 'projects'
+    | 'tasks'
+    | 'tools'
+    | 'remnants'
+  >('inspections');
   const [inspections, setInspections] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -181,8 +196,24 @@ export const TechnicalDashboard: React.FC = () => {
               const mod = notification.source_module;
               if (mod === 'tasks') setActiveTab('tasks');
               else if (mod === 'projects') setActiveTab('projects');
-              else if (mod === 'work_packages' || mod === 'completions' || mod === 'specifications' || mod === 'variations' || mod === 'client_portal') setActiveTab('client-qc');
-              else setActiveTab('inspections');
+              else if (mod === 'technical_qc' && notification.related_table === 'project_evidence') {
+                setActiveTab('qc-verification');
+              } else if (
+                mod === 'requests_complaints' &&
+                notification.related_table === 'client_submitted_evidence'
+              ) {
+                setActiveTab('client-submissions');
+              } else if (
+                mod === 'work_packages' ||
+                mod === 'completions' ||
+                mod === 'specifications' ||
+                mod === 'variations' ||
+                mod === 'client_portal'
+              ) {
+                setActiveTab('client-qc');
+              } else {
+                setActiveTab('inspections');
+              }
               return true;
             }}
           />
@@ -223,6 +254,9 @@ export const TechnicalDashboard: React.FC = () => {
         <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x flex-nowrap">
           {[
             { key: 'inspections', label: 'Technical Inspections', icon: ClipboardCheck, alertCount: getModuleUnreadCount(['technical_qc']) },
+            { key: 'qc-verification', label: 'QC Verification', icon: ShieldCheck, alertCount: getModuleUnreadCount(['technical_qc']) },
+            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0 },
+            { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox, alertCount: getModuleUnreadCount(['requests_complaints']) },
             { key: 'client-qc', label: 'Pre-Work & Area QC', icon: ShieldCheck, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'specifications', 'variations', 'client_portal']) },
             { key: 'projects', label: 'My Assigned Projects', icon: FolderKanban, alertCount: getModuleUnreadCount(['projects']) },
             { key: 'tasks', label: 'Task Verification & Handovers', icon: FileCheck, alertCount: getModuleUnreadCount(['tasks']) },
@@ -534,6 +568,15 @@ export const TechnicalDashboard: React.FC = () => {
 
         {/* Tab 5: Pre-Work Surface Inspections, Area Completion QC & Subsequent Damage */}
         {activeTab === 'client-qc' && <ClientPortalOperationsModule mode="qc" />}
+
+        {/* Tab 6: QC Evidence Verification Queue (Conflict-of-interest protected) */}
+        {activeTab === 'qc-verification' && <QcVerificationQueueModule />}
+
+        {/* Tab 7: Internal Site Evidence Register */}
+        {activeTab === 'evidence-register' && <EvidenceRegisterModule />}
+
+        {/* Tab 8: Client-Submitted Evidence & Complaints Review */}
+        {activeTab === 'client-submissions' && <ClientSubmissionsReviewModule />}
       </main>
 
       {/* Record Inspection Modal */}

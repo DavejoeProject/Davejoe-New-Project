@@ -345,6 +345,38 @@ export default function App() {
             }
           />
           <Route
+            path="/management/evidence-register"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="evidence-register" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/qc-verification"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="qc-verification" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/client-release"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="client-release" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/client-submissions"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="client-submissions" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
             path="/management/workforce/performance"
             element={
               <ManagementRouteGuard>

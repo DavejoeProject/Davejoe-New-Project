@@ -44,6 +44,9 @@ import {
   Building2,
   Layers,
   UserCheck,
+  Camera,
+  Send,
+  Inbox,
 } from 'lucide-react';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { BRAND_ASSETS } from '../../config/branding';
@@ -60,11 +63,15 @@ export type DashboardNavKey =
   | 'service-requests'
   | 'client-portal'
   | 'client-partners'
+  | 'client-release'
+  | 'client-submissions'
   // PROJECT PLANNING & PROJECTIONS
   | 'planning'
   // PROJECTS
   | 'all-projects'
   | 'work-packages'
+  | 'evidence-register'
+  | 'qc-verification'
   | 'project-performance'
   | 'milestones'
   | 'inspections'
@@ -131,6 +138,8 @@ export const SIDEBAR_SECTIONS: NavSectionConfig[] = [
     items: [
       { key: 'client-partners', label: 'Client/Project Partners', icon: UserCheck },
       { key: 'client-portal', label: 'Client Portal & Protection', icon: Building2 },
+      { key: 'client-release', label: 'Client Release Queue', icon: Send },
+      { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox },
       { key: 'service-requests', label: 'Service Requests', icon: FileQuestion },
     ],
   },
@@ -145,6 +154,8 @@ export const SIDEBAR_SECTIONS: NavSectionConfig[] = [
     items: [
       { key: 'all-projects', label: 'All Projects', icon: FolderKanban },
       { key: 'work-packages', label: 'Work Packages', icon: Layers },
+      { key: 'evidence-register', label: 'Evidence Register', icon: Camera },
+      { key: 'qc-verification', label: 'QC Verification', icon: ShieldCheck },
       { key: 'project-performance', label: 'Project Performance', icon: TrendingUp },
       { key: 'milestones', label: 'Milestones', icon: Flag },
       { key: 'inspections', label: 'Inspections', icon: ClipboardCheck },
@@ -240,9 +251,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         case 'all-projects':
           return getModuleUnreadCount(['projects']);
         case 'inspections':
+        case 'qc-verification':
           return getModuleUnreadCount(['technical_qc']);
         case 'tasks':
           return getModuleUnreadCount(['tasks']);
+        case 'client-release':
+          return getModuleUnreadCount(['client_portal', 'completions']);
+        case 'client-submissions':
+          return getModuleUnreadCount(['requests_complaints']);
         case 'client-portal':
           return getModuleUnreadCount([
             'client_portal',

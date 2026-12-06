@@ -60,12 +60,19 @@ import {
   Wrench,
   Calculator,
   Handshake,
+  Camera,
+  Send,
+  Inbox,
 } from 'lucide-react';
 import { ProjectMaterialRemnantsModule } from '../remnants/ProjectMaterialRemnantsModule';
 import { ToolsEquipmentModule } from '../tools/ToolsEquipmentModule';
 import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOperationsModule';
 import { ClientPartnersManagementModule } from '../client-portal/ClientPartnersManagementModule';
 import { WorkPackagesWorkspaceModule } from '../client-portal/WorkPackagesWorkspaceModule';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
+import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
+import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
+import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { TaskInstructionsPanel } from '../tasks/TaskInstructionsPanel';
 import { ProjectPlanningModule } from '../planning/ProjectPlanningModule';
 import { AttendanceModule } from '../dashboard/AttendanceModule';
@@ -85,6 +92,10 @@ export type ExecutiveModuleKey =
   | 'leads'
   | 'projects'
   | 'work-packages'
+  | 'evidence-register'
+  | 'qc-verification'
+  | 'client-release'
+  | 'client-submissions'
   | 'workforce'
   | 'workforce-directory'
   | 'vendors-partners'
@@ -186,6 +197,14 @@ export const ExecutiveDashboard: React.FC = () => {
   useEffect(() => {
     if (location.pathname.includes('/executive/client-partners')) {
       setActiveModule('client-partners');
+    } else if (location.pathname.includes('/executive/client-release')) {
+      setActiveModule('client-release');
+    } else if (location.pathname.includes('/executive/client-submissions')) {
+      setActiveModule('client-submissions');
+    } else if (location.pathname.includes('/executive/evidence-register')) {
+      setActiveModule('evidence-register');
+    } else if (location.pathname.includes('/executive/qc-verification')) {
+      setActiveModule('qc-verification');
     } else if (location.pathname.includes('/executive/work-packages')) {
       setActiveModule('work-packages');
     } else if (location.pathname.includes('/executive/users')) {
@@ -379,6 +398,8 @@ export const ExecutiveDashboard: React.FC = () => {
         { key: 'planning' as ExecutiveModuleKey, label: 'Project Planning & Projections', icon: Calculator },
         { key: 'projects' as ExecutiveModuleKey, label: 'Projects', icon: FolderKanban, count: projectsList.length },
         { key: 'work-packages' as ExecutiveModuleKey, label: 'Work Packages', icon: Layers },
+        { key: 'evidence-register' as ExecutiveModuleKey, label: 'Evidence Register', icon: Camera },
+        { key: 'qc-verification' as ExecutiveModuleKey, label: 'QC Verification', icon: ShieldCheck },
         { key: 'tasks' as ExecutiveModuleKey, label: 'Task Specifications & Handovers', icon: ClipboardCheck },
         { key: 'qc' as ExecutiveModuleKey, label: 'Technical Inspection & QC', icon: ClipboardCheck, count: inspectionsList.length },
         { key: 'materials' as ExecutiveModuleKey, label: 'Materials Overview', icon: Package, count: materialsList.length },
@@ -404,6 +425,8 @@ export const ExecutiveDashboard: React.FC = () => {
       title: 'COMMERCIAL & LOGISTICS',
       items: [
         { key: 'client-partners' as ExecutiveModuleKey, label: 'Client/Project Partners', icon: UserCheck },
+        { key: 'client-release' as ExecutiveModuleKey, label: 'Client Release Queue', icon: Send },
+        { key: 'client-submissions' as ExecutiveModuleKey, label: 'Client Evidence Submissions', icon: Inbox },
         { key: 'finance' as ExecutiveModuleKey, label: 'Finance & Commercial', icon: DollarSign },
         { key: 'procurement' as ExecutiveModuleKey, label: 'Procurement & Logistics', icon: Truck, count: purchaseOrdersList.length },
         { key: 'leads' as ExecutiveModuleKey, label: 'Business Development & Leads', icon: Briefcase, isUnconfigured: true },
@@ -435,6 +458,10 @@ export const ExecutiveDashboard: React.FC = () => {
       if (location.pathname !== '/executive') navigate('/executive');
     } else if (
       modKey === 'client-partners' ||
+      modKey === 'client-release' ||
+      modKey === 'client-submissions' ||
+      modKey === 'evidence-register' ||
+      modKey === 'qc-verification' ||
       modKey === 'work-packages' ||
       modKey === 'workforce-directory' ||
       modKey === 'vendors-partners' ||
@@ -459,7 +486,12 @@ export const ExecutiveDashboard: React.FC = () => {
       case 'tasks':
         return getModuleUnreadCount(['tasks']);
       case 'qc':
+      case 'qc-verification':
         return getModuleUnreadCount(['technical_qc']);
+      case 'client-release':
+        return getModuleUnreadCount(['client_portal', 'completions']);
+      case 'client-submissions':
+        return getModuleUnreadCount(['requests_complaints']);
       case 'procurement':
         return getModuleUnreadCount(['procurement']);
       case 'materials':
@@ -497,6 +529,10 @@ export const ExecutiveDashboard: React.FC = () => {
       handleSelectModule('tasks');
       return true;
     }
+    if (mod === 'technical_qc' && notification.related_table === 'project_evidence') {
+      handleSelectModule('qc-verification');
+      return true;
+    }
     if (mod === 'technical_qc') {
       handleSelectModule('qc');
       return true;
@@ -515,6 +551,20 @@ export const ExecutiveDashboard: React.FC = () => {
     }
     if (mod === 'overtime' || mod === 'workforce') {
       handleSelectModule('workforce');
+      return true;
+    }
+    if (
+      mod === 'client_portal' &&
+      notification.related_table === 'evidence_verification_records'
+    ) {
+      handleSelectModule('client-release');
+      return true;
+    }
+    if (
+      mod === 'requests_complaints' &&
+      notification.related_table === 'client_submitted_evidence'
+    ) {
+      handleSelectModule('client-submissions');
       return true;
     }
     if (
@@ -1759,6 +1809,14 @@ export const ExecutiveDashboard: React.FC = () => {
           {activeModule === 'clients' && (
             <ClientPortalOperationsModule onBackToDashboard={() => setActiveModule('overview')} />
           )}
+
+          {activeModule === 'evidence-register' && <EvidenceRegisterModule />}
+
+          {activeModule === 'qc-verification' && <QcVerificationQueueModule />}
+
+          {activeModule === 'client-release' && <ClientReleaseQueueModule />}
+
+          {activeModule === 'client-submissions' && <ClientSubmissionsReviewModule />}
 
           {/* ========================================================================= */}
           {/* VIEW 10: STAFF PERFORMANCE (DRILL-DOWN)                                   */}

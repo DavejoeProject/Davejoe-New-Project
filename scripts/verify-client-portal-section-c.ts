@@ -433,12 +433,16 @@ assert(
   'Both RLS and trigger guard protect clearance_to_proceed and finalized records'
 );
 
+const projectInfoViewsSrc = readRepoFile(
+  'src/components/client-portal/portal/PortalProjectInfoViews.tsx'
+);
+
 assert(
   '5. Client Pre-Work Decision Workflow',
   'UI clearly distinguishes Technical QC Clearance from Client Instruction',
-  dashboardSrc.includes('Technical QC: Cleared') &&
-    dashboardSrc.includes('Technical QC: Pending') &&
-    dashboardSrc.includes('Client responses do not replace Davejoe Technical Inspection / QC clearance.'),
+  projectInfoViewsSrc.includes('Technical QC: Cleared') &&
+    projectInfoViewsSrc.includes('Technical QC: Hold / Pending') &&
+    projectInfoViewsSrc.includes('Client instructions remain strictly separate from Davejoe Technical QC clearance.'),
   'UI separates Technical QC clearance status from Client Instruction status'
 );
 
@@ -564,6 +568,58 @@ assert(
     dashboardSrc.includes('setBundle(null)') &&
     dashboardSrc.includes("navigate('/client-portal', { replace: true })"),
   'Client sign-out clears in-memory project state before redirecting to /client-portal'
+);
+
+// ============================================================================
+// SUITE 9: Unified Portal Shell, Anti-Mockup Guards & Workflow Boundaries
+// ============================================================================
+const portalShellSrc = readRepoFile('src/components/client-portal/portal/PortalShell.tsx');
+const overviewViewsSrc = readRepoFile('src/components/client-portal/portal/PortalOverviewViews.tsx');
+const agreementsViewsSrc = readRepoFile('src/components/client-portal/portal/PortalAgreementsViews.tsx');
+const commViewsSrc = readRepoFile(
+  'src/components/client-portal/portal/PortalCommunicationCompletionViews.tsx'
+);
+const workflowServiceSrc = readRepoFile('src/services/clientPortalWorkflowService.ts');
+const unifiedSql = readRepoFile(
+  'supabase/migrations/20261206000001_v3_r1a_unified_client_portal_workflows.sql'
+);
+
+const allUnifiedPortalSources = [
+  dashboardSrc,
+  portalShellSrc,
+  overviewViewsSrc,
+  projectInfoViewsSrc,
+  agreementsViewsSrc,
+  commViewsSrc,
+  workflowServiceSrc,
+].join('\n');
+
+assert(
+  '9. Unified Client Portal Architecture',
+  'Zero mockup artifacts (.demo-bar, persona switcher, localStorage files, window.open/alert, or service_role)',
+  !allUnifiedPortalSources.includes('demo-bar') &&
+    !allUnifiedPortalSources.includes('Local HTML prototype') &&
+    !allUnifiedPortalSources.includes('Viewing as:') &&
+    !allUnifiedPortalSources.includes('window.open(') &&
+    !allUnifiedPortalSources.includes('window.alert(') &&
+    !allUnifiedPortalSources.includes('localStorage.') &&
+    !allUnifiedPortalSources.includes('service_role'),
+  'All unified portal views and services are free of demo bars, role switchers, localStorage attachments, window.open/alert, and service_role references'
+);
+
+assert(
+  '9. Unified Client Portal Architecture',
+  'Unified portal strictly preserves Quotation view vs accept, RFI vs Variation, QS Claim vs Payment Receipt, and Area Release vs Contractual Handover',
+  agreementsViewsSrc.includes('confirmedAuthorityStatement') &&
+    agreementsViewsSrc.includes('Viewing does not constitute acceptance') &&
+    workflowServiceSrc.includes("status: 'pending_verification'") &&
+    commViewsSrc.includes('never automatically creates or approves a paid variation') &&
+    commViewsSrc.includes('4. Trade Release vs Handover') &&
+    commViewsSrc.includes('Completion Pack &amp; Final Account Status') &&
+    commViewsSrc.includes('const [publishConsent, setPublishConsent] = useState(false)') &&
+    unifiedSql.includes('client_payment_submissions') &&
+    unifiedSql.includes('accept_project_handover_pack'),
+  'All domain-boundary invariants and additive Phase 3 SQL workflows verified'
 );
 
 // ============================================================================

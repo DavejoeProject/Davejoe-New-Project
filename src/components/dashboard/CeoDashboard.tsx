@@ -60,6 +60,10 @@ import { VendorsPartnersModule } from '../vendors/VendorsPartnersModule';
 import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOperationsModule';
 import { ClientPartnersManagementModule } from '../client-portal/ClientPartnersManagementModule';
 import { WorkPackagesWorkspaceModule } from '../client-portal/WorkPackagesWorkspaceModule';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
+import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
+import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
+import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { AppNotification } from '../../services/notificationService';
 import { AccessDenied } from '../AccessDenied';
 
@@ -121,6 +125,18 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     }
     if (location.pathname === '/management/planning' || location.pathname.startsWith('/management/planning/')) {
       return 'planning';
+    }
+    if (location.pathname === '/management/client-release' || location.pathname.startsWith('/management/client-release/')) {
+      return 'client-release';
+    }
+    if (location.pathname === '/management/client-submissions' || location.pathname.startsWith('/management/client-submissions/')) {
+      return 'client-submissions';
+    }
+    if (location.pathname === '/management/evidence-register' || location.pathname.startsWith('/management/evidence-register/')) {
+      return 'evidence-register';
+    }
+    if (location.pathname === '/management/qc-verification' || location.pathname.startsWith('/management/qc-verification/')) {
+      return 'qc-verification';
     }
     if (location.pathname === '/management/work-packages' || location.pathname.startsWith('/management/work-packages/')) {
       return 'work-packages';
@@ -264,6 +280,14 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       location.pathname.startsWith('/management/clients/')
     ) {
       setCurrentModule('client-portal');
+    } else if (location.pathname === '/management/client-release' || location.pathname.startsWith('/management/client-release/')) {
+      setCurrentModule('client-release');
+    } else if (location.pathname === '/management/client-submissions' || location.pathname.startsWith('/management/client-submissions/')) {
+      setCurrentModule('client-submissions');
+    } else if (location.pathname === '/management/evidence-register' || location.pathname.startsWith('/management/evidence-register/')) {
+      setCurrentModule('evidence-register');
+    } else if (location.pathname === '/management/qc-verification' || location.pathname.startsWith('/management/qc-verification/')) {
+      setCurrentModule('qc-verification');
     } else if (location.pathname === '/management/planning' || location.pathname.startsWith('/management/planning/')) {
       setCurrentModule('planning');
     } else if (location.pathname === '/management/work-packages' || location.pathname.startsWith('/management/work-packages/')) {
@@ -372,6 +396,22 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     } else if (mod === 'planning') {
       if (location.pathname !== '/management/planning') {
         navigate('/management/planning');
+      }
+    } else if (mod === 'client-release') {
+      if (location.pathname !== '/management/client-release') {
+        navigate('/management/client-release');
+      }
+    } else if (mod === 'client-submissions') {
+      if (location.pathname !== '/management/client-submissions') {
+        navigate('/management/client-submissions');
+      }
+    } else if (mod === 'evidence-register') {
+      if (location.pathname !== '/management/evidence-register') {
+        navigate('/management/evidence-register');
+      }
+    } else if (mod === 'qc-verification') {
+      if (location.pathname !== '/management/qc-verification') {
+        navigate('/management/qc-verification');
       }
     } else if (mod === 'work-packages') {
       if (location.pathname !== '/management/work-packages') {
@@ -560,6 +600,10 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       handleSelectModule('tasks');
       return true;
     }
+    if (mod === 'technical_qc' && notification.related_table === 'project_evidence') {
+      handleSelectModule('qc-verification');
+      return true;
+    }
     if (mod === 'technical_qc') {
       handleSelectModule('inspections');
       return true;
@@ -574,6 +618,20 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     }
     if (mod === 'finance') {
       handleSelectModule('project-costs');
+      return true;
+    }
+    if (
+      mod === 'client_portal' &&
+      notification.related_table === 'evidence_verification_records'
+    ) {
+      handleSelectModule('client-release');
+      return true;
+    }
+    if (
+      mod === 'requests_complaints' &&
+      notification.related_table === 'client_submitted_evidence'
+    ) {
+      handleSelectModule('client-submissions');
       return true;
     }
     if (
@@ -702,6 +760,14 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                 <ClientPortalOperationsModule
                   onBackToDashboard={() => handleSelectModule('overview')}
                 />
+              ) : currentModule === 'evidence-register' ? (
+                <EvidenceRegisterModule />
+              ) : currentModule === 'qc-verification' ? (
+                <QcVerificationQueueModule />
+              ) : currentModule === 'client-release' ? (
+                <ClientReleaseQueueModule />
+              ) : currentModule === 'client-submissions' ? (
+                <ClientSubmissionsReviewModule />
               ) : currentModule === 'service-requests' ? (
                 <ServiceRequestsModule
                   onBackToDashboard={() => handleSelectModule('overview')}

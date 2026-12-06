@@ -25,6 +25,7 @@ import {
   Wrench,
   RotateCcw,
   ClipboardList,
+  Camera,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -48,6 +49,7 @@ import { LogProductivityModal } from './LogProductivityModal';
 import { ReportSiteIssueModal } from './ReportSiteIssueModal';
 import { NewMaterialRequestModal } from '../dashboard/NewMaterialRequestModal';
 import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOperationsModule';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { ImproperRequestReportModal } from '../common/ImproperRequestReportModal';
 import { useNotifications } from '../../context/NotificationContext';
@@ -56,6 +58,7 @@ import { AppNotification } from '../../services/notificationService';
 export type SupervisorNavKey =
   | 'today'
   | 'projects'
+  | 'evidence-register'
   | 'client-protection'
   | 'tasks'
   | 'tools'
@@ -159,7 +162,9 @@ export const SupervisorDashboard: React.FC = () => {
                 const mod = notification.source_module;
                 setSelectedProject(null);
                 if (mod === 'tasks') setActiveTab('tasks');
-                else if (mod === 'work_packages' || mod === 'completions' || mod === 'technical_qc' || mod === 'client_portal') {
+                else if (mod === 'technical_qc' && notification.related_table === 'project_evidence') {
+                  setActiveTab('evidence-register');
+                } else if (mod === 'work_packages' || mod === 'completions' || mod === 'technical_qc' || mod === 'client_portal') {
                   setActiveTab('client-protection');
                 } else if (mod === 'overtime' || mod === 'workforce') {
                   setActiveTab('attendance');
@@ -342,6 +347,7 @@ export const SupervisorDashboard: React.FC = () => {
           {[
             { key: 'today', label: "Today's Operations", icon: Clock, alertCount: 0 },
             { key: 'projects', label: 'My Projects', icon: Building, alertCount: getModuleUnreadCount(['projects']) },
+            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0 },
             { key: 'client-protection', label: 'Area Completions & Evidence', icon: CheckCircle2, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'technical_qc']) },
             { key: 'tasks', label: 'Task Instructions', icon: ClipboardList, alertCount: getModuleUnreadCount(['tasks']) },
             { key: 'tools', label: 'Tools & Equipment', icon: Wrench, alertCount: 0 },
@@ -937,6 +943,11 @@ export const SupervisorDashboard: React.FC = () => {
         {/* Tab: Material Remnants & Reconciliation */}
         {activeTab === 'remnants' && !activeDetailProjectId && (
           <ProjectMaterialRemnantsModule initialProjectId={selectedProject?.id} />
+        )}
+
+        {/* Tab: Site Evidence Register (Internal Uploads & QC Resubmissions Only) */}
+        {activeTab === 'evidence-register' && !activeDetailProjectId && (
+          <EvidenceRegisterModule fixedProjectId={selectedProject?.id} />
         )}
 
         {/* Tab: Area Completions, Progress & Condition Evidence (Conflict-of-interest protected) */}

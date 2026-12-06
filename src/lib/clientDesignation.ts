@@ -13,16 +13,30 @@ export type ClientDashboardProfileKey =
   | 'project_observer';
 
 export type ClientPortalSectionId =
+  | 'commercial'
   | 'overview'
+  | 'journey'
+  | 'portfolio'
   | 'work_packages'
+  | 'brief'
+  | 'schedule'
+  | 'verified_evidence'
+  | 'media'
   | 'quotations'
   | 'specifications'
   | 'prework'
   | 'progress'
   | 'completions'
   | 'variations'
+  | 'finance'
   | 'requests'
-  | 'portfolio';
+  | 'report_concern'
+  | 'my_submissions'
+  | 'messages'
+  | 'coordination'
+  | 'care'
+  | 'files'
+  | 'team';
 
 export interface ClientEffectiveCapabilities {
   canViewCommercial: boolean;
@@ -207,19 +221,24 @@ export function resolveClientDashboardProfile(
     primaryFocusLabel = 'Technical & Site Coordination';
   }
 
-  const visibleSections: ClientPortalSectionId[] = ['overview'];
+  const visibleSections: ClientPortalSectionId[] = ['overview', 'journey'];
   if (portfolioProjectCount > 1 || hasCorporatePortfolioAccess) {
     visibleSections.push('portfolio');
   }
-  visibleSections.push('work_packages');
+  if (canViewCommercial || canViewFinancials) {
+    visibleSections.push('commercial');
+  }
+  visibleSections.push('work_packages', 'brief', 'specifications', 'prework', 'schedule', 'verified_evidence', 'progress', 'media');
   if (canViewCommercial) {
     visibleSections.push('quotations');
   }
-  visibleSections.push('specifications', 'prework', 'progress', 'completions');
   if (canViewCommercial || canApproveVariations || canViewFinancials || !isReadOnly) {
     visibleSections.push('variations');
   }
-  visibleSections.push('requests');
+  if (canViewFinancials && (!hideSubcontractPricing || canApprovePayments || partyRole === 'quantity_surveyor')) {
+    visibleSections.push('finance');
+  }
+  visibleSections.push('requests', 'report_concern', 'my_submissions', 'messages', 'coordination', 'completions', 'care', 'files', 'team');
 
   return {
     key,

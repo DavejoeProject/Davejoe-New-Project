@@ -125,6 +125,11 @@ export interface ClientContact {
   organization_name?: string | null;
   party_role: PartyRole;
   timezone?: string | null;
+  preferred_channel?: string | null;
+  preferred_notify_time?: string | null;
+  weekly_summary_opt_in?: boolean | null;
+  marketing_opt_in?: boolean | null;
+  billing_contact?: string | null;
   is_primary_contact: boolean;
   is_active: boolean;
   authority_level?: number;
@@ -755,7 +760,7 @@ export function sanitizeFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
 }
 
-function generateReferenceCode(prefix: string): string {
+export function generateReferenceCode(prefix: string): string {
   const year = new Date().getFullYear();
   const rand = Math.floor(1000 + Math.random() * 9000);
   return `${prefix}-${year}-${rand}`;

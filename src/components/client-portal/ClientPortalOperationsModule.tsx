@@ -17,6 +17,9 @@ import {
   Activity,
   Layers,
   Briefcase,
+  Camera,
+  Send,
+  Inbox,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
@@ -33,11 +36,19 @@ import { ClientPortalCommercialPanel } from './ClientPortalCommercialPanel';
 import { ClientPortalProtectionPanel, ProtectionSubTab } from './ClientPortalProtectionPanel';
 import { WorkPackagesControlPanel } from './WorkPackagesControlPanel';
 import { CorporateAuthorityPortfolioPanel } from './CorporateAuthorityPortfolioPanel';
+import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
+import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
+import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
+import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 
-type OpsTab =
+export type OpsTab =
   | 'accounts'
   | 'corporate-portfolio'
   | 'work-packages'
+  | 'evidence-register'
+  | 'qc-verification'
+  | 'client-release'
+  | 'client-submissions'
   | 'brief'
   | 'quotations'
   | 'prework'
@@ -51,12 +62,14 @@ type OpsTab =
 export interface ClientPortalOperationsModuleProps {
   mode?: 'full' | 'project' | 'qc' | 'supervisor';
   fixedProjectId?: string;
+  initialTab?: OpsTab;
   onBackToDashboard?: () => void;
 }
 
 export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModuleProps> = ({
   mode = 'full',
   fixedProjectId,
+  initialTab,
   onBackToDashboard,
 }) => {
   const { user, profile, currentRoleKey } = useAuth();
@@ -77,6 +90,9 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
   const availableTabs = useMemo((): { id: OpsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] => {
     if (mode === 'qc') {
       return [
+        { id: 'qc-verification', label: 'QC Verification', icon: ShieldCheck },
+        { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
+        { id: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox },
         { id: 'work-packages', label: 'Work Packages & QC', icon: Layers },
         { id: 'prework', label: 'Pre-Work Surface QC', icon: ClipboardCheck },
         { id: 'completions', label: 'Area Completions & Releases', icon: ShieldCheck },
@@ -87,6 +103,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
     }
     if (mode === 'supervisor') {
       return [
+        { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
         { id: 'work-packages', label: 'Work Packages & Milestones', icon: Layers },
         { id: 'completions', label: 'Area Completions', icon: ShieldCheck },
         { id: 'progress', label: '5-Stage Progress', icon: Activity },
@@ -97,6 +114,12 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
     if (mode === 'project') {
       return [
         { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
+        { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
+        ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
+        ...(isPortalManager ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
+        ...(isPortalManager || canVerifyQC
+          ? [{ id: 'client-submissions' as OpsTab, label: 'Client Evidence Submissions', icon: Inbox }]
+          : []),
         { id: 'brief', label: 'Brief & Specs', icon: Palette },
         { id: 'quotations', label: 'Quotations & Contracts', icon: FileText },
         { id: 'prework', label: 'Pre-Work QC', icon: ClipboardCheck },
@@ -115,6 +138,12 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
             { id: 'corporate-portfolio' as OpsTab, label: 'Corporate Portfolios & Authority', icon: Briefcase },
           ]
         : []),
+      { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
+      ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
+      ...(isPortalManager ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
+      ...(isPortalManager || canVerifyQC
+        ? [{ id: 'client-submissions' as OpsTab, label: 'Client Evidence Submissions', icon: Inbox }]
+        : []),
       { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
       { id: 'brief', label: 'Brief & Colour Specs', icon: Palette },
       { id: 'quotations', label: 'Quotations & Contracts', icon: FileText },
@@ -126,9 +155,20 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
       { id: 'tickets', label: 'Requests & Complaints', icon: MessageSquareWarning },
       { id: 'weekly', label: 'Weekly Summaries', icon: CalendarCheck },
     ];
-  }, [mode, isPortalManager]);
+  }, [mode, isPortalManager, canVerifyQC]);
 
-  const [activeTab, setActiveTab] = useState<OpsTab>(availableTabs[0]?.id || 'completions');
+  const [activeTab, setActiveTab] = useState<OpsTab>(() => {
+    if (initialTab && availableTabs.some((t) => t.id === initialTab)) return initialTab;
+    return availableTabs[0]?.id || 'completions';
+  });
+
+  useEffect(() => {
+    if (initialTab && availableTabs.some((t) => t.id === initialTab)) {
+      setActiveTab(initialTab);
+    } else if (!availableTabs.some((t) => t.id === activeTab) && availableTabs[0]) {
+      setActiveTab(availableTabs[0].id);
+    }
+  }, [initialTab, availableTabs, activeTab]);
   const [loading, setLoading] = useState(true);
   const [bundleLoading, setBundleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -239,7 +279,14 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {!fixedProjectId && projects.length > 0 && activeTab !== 'accounts' && activeTab !== 'corporate-portfolio' && (
+          {!fixedProjectId &&
+            projects.length > 0 &&
+            activeTab !== 'accounts' &&
+            activeTab !== 'corporate-portfolio' &&
+            activeTab !== 'evidence-register' &&
+            activeTab !== 'qc-verification' &&
+            activeTab !== 'client-release' &&
+            activeTab !== 'client-submissions' && (
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -336,6 +383,14 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
             setActiveTab('work-packages');
           }}
         />
+      ) : activeTab === 'evidence-register' ? (
+        <EvidenceRegisterModule fixedProjectId={fixedProjectId} />
+      ) : activeTab === 'qc-verification' && canVerifyQC && mode !== 'supervisor' ? (
+        <QcVerificationQueueModule fixedProjectId={fixedProjectId} />
+      ) : activeTab === 'client-release' && isPortalManager && mode !== 'supervisor' && mode !== 'qc' ? (
+        <ClientReleaseQueueModule fixedProjectId={fixedProjectId} />
+      ) : activeTab === 'client-submissions' && (isPortalManager || canVerifyQC) && mode !== 'supervisor' ? (
+        <ClientSubmissionsReviewModule fixedProjectId={fixedProjectId} />
       ) : activeTab === 'work-packages' && (fixedProjectId || selectedProjectId) ? (
         <WorkPackagesControlPanel
           projectId={fixedProjectId || selectedProjectId}
