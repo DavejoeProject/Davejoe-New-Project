@@ -740,7 +740,7 @@ export const EvidenceWorkflowService = {
     projectId: string
   ): Promise<{ id: string; package_code: string; title: string; floor_level?: string | null }[]> {
     const { data } = await supabase
-      .from('work_packages')
+      .from('project_work_packages')
       .select('id, package_code, title, floor_level')
       .eq('project_id', projectId)
       .order('package_code', { ascending: true });

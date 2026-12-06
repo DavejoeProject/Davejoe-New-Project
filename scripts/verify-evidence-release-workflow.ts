@@ -380,6 +380,23 @@ check(
 );
 
 // ==============================================================================
+// ACCEPTANCE TEST 13: Real schema integration (project_work_packages, zero duplicates) & observer hardening
+// ==============================================================================
+const hasNonExistentWorkPackagesSql = /\b(?:public\.)?work_packages\b/i.test(migrationSql);
+check(
+  13,
+  'Migration & service bind strictly to existing public.project_work_packages without creating/referencing public.work_packages',
+  !hasNonExistentWorkPackagesSql &&
+    migrationSql.includes('REFERENCES public.project_work_packages(id)') &&
+    serviceSrc.includes(".from('project_work_packages')") &&
+    !serviceSrc.includes(".from('work_packages')") &&
+    migrationSql.includes('idx_evidence_releases_work_package') &&
+    migrationSql.includes('idx_client_sub_evidence_work_package') &&
+    !migrationSql.match(/CREATE POLICY "client_submitted_evidence_insert"[^;]*?auth_client_has_project_access\(project_id, NULL/),
+  'All FKs, cross-project/client_visible guards, and service queries bind to public.project_work_packages and block read-only observers from submitting concerns'
+);
+
+// ==============================================================================
 // SUMMARY OUTPUT
 // ==============================================================================
 let passedCount = 0;

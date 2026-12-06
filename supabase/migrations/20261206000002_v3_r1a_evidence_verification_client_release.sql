@@ -220,7 +220,7 @@ CREATE TABLE IF NOT EXISTS public.project_evidence (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   evidence_ref text NOT NULL UNIQUE,
   project_id uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
-  work_package_id uuid REFERENCES public.work_packages(id) ON DELETE SET NULL,
+  work_package_id uuid REFERENCES public.project_work_packages(id) ON DELETE SET NULL,
   area_completion_id uuid REFERENCES public.project_area_completions(id) ON DELETE SET NULL,
   progress_update_id uuid REFERENCES public.project_progress_updates(id) ON DELETE SET NULL,
   area_label text NOT NULL,
@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS public.evidence_client_releases (
   project_id uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
   evidence_id uuid NOT NULL REFERENCES public.project_evidence(id) ON DELETE RESTRICT,
   verification_id uuid REFERENCES public.evidence_verification_records(id) ON DELETE RESTRICT,
-  work_package_id uuid REFERENCES public.work_packages(id) ON DELETE SET NULL,
+  work_package_id uuid REFERENCES public.project_work_packages(id) ON DELETE SET NULL,
   evidence_version integer NOT NULL DEFAULT 1,
   release_version integer NOT NULL DEFAULT 1,
   parent_release_id uuid REFERENCES public.evidence_client_releases(id) ON DELETE RESTRICT,
@@ -372,6 +372,9 @@ CREATE INDEX IF NOT EXISTS idx_evidence_releases_project_active
   ON public.evidence_client_releases (project_id, is_active_release, release_status, released_at DESC);
 CREATE INDEX IF NOT EXISTS idx_evidence_releases_evidence
   ON public.evidence_client_releases (evidence_id, release_version DESC);
+CREATE INDEX IF NOT EXISTS idx_evidence_releases_work_package
+  ON public.evidence_client_releases (work_package_id)
+  WHERE work_package_id IS NOT NULL;
 
 REVOKE ALL ON TABLE public.evidence_client_releases FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.evidence_client_releases TO authenticated;
@@ -385,7 +388,7 @@ CREATE TABLE IF NOT EXISTS public.client_submitted_evidence (
   submission_ref text NOT NULL UNIQUE,
   project_id uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
   client_id uuid NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
-  work_package_id uuid REFERENCES public.work_packages(id) ON DELETE SET NULL,
+  work_package_id uuid REFERENCES public.project_work_packages(id) ON DELETE SET NULL,
   area_label text NOT NULL,
   floor_level text,
   category text NOT NULL DEFAULT 'site_concern'
@@ -443,6 +446,9 @@ CREATE INDEX IF NOT EXISTS idx_client_sub_evidence_submitter
 CREATE INDEX IF NOT EXISTS idx_client_sub_evidence_subject
   ON public.client_submitted_evidence (subject_user_id)
   WHERE subject_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_client_sub_evidence_work_package
+  ON public.client_submitted_evidence (work_package_id)
+  WHERE work_package_id IS NOT NULL;
 
 REVOKE ALL ON TABLE public.client_submitted_evidence FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.client_submitted_evidence TO authenticated;
@@ -505,11 +511,13 @@ BEGIN
   INTO v_contact
   FROM public.client_project_access cpa
   JOIN public.client_contacts cc ON cc.id = cpa.client_contact_id
+  JOIN public.clients c ON c.id = cpa.client_id
   WHERE cpa.project_id = v_rel.project_id
     AND (cpa.user_id = v_uid OR cc.user_id = v_uid)
     AND cpa.is_active = true
     AND cpa.revoked_at IS NULL
     AND cc.is_active = true
+    AND COALESCE(c.portal_enabled, true) = true
   LIMIT 1;
 
   IF NOT FOUND THEN
@@ -906,6 +914,13 @@ CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releas
       is_active_release = true
       AND release_status IN ('released', 'corrected')
       AND public.auth_client_can_view_release(id, auth.uid())
+      AND (
+        public.auth_client_has_project_access(project_id, 'acknowledge_completions', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'submit_requests_complaints', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_specifications', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_variations', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_quotations', auth.uid())
+      )
     )
   )
   WITH CHECK (
@@ -914,6 +929,13 @@ CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releas
       is_active_release = true
       AND release_status IN ('released', 'corrected')
       AND public.auth_client_can_view_release(id, auth.uid())
+      AND (
+        public.auth_client_has_project_access(project_id, 'acknowledge_completions', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'submit_requests_complaints', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_specifications', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_variations', auth.uid())
+        OR public.auth_client_has_project_access(project_id, 'approve_quotations', auth.uid())
+      )
     )
   );
 
@@ -950,10 +972,7 @@ CREATE POLICY "client_submitted_evidence_insert" ON public.client_submitted_evid
   WITH CHECK (
     public.auth_is_active(auth.uid())
     AND submitted_by = auth.uid()
-    AND (
-      public.auth_client_has_project_access(project_id, 'submit_requests_complaints', auth.uid())
-      OR public.auth_client_has_project_access(project_id, NULL, auth.uid())
-    )
+    AND public.auth_client_has_project_access(project_id, 'submit_requests_complaints', auth.uid())
   );
 
 DROP POLICY IF EXISTS "client_submitted_evidence_update" ON public.client_submitted_evidence;
@@ -1054,6 +1073,33 @@ BEGIN
       END IF;
     END LOOP;
 
+    IF NEW.work_package_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.project_work_packages pwp
+      WHERE pwp.id = NEW.work_package_id
+        AND pwp.project_id = NEW.project_id
+    ) THEN
+      RAISE EXCEPTION 'Selected work package does not belong to this project.'
+        USING ERRCODE = '22023';
+    END IF;
+
+    IF NEW.area_completion_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.project_area_completions pac
+      WHERE pac.id = NEW.area_completion_id
+        AND pac.project_id = NEW.project_id
+    ) THEN
+      RAISE EXCEPTION 'Selected area completion does not belong to this project.'
+        USING ERRCODE = '22023';
+    END IF;
+
+    IF NEW.progress_update_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.project_progress_updates ppu
+      WHERE ppu.id = NEW.progress_update_id
+        AND ppu.project_id = NEW.project_id
+    ) THEN
+      RAISE EXCEPTION 'Selected progress update does not belong to this project.'
+        USING ERRCODE = '22023';
+    END IF;
+
     NEW.evidence_ref := 'EVD-' || to_char(now(), 'YYYY') || '-' || upper(substring(encode(gen_random_bytes(3), 'hex') FROM 1 FOR 6));
     -- Uploaded does NOT mean verified or released
     NEW.workflow_status := 'internal_pending_verification';
@@ -1089,6 +1135,39 @@ BEGIN
       RAISE EXCEPTION 'Core evidence provenance fields are immutable.'
         USING ERRCODE = '42501';
     END IF;
+  END IF;
+
+  IF NEW.work_package_id IS DISTINCT FROM OLD.work_package_id
+     AND NEW.work_package_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM public.project_work_packages pwp
+       WHERE pwp.id = NEW.work_package_id
+         AND pwp.project_id = NEW.project_id
+     ) THEN
+    RAISE EXCEPTION 'Selected work package does not belong to this project.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF NEW.area_completion_id IS DISTINCT FROM OLD.area_completion_id
+     AND NEW.area_completion_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM public.project_area_completions pac
+       WHERE pac.id = NEW.area_completion_id
+         AND pac.project_id = NEW.project_id
+     ) THEN
+    RAISE EXCEPTION 'Selected area completion does not belong to this project.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF NEW.progress_update_id IS DISTINCT FROM OLD.progress_update_id
+     AND NEW.progress_update_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM public.project_progress_updates ppu
+       WHERE ppu.id = NEW.progress_update_id
+         AND ppu.project_id = NEW.project_id
+     ) THEN
+    RAISE EXCEPTION 'Selected progress update does not belong to this project.'
+      USING ERRCODE = '22023';
   END IF;
 
   NEW.updated_at := now();
@@ -1175,6 +1254,15 @@ BEGIN
     END IF;
   END LOOP;
 
+  IF NEW.linked_inspection_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.technical_inspections ti
+    WHERE ti.id = NEW.linked_inspection_id
+      AND ti.project_id = v_ev.project_id
+  ) THEN
+    RAISE EXCEPTION 'Linked technical inspection does not belong to the evidence project.'
+      USING ERRCODE = '22023';
+  END IF;
+
   NEW.project_id := v_ev.project_id;
   NEW.evidence_version := v_ev.current_version;
   NEW.verification_ref := 'QVC-' || to_char(now(), 'YYYY') || '-' || upper(substring(encode(gen_random_bytes(3), 'hex') FROM 1 FOR 6));
@@ -1238,6 +1326,15 @@ BEGIN
     END IF;
 
     NEW.project_id := v_ev.project_id;
+    NEW.work_package_id := COALESCE(NEW.work_package_id, v_ev.work_package_id);
+    IF NEW.work_package_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.project_work_packages pwp
+      WHERE pwp.id = NEW.work_package_id
+        AND pwp.project_id = NEW.project_id
+    ) THEN
+      RAISE EXCEPTION 'Release work package does not belong to this project.'
+        USING ERRCODE = '22023';
+    END IF;
     NEW.evidence_version := v_ev.current_version;
 
     IF NEW.release_status = 'released' THEN
@@ -1322,7 +1419,15 @@ BEGIN
 
     -- Client acknowledgement update check (cannot change anything except acknowledgement fields)
     IF NOT public.auth_is_internal_staff(v_uid) THEN
-      IF NOT public.auth_client_can_view_release(OLD.id, v_uid) THEN
+      IF NOT public.auth_client_can_view_release(OLD.id, v_uid)
+         OR NOT (
+           public.auth_client_has_project_access(OLD.project_id, 'acknowledge_completions', v_uid)
+           OR public.auth_client_has_project_access(OLD.project_id, 'submit_requests_complaints', v_uid)
+           OR public.auth_client_has_project_access(OLD.project_id, 'approve_specifications', v_uid)
+           OR public.auth_client_has_project_access(OLD.project_id, 'approve_variations', v_uid)
+           OR public.auth_client_has_project_access(OLD.project_id, 'approve_quotations', v_uid)
+         )
+      THEN
         RAISE EXCEPTION 'You are not authorized to acknowledge this release.'
           USING ERRCODE = '42501';
       END IF;
@@ -1392,9 +1497,18 @@ BEGIN
         RAISE EXCEPTION 'Inactive accounts cannot submit client evidence.'
           USING ERRCODE = '42501';
       END IF;
-      IF NOT public.auth_client_has_project_access(NEW.project_id, NULL, v_uid) THEN
-        RAISE EXCEPTION 'Active authorized client project access is required.'
+      IF NOT public.auth_client_has_project_access(NEW.project_id, 'submit_requests_complaints', v_uid) THEN
+        RAISE EXCEPTION 'Active client concern/submission authority is required.'
           USING ERRCODE = '42501';
+      END IF;
+      IF NEW.work_package_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM public.project_work_packages pwp
+        WHERE pwp.id = NEW.work_package_id
+          AND pwp.project_id = NEW.project_id
+          AND COALESCE(pwp.client_visible, true) = true
+      ) THEN
+        RAISE EXCEPTION 'Selected work package is invalid or not visible for this project.'
+          USING ERRCODE = '22023';
       END IF;
       SELECT * INTO v_actor FROM public.auth_resolve_client_actor_identity(NEW.project_id, v_uid);
       IF v_actor.client_id IS NULL THEN
@@ -1786,6 +1900,7 @@ DECLARE
   v_ev public.project_evidence%ROWTYPE;
   v_rel public.evidence_client_releases%ROWTYPE;
   v_prev_ver integer;
+  v_wp_label text;
 BEGIN
   IF v_uid IS NULL OR NOT public.auth_can_release_evidence(v_uid) THEN
     RAISE EXCEPTION 'Only authorised client release personnel may publish evidence to the Client Portal.'
@@ -1805,6 +1920,19 @@ BEGIN
   IF v_ev.workflow_status <> 'qc_verified' THEN
     RAISE EXCEPTION 'Only QC-verified evidence may be released to the Client Portal.'
       USING ERRCODE = '42501';
+  END IF;
+
+  v_wp_label := NULLIF(trim(COALESCE(p_work_package_label, '')), '');
+  IF v_wp_label IS NULL AND v_ev.work_package_id IS NOT NULL THEN
+    SELECT NULLIF(
+      concat_ws(' — ', NULLIF(trim(COALESCE(pwp.package_code, '')), ''), NULLIF(trim(COALESCE(pwp.title, '')), '')),
+      ''
+    )
+    INTO v_wp_label
+    FROM public.project_work_packages pwp
+    WHERE pwp.id = v_ev.work_package_id
+      AND pwp.project_id = v_ev.project_id
+      AND COALESCE(pwp.client_visible, true) = true;
   END IF;
 
   SELECT COALESCE(MAX(release_version), 0)
@@ -1851,7 +1979,7 @@ BEGIN
     COALESCE(NULLIF(trim(COALESCE(p_area_label, '')), ''), v_ev.area_label),
     COALESCE(NULLIF(trim(COALESCE(p_floor_level, '')), ''), v_ev.floor_level),
     COALESCE(NULLIF(trim(COALESCE(p_milestone_label, '')), ''), v_ev.milestone_label),
-    NULLIF(trim(COALESCE(p_work_package_label, '')), ''),
+    v_wp_label,
     trim(p_client_facing_title),
     trim(p_client_facing_description),
     p_client_media_items,
@@ -2123,11 +2251,18 @@ BEGIN
     RAISE EXCEPTION 'Active authentication is required.' USING ERRCODE = '42501';
   END IF;
 
-  IF NOT (
-    public.auth_client_has_project_access(p_project_id, 'submit_requests_complaints', v_uid)
-    OR public.auth_client_has_project_access(p_project_id, NULL, v_uid)
+  IF NOT public.auth_client_has_project_access(p_project_id, 'submit_requests_complaints', v_uid) THEN
+    RAISE EXCEPTION 'Active client concern/submission authority is required.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_work_package_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.project_work_packages pwp
+    WHERE pwp.id = p_work_package_id
+      AND pwp.project_id = p_project_id
+      AND COALESCE(pwp.client_visible, true) = true
   ) THEN
-    RAISE EXCEPTION 'Active authorized client project access is required.' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'Selected work package does not belong to this project or is not visible.'
+      USING ERRCODE = '22023';
   END IF;
 
   SELECT * INTO v_actor FROM public.auth_resolve_client_actor_identity(p_project_id, v_uid);
@@ -2479,7 +2614,13 @@ CREATE POLICY "internal_site_evidence_storage_select" ON storage.objects
     AND (
       public.auth_is_portal_manager(auth.uid())
       OR public.auth_can_verify_evidence(auth.uid())
-      OR public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
+      OR (
+        CASE
+          WHEN (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
+          ELSE false
+        END
+      )
     )
   );
 
@@ -2497,7 +2638,13 @@ CREATE POLICY "internal_site_evidence_storage_insert" ON storage.objects
     AND (storage.foldername(name))[2] = auth.uid()::text
     AND (
       public.auth_is_portal_manager(auth.uid())
-      OR public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
+      OR (
+        CASE
+          WHEN (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
+          ELSE false
+        END
+      )
     )
   );
 
@@ -2699,12 +2846,14 @@ BEGIN
         SELECT DISTINCT COALESCE(cpa.user_id, cc.user_id) AS uid
         FROM public.client_project_access cpa
         JOIN public.client_contacts cc ON cc.id = cpa.client_contact_id
+        JOIN public.clients c ON c.id = cpa.client_id
         JOIN public.profiles p ON p.id = COALESCE(cpa.user_id, cc.user_id)
         WHERE cpa.project_id = NEW.project_id
           AND cpa.is_active = true
           AND cpa.revoked_at IS NULL
           AND cc.is_active = true
-          AND p.status = 'active'::public.user_status
+          AND COALESCE(c.portal_enabled, true) = true
+          AND p.status::text = 'active'
           AND (
             NEW.audience_scope IN ('all_authorized_clients', 'client_and_partner')
             OR (
