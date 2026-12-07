@@ -107,31 +107,40 @@ WHERE lower(r.slug) = 'supervisor'
 ON CONFLICT DO NOTHING;
 
 -- ------------------------------------------------------------------------------
--- 2. AUTHORITY & PERMISSION HELPER FUNCTIONS (HARDENED)
+-- 2. AUTHORITY & PERMISSION HELPER FUNCTIONS (HARDENED AGAINST CROSS-USER PROBING)
 -- ------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.auth_has_permission_code(
   p_permission_code text,
   p_user_id uuid DEFAULT auth.uid()
 )
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 STABLE
 AS $$
-  SELECT COALESCE(
-    p_user_id IS NOT NULL
-    AND public.auth_is_active(p_user_id)
-    AND EXISTS (
-      SELECT 1
-      FROM public.user_roles ur
-      JOIN public.role_permissions rp ON rp.role_id = ur.role_id
-      JOIN public.permissions perm ON perm.id = rp.permission_id
-      WHERE ur.user_id = p_user_id
-        AND perm.code = p_permission_code
-    ),
-    false
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL OR NULLIF(trim(COALESCE(p_permission_code, '')), '') IS NULL OR NOT public.auth_is_active(v_uid) THEN
+    RETURN false;
+  END IF;
+
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.user_roles ur
+    JOIN public.role_permissions rp ON rp.role_id = ur.role_id
+    JOIN public.permissions perm ON perm.id = rp.permission_id
+    WHERE ur.user_id = v_uid
+      AND perm.code = p_permission_code
   );
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.auth_user_has_role(
@@ -139,52 +148,105 @@ CREATE OR REPLACE FUNCTION public.auth_user_has_role(
   p_user_id uuid DEFAULT auth.uid()
 )
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 STABLE
 AS $$
-  SELECT COALESCE(
-    p_user_id IS NOT NULL
-    AND public.auth_is_active(p_user_id)
-    AND EXISTS (
-      SELECT 1
-      FROM public.user_roles ur
-      JOIN public.roles r ON r.id = ur.role_id
-      WHERE ur.user_id = p_user_id
-        AND (
-          lower(r.slug) = lower(p_role_slug)
-          OR lower(r.name) = lower(p_role_slug)
-        )
-    ),
-    false
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL OR NULLIF(trim(COALESCE(p_role_slug, '')), '') IS NULL OR NOT public.auth_is_active(v_uid) THEN
+    RETURN false;
+  END IF;
+
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.user_roles ur
+    JOIN public.roles r ON r.id = ur.role_id
+    WHERE ur.user_id = v_uid
+      AND (
+        lower(r.slug) = lower(p_role_slug)
+        OR lower(r.name) = lower(p_role_slug)
+      )
   );
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.auth_can_verify_evidence(
   p_user_id uuid DEFAULT auth.uid()
 )
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 STABLE
 AS $$
-  SELECT COALESCE(
-    p_user_id IS NOT NULL
-    AND public.auth_is_active(p_user_id)
-    AND public.auth_is_internal_staff(p_user_id)
-    AND (
-      public.auth_is_leadership(p_user_id)
-      OR public.auth_user_has_role('technical', p_user_id)
-      OR public.auth_has_permission_code('evidence.qc_verify', p_user_id)
-    ),
-    false
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL
+     OR NOT public.auth_is_active(v_uid)
+     OR NOT public.auth_is_internal_staff(v_uid)
+  THEN
+    RETURN false;
+  END IF;
+
+  RETURN (
+    public.auth_is_leadership(v_uid)
+    OR public.auth_user_has_role('technical', v_uid)
+    OR public.auth_has_permission_code('evidence.qc_verify', v_uid)
   );
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.auth_can_release_evidence(
   p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL
+     OR NOT public.auth_is_active(v_uid)
+     OR NOT public.auth_is_internal_staff(v_uid)
+  THEN
+    RETURN false;
+  END IF;
+
+  RETURN (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_has_permission_code('evidence.release', v_uid)
+  );
+END;
+$$;
+
+-- Internal-only target-user authority helpers (NEVER callable directly via RPC by anon/authenticated)
+CREATE OR REPLACE FUNCTION public.internal_user_is_portal_manager(
+  p_target_user_id uuid
 )
 RETURNS boolean
 LANGUAGE sql
@@ -193,12 +255,49 @@ SET search_path = public, pg_temp
 STABLE
 AS $$
   SELECT COALESCE(
-    p_user_id IS NOT NULL
-    AND public.auth_is_active(p_user_id)
-    AND public.auth_is_internal_staff(p_user_id)
+    p_target_user_id IS NOT NULL
+    AND public.auth_is_active(p_target_user_id)
+    AND public.auth_is_internal_staff(p_target_user_id)
+    AND EXISTS (
+      SELECT 1
+      FROM public.user_roles ur
+      JOIN public.roles r ON r.id = ur.role_id
+      WHERE ur.user_id = p_target_user_id
+        AND lower(r.slug) IN ('management', 'executive_director', 'admin')
+    ),
+    false
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.internal_user_can_review_client_submissions(
+  p_target_user_id uuid
+)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+  SELECT COALESCE(
+    p_target_user_id IS NOT NULL
+    AND public.auth_is_active(p_target_user_id)
+    AND public.auth_is_internal_staff(p_target_user_id)
     AND (
-      public.auth_is_portal_manager(p_user_id)
-      OR public.auth_has_permission_code('evidence.release', p_user_id)
+      EXISTS (
+        SELECT 1
+        FROM public.user_roles ur
+        JOIN public.roles r ON r.id = ur.role_id
+        WHERE ur.user_id = p_target_user_id
+          AND lower(r.slug) IN ('management', 'executive_director', 'admin', 'technical')
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM public.user_roles ur
+        JOIN public.role_permissions rp ON rp.role_id = ur.role_id
+        JOIN public.permissions perm ON perm.id = rp.permission_id
+        WHERE ur.user_id = p_target_user_id
+          AND perm.code IN ('evidence.review_client_submissions', 'evidence.qc_verify')
+      )
     ),
     false
   );
@@ -208,6 +307,9 @@ REVOKE ALL ON FUNCTION public.auth_has_permission_code(text, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_user_has_role(text, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_can_verify_evidence(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_can_release_evidence(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.internal_user_is_portal_manager(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.internal_user_can_review_client_submissions(uuid) FROM PUBLIC, anon, authenticated;
+
 GRANT EXECUTE ON FUNCTION public.auth_has_permission_code(text, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_user_has_role(text, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_can_verify_evidence(uuid) TO authenticated;
@@ -377,7 +479,8 @@ CREATE INDEX IF NOT EXISTS idx_evidence_releases_work_package
   WHERE work_package_id IS NOT NULL;
 
 REVOKE ALL ON TABLE public.evidence_client_releases FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.evidence_client_releases TO authenticated;
+GRANT SELECT, INSERT ON TABLE public.evidence_client_releases TO authenticated;
+GRANT UPDATE (client_acknowledged, client_acknowledgement_note) ON TABLE public.evidence_client_releases TO authenticated;
 ALTER TABLE public.evidence_client_releases ENABLE ROW LEVEL SECURITY;
 
 -- ------------------------------------------------------------------------------
@@ -499,15 +602,11 @@ BEGIN
     RETURN false;
   END IF;
 
-  IF v_rel.audience_scope IN ('all_authorized_clients', 'client_and_partner') THEN
-    RETURN true;
-  END IF;
-
   SELECT
     cc.id AS contact_id,
     cc.is_primary_contact,
     COALESCE(cpa.authority_level, cc.authority_level, 1) AS authority_level,
-    COALESCE(cpa.party_role, cc.party_role) AS party_role
+    lower(COALESCE(cpa.party_role, cc.party_role, 'owner')) AS party_role
   INTO v_contact
   FROM public.client_project_access cpa
   JOIN public.client_contacts cc ON cc.id = cpa.client_contact_id
@@ -522,6 +621,16 @@ BEGIN
 
   IF NOT FOUND THEN
     RETURN false;
+  END IF;
+
+  -- 'client_and_partner' includes all authorized client contacts AND contractor/partner contacts
+  IF v_rel.audience_scope = 'client_and_partner' THEN
+    RETURN true;
+  END IF;
+
+  -- 'all_authorized_clients' includes client-side contacts only (excludes contractor/subcontractor partner roles)
+  IF v_rel.audience_scope = 'all_authorized_clients' THEN
+    RETURN (v_contact.party_role NOT IN ('main_contractor', 'subcontractor'));
   END IF;
 
   IF v_rel.audience_scope = 'primary_client_only' THEN
@@ -835,7 +944,15 @@ CREATE POLICY "project_evidence_staff_update" ON public.project_evidence
     AND (
       public.auth_is_portal_manager(auth.uid())
       OR public.auth_can_verify_evidence(auth.uid())
-      OR (submitted_by = auth.uid() AND public.auth_is_assigned_to_project(project_id, auth.uid()))
+      OR (
+        submitted_by = auth.uid()
+        AND public.auth_is_assigned_to_project(project_id, auth.uid())
+        AND (
+          public.auth_user_has_role('supervisor', auth.uid())
+          OR public.auth_user_has_role('technical', auth.uid())
+          OR public.auth_has_permission_code('evidence.upload', auth.uid())
+        )
+      )
     )
   )
   WITH CHECK (
@@ -844,7 +961,15 @@ CREATE POLICY "project_evidence_staff_update" ON public.project_evidence
     AND (
       public.auth_is_portal_manager(auth.uid())
       OR public.auth_can_verify_evidence(auth.uid())
-      OR (submitted_by = auth.uid() AND public.auth_is_assigned_to_project(project_id, auth.uid()))
+      OR (
+        submitted_by = auth.uid()
+        AND public.auth_is_assigned_to_project(project_id, auth.uid())
+        AND (
+          public.auth_user_has_role('supervisor', auth.uid())
+          OR public.auth_user_has_role('technical', auth.uid())
+          OR public.auth_has_permission_code('evidence.upload', auth.uid())
+        )
+      )
     )
   );
 
@@ -905,13 +1030,18 @@ CREATE POLICY "evidence_client_releases_officer_insert" ON public.evidence_clien
     AND released_by = auth.uid()
   );
 
+-- Client UPDATEs are restricted strictly to acknowledgement on active audience-matched releases
+-- (paired with column-level UPDATE grant on client_acknowledged & client_acknowledgement_note
+-- and full-column immutability checks inside trg_guard_evidence_client_release).
 DROP POLICY IF EXISTS "evidence_client_releases_update" ON public.evidence_client_releases;
 CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releases
   FOR UPDATE TO authenticated
   USING (
     public.auth_can_release_evidence(auth.uid())
     OR (
-      is_active_release = true
+      public.auth_is_active(auth.uid())
+      AND NOT public.auth_is_internal_staff(auth.uid())
+      AND is_active_release = true
       AND release_status IN ('released', 'corrected')
       AND public.auth_client_can_view_release(id, auth.uid())
       AND (
@@ -926,8 +1056,11 @@ CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releas
   WITH CHECK (
     public.auth_can_release_evidence(auth.uid())
     OR (
-      is_active_release = true
+      public.auth_is_active(auth.uid())
+      AND NOT public.auth_is_internal_staff(auth.uid())
+      AND is_active_release = true
       AND release_status IN ('released', 'corrected')
+      AND client_acknowledged = true
       AND public.auth_client_can_view_release(id, auth.uid())
       AND (
         public.auth_client_has_project_access(project_id, 'acknowledge_completions', auth.uid())
@@ -975,42 +1108,42 @@ CREATE POLICY "client_submitted_evidence_insert" ON public.client_submitted_evid
     AND public.auth_client_has_project_access(project_id, 'submit_requests_complaints', auth.uid())
   );
 
+-- Direct UPDATEs on client_submitted_evidence are restricted exclusively to authorized internal staff.
+-- Clients MUST submit clarification responses via public.reply_client_evidence_submission() RPC.
 DROP POLICY IF EXISTS "client_submitted_evidence_update" ON public.client_submitted_evidence;
 CREATE POLICY "client_submitted_evidence_update" ON public.client_submitted_evidence
   FOR UPDATE TO authenticated
   USING (
     public.auth_is_active(auth.uid())
+    AND public.auth_is_internal_staff(auth.uid())
     AND (subject_user_id IS NULL OR subject_user_id <> auth.uid())
     AND (
       CASE
         WHEN is_confidential = true THEN
           public.auth_is_leadership(auth.uid())
-          OR (public.auth_is_internal_staff(auth.uid()) AND assigned_reviewer_id = auth.uid())
-          OR (
-            submitted_by = auth.uid()
-            AND workflow_status = 'clarification_requested'
-            AND public.auth_client_has_project_access(project_id, NULL, auth.uid())
-          )
+          OR assigned_reviewer_id = auth.uid()
         ELSE
-          (
-            public.auth_is_internal_staff(auth.uid())
-            AND (
-              public.auth_is_portal_manager(auth.uid())
-              OR public.auth_can_verify_evidence(auth.uid())
-              OR assigned_reviewer_id = auth.uid()
-            )
-          )
-          OR (
-            submitted_by = auth.uid()
-            AND workflow_status = 'clarification_requested'
-            AND public.auth_client_has_project_access(project_id, NULL, auth.uid())
-          )
+          public.auth_is_portal_manager(auth.uid())
+          OR public.auth_can_verify_evidence(auth.uid())
+          OR assigned_reviewer_id = auth.uid()
       END
     )
   )
   WITH CHECK (
     public.auth_is_active(auth.uid())
+    AND public.auth_is_internal_staff(auth.uid())
     AND (subject_user_id IS NULL OR subject_user_id <> auth.uid())
+    AND (
+      CASE
+        WHEN is_confidential = true THEN
+          public.auth_is_leadership(auth.uid())
+          OR assigned_reviewer_id = auth.uid()
+        ELSE
+          public.auth_is_portal_manager(auth.uid())
+          OR public.auth_can_verify_evidence(auth.uid())
+          OR assigned_reviewer_id = auth.uid()
+      END
+    )
   );
 
 -- ------------------------------------------------------------------------------
@@ -1036,6 +1169,22 @@ BEGIN
     IF v_uid IS NOT NULL THEN
       IF NOT public.auth_is_active(v_uid) OR NOT public.auth_is_internal_staff(v_uid) THEN
         RAISE EXCEPTION 'Only active internal staff may submit internal project evidence.'
+          USING ERRCODE = '42501';
+      END IF;
+      IF NOT (
+        public.auth_is_portal_manager(v_uid)
+        OR public.auth_has_permission_code('evidence.upload', v_uid)
+        OR public.auth_user_has_role('supervisor', v_uid)
+        OR public.auth_user_has_role('technical', v_uid)
+      ) THEN
+        RAISE EXCEPTION 'You do not hold internal site evidence upload authority.'
+          USING ERRCODE = '42501';
+      END IF;
+      IF NOT (
+        public.auth_is_portal_manager(v_uid)
+        OR public.auth_is_assigned_to_project(NEW.project_id, v_uid)
+      ) THEN
+        RAISE EXCEPTION 'You are not assigned to this project.'
           USING ERRCODE = '42501';
       END IF;
       NEW.submitted_by := v_uid;
@@ -1118,7 +1267,18 @@ BEGIN
       IF NOT (
         OLD.workflow_status IN ('qc_rejected', 'additional_evidence_requested', 'corrective_work_requested')
         AND NEW.workflow_status = 'internal_pending_verification'
-        AND (v_uid = OLD.submitted_by OR public.auth_is_portal_manager(v_uid))
+        AND (
+          public.auth_is_portal_manager(v_uid)
+          OR (
+            v_uid = OLD.submitted_by
+            AND public.auth_is_assigned_to_project(OLD.project_id, v_uid)
+            AND (
+              public.auth_has_permission_code('evidence.upload', v_uid)
+              OR public.auth_user_has_role('supervisor', v_uid)
+              OR public.auth_user_has_role('technical', v_uid)
+            )
+          )
+        )
       ) THEN
         RAISE EXCEPTION 'Evidence workflow status changes must go through authorized QC Verification or Client Release workflows.'
           USING ERRCODE = '42501';
@@ -1130,9 +1290,12 @@ BEGIN
        OR NEW.project_id IS DISTINCT FROM OLD.project_id
        OR NEW.submitted_by IS DISTINCT FROM OLD.submitted_by
        OR NEW.submitted_by_name IS DISTINCT FROM OLD.submitted_by_name
+       OR NEW.submitted_by_role IS DISTINCT FROM OLD.submitted_by_role
+       OR NEW.latest_verification_id IS DISTINCT FROM OLD.latest_verification_id
+       OR NEW.latest_release_id IS DISTINCT FROM OLD.latest_release_id
        OR NEW.created_at IS DISTINCT FROM OLD.created_at
     THEN
-      RAISE EXCEPTION 'Core evidence provenance fields are immutable.'
+      RAISE EXCEPTION 'Core evidence provenance and governance link fields are immutable.'
         USING ERRCODE = '42501';
     END IF;
   END IF;
@@ -1291,10 +1454,14 @@ DECLARE
   v_uid uuid := auth.uid();
   v_ev public.project_evidence%ROWTYPE;
   v_ver public.evidence_verification_records%ROWTYPE;
+  v_old_rel public.evidence_client_releases%ROWTYPE;
   v_role text;
   v_item jsonb;
   v_path text;
   v_parts text[];
+  v_src_bucket text;
+  v_src_path text;
+  v_src_type text;
   v_via_rpc text := current_setting('davejoe.evidence_rpc', true);
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -1337,6 +1504,45 @@ BEGIN
     END IF;
     NEW.evidence_version := v_ev.current_version;
 
+    -- Audience scope and target_contact_ids validation
+    IF COALESCE(NEW.audience_scope, '') NOT IN (
+      'all_authorized_clients',
+      'client_and_partner',
+      'primary_client_only',
+      'selected_contacts'
+    ) THEN
+      RAISE EXCEPTION 'Invalid client release audience scope.'
+        USING ERRCODE = '22023';
+    END IF;
+
+    IF NEW.audience_scope = 'selected_contacts' THEN
+      IF COALESCE(array_length(NEW.target_contact_ids, 1), 0) = 0 THEN
+        RAISE EXCEPTION 'At least one authorized project contact must be specified for Selected Contacts audience.'
+          USING ERRCODE = '22023';
+      END IF;
+      IF EXISTS (
+        SELECT 1
+        FROM unnest(NEW.target_contact_ids) AS cid
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM public.client_project_access cpa
+          JOIN public.client_contacts cc ON cc.id = cpa.client_contact_id
+          JOIN public.clients c ON c.id = cpa.client_id
+          WHERE cpa.project_id = NEW.project_id
+            AND cc.id = cid
+            AND cpa.is_active = true
+            AND cpa.revoked_at IS NULL
+            AND cc.is_active = true
+            AND COALESCE(c.portal_enabled, true) = true
+        )
+      ) THEN
+        RAISE EXCEPTION 'Selected release audience includes inactive, revoked, or non-project contacts.'
+          USING ERRCODE = '42501';
+      END IF;
+    ELSE
+      NEW.target_contact_ids := '{}'::uuid[];
+    END IF;
+
     IF NEW.release_status = 'released' THEN
       IF v_ev.workflow_status <> 'qc_verified' THEN
         RAISE EXCEPTION 'Only QC-verified evidence may be released to the Client Portal.'
@@ -1359,6 +1565,15 @@ BEGIN
         RAISE EXCEPTION 'Corrections and withdrawals must reference the prior release record.'
           USING ERRCODE = '42501';
       END IF;
+      SELECT * INTO v_old_rel
+      FROM public.evidence_client_releases
+      WHERE id = NEW.parent_release_id
+        AND evidence_id = NEW.evidence_id
+        AND project_id = NEW.project_id;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Prior release reference is invalid for this evidence record.'
+          USING ERRCODE = '42501';
+      END IF;
     END IF;
 
     IF NEW.release_status IN ('released', 'corrected') THEN
@@ -1373,10 +1588,15 @@ BEGIN
       LOOP
         v_path := COALESCE(v_item->>'storage_path', '');
         v_parts := string_to_array(v_path, '/');
+        v_src_bucket := COALESCE(NULLIF(trim(v_item->>'source_bucket_id'), ''), '');
+        v_src_path := COALESCE(NULLIF(trim(v_item->>'source_storage_path'), ''), '');
+        v_src_type := COALESCE(NULLIF(trim(v_item->>'source_type'), ''), '');
+
         IF COALESCE(v_item->>'bucket_id', '') <> 'released-client-evidence'
            OR trim(v_path) = ''
            OR left(v_path, 1) = '/'
            OR position('..' in v_path) > 0
+           OR v_path ~* '^(https?:|data:|blob:)'
            OR COALESCE(array_length(v_parts, 1), 0) < 3
            OR v_parts[1] IS DISTINCT FROM NEW.project_id::text
            OR v_parts[2] IS DISTINCT FROM NEW.id::text
@@ -1384,32 +1604,129 @@ BEGIN
           RAISE EXCEPTION 'Released media must reside in the release-scoped released-client-evidence bucket.'
             USING ERRCODE = '42501';
         END IF;
+
+        -- Reject any confidential, client-portal, or external source references
+        IF v_src_bucket IN ('confidential-case-evidence', 'client-portal-evidence')
+           OR v_src_path ~* '^(https?:|data:|blob:)'
+           OR position('..' in v_src_path) > 0
+        THEN
+          RAISE EXCEPTION 'Confidential, client-submitted, or external assets cannot be promoted into client releases.'
+            USING ERRCODE = '42501';
+        END IF;
+
+        IF NEW.release_status = 'released' THEN
+          IF v_src_type = 'promoted_internal_evidence' OR v_src_path <> '' THEN
+            IF v_src_bucket <> 'internal-site-evidence'
+               OR NOT EXISTS (
+                 SELECT 1
+                 FROM jsonb_array_elements(COALESCE(v_ev.media_items, '[]'::jsonb)) m
+                 WHERE m->>'bucket_id' = 'internal-site-evidence'
+                   AND m->>'storage_path' = v_src_path
+               )
+            THEN
+              RAISE EXCEPTION 'Released internal media must originate strictly from the selected verified project_evidence record.'
+                USING ERRCODE = '42501';
+            END IF;
+          ELSIF v_src_type <> 'curated_release_upload' THEN
+            RAISE EXCEPTION 'Released media items must declare valid verified internal or curated upload provenance.'
+              USING ERRCODE = '42501';
+          END IF;
+        ELSIF NEW.release_status = 'corrected' THEN
+          IF v_src_type = 'corrected_prior_release' OR (v_src_bucket = 'released-client-evidence' AND v_src_path <> '') THEN
+            IF v_src_bucket <> 'released-client-evidence'
+               OR NOT EXISTS (
+                 SELECT 1
+                 FROM jsonb_array_elements(COALESCE(v_old_rel.client_media_items, '[]'::jsonb)) m
+                 WHERE m->>'bucket_id' = 'released-client-evidence'
+                   AND m->>'storage_path' = v_src_path
+               )
+            THEN
+              RAISE EXCEPTION 'Carried-over correction media must belong to the superseded prior release.'
+                USING ERRCODE = '42501';
+            END IF;
+          ELSIF v_src_type = 'promoted_internal_evidence' THEN
+            IF v_src_bucket <> 'internal-site-evidence'
+               OR NOT EXISTS (
+                 SELECT 1
+                 FROM jsonb_array_elements(COALESCE(v_ev.media_items, '[]'::jsonb)) m
+                 WHERE m->>'bucket_id' = 'internal-site-evidence'
+                   AND m->>'storage_path' = v_src_path
+               )
+            THEN
+              RAISE EXCEPTION 'Promoted correction media must belong to the source project_evidence record.'
+                USING ERRCODE = '42501';
+            END IF;
+          ELSIF v_src_type <> 'curated_release_upload' THEN
+            RAISE EXCEPTION 'Corrected release media items must declare valid prior-release, internal-evidence, or curated upload provenance.'
+              USING ERRCODE = '42501';
+          END IF;
+        END IF;
+
+        -- Verify actual object presence in released-client-evidence bucket (and uploader ownership when authenticated)
+        IF NOT EXISTS (
+          SELECT 1
+          FROM storage.objects so
+          WHERE so.bucket_id = 'released-client-evidence'
+            AND so.name = v_path
+            AND (
+              v_uid IS NULL
+              OR COALESCE(to_jsonb(so)->>'owner_id', to_jsonb(so)->>'owner') IS NULL
+              OR COALESCE(to_jsonb(so)->>'owner_id', to_jsonb(so)->>'owner') = v_uid::text
+            )
+        ) THEN
+          RAISE EXCEPTION 'Released media file does not exist in released-client-evidence storage for this release.'
+            USING ERRCODE = '42501';
+        END IF;
       END LOOP;
     END IF;
 
+    -- Client acknowledgement metadata starts unset on creation
+    NEW.client_acknowledged := false;
+    NEW.client_acknowledged_by := NULL;
+    NEW.client_acknowledged_by_name := NULL;
+    NEW.client_acknowledged_at := NULL;
+    NEW.client_acknowledgement_note := NULL;
     NEW.release_ref := 'REL-' || to_char(now(), 'YYYY') || '-' || upper(substring(encode(gen_random_bytes(3), 'hex') FROM 1 FOR 6));
     NEW.released_at := now();
     NEW.created_at := now();
     RETURN NEW;
   END IF;
 
-  -- UPDATE guard: historical released content is immutable!
+  -- UPDATE guard: historical released content is strictly immutable!
   -- Only controlled supersession (via trusted RPC) OR client acknowledgement is permitted.
   IF v_uid IS NOT NULL THEN
     IF COALESCE(v_via_rpc, '') = 'trusted' THEN
-      -- Even under trusted RPC, release payload columns remain strictly immutable on existing rows
+      -- Even under trusted RPC, ONLY supersession linkage fields may transition on existing rows
       IF NEW.id IS DISTINCT FROM OLD.id
          OR NEW.release_ref IS DISTINCT FROM OLD.release_ref
          OR NEW.project_id IS DISTINCT FROM OLD.project_id
          OR NEW.evidence_id IS DISTINCT FROM OLD.evidence_id
          OR NEW.verification_id IS DISTINCT FROM OLD.verification_id
+         OR NEW.work_package_id IS DISTINCT FROM OLD.work_package_id
+         OR NEW.evidence_version IS DISTINCT FROM OLD.evidence_version
          OR NEW.release_version IS DISTINCT FROM OLD.release_version
+         OR NEW.parent_release_id IS DISTINCT FROM OLD.parent_release_id
          OR NEW.release_status IS DISTINCT FROM OLD.release_status
+         OR NEW.audience_scope IS DISTINCT FROM OLD.audience_scope
+         OR NEW.target_contact_ids IS DISTINCT FROM OLD.target_contact_ids
+         OR NEW.area_label IS DISTINCT FROM OLD.area_label
+         OR NEW.floor_level IS DISTINCT FROM OLD.floor_level
+         OR NEW.milestone_label IS DISTINCT FROM OLD.milestone_label
+         OR NEW.work_package_label IS DISTINCT FROM OLD.work_package_label
          OR NEW.client_facing_title IS DISTINCT FROM OLD.client_facing_title
          OR NEW.client_facing_description IS DISTINCT FROM OLD.client_facing_description
          OR NEW.client_media_items IS DISTINCT FROM OLD.client_media_items
          OR NEW.released_by IS DISTINCT FROM OLD.released_by
+         OR NEW.released_by_name IS DISTINCT FROM OLD.released_by_name
+         OR NEW.released_by_role IS DISTINCT FROM OLD.released_by_role
          OR NEW.released_at IS DISTINCT FROM OLD.released_at
+         OR NEW.release_reason_note IS DISTINCT FROM OLD.release_reason_note
+         OR NEW.client_acknowledged IS DISTINCT FROM OLD.client_acknowledged
+         OR NEW.client_acknowledged_by IS DISTINCT FROM OLD.client_acknowledged_by
+         OR NEW.client_acknowledged_by_name IS DISTINCT FROM OLD.client_acknowledged_by_name
+         OR NEW.client_acknowledged_at IS DISTINCT FROM OLD.client_acknowledged_at
+         OR NEW.client_acknowledgement_note IS DISTINCT FROM OLD.client_acknowledgement_note
+         OR NEW.created_at IS DISTINCT FROM OLD.created_at
       THEN
         RAISE EXCEPTION 'Historical release records are immutable; create a correction or withdrawal record instead.'
           USING ERRCODE = '42501';
@@ -1417,9 +1734,10 @@ BEGIN
       RETURN NEW;
     END IF;
 
-    -- Client acknowledgement update check (cannot change anything except acknowledgement fields)
+    -- Client acknowledgement update check (ONLY client_acknowledged & client_acknowledgement_note may change)
     IF NOT public.auth_is_internal_staff(v_uid) THEN
-      IF NOT public.auth_client_can_view_release(OLD.id, v_uid)
+      IF NOT public.auth_is_active(v_uid)
+         OR NOT public.auth_client_can_view_release(OLD.id, v_uid)
          OR NOT (
            public.auth_client_has_project_access(OLD.project_id, 'acknowledge_completions', v_uid)
            OR public.auth_client_has_project_access(OLD.project_id, 'submit_requests_complaints', v_uid)
@@ -1431,24 +1749,42 @@ BEGIN
         RAISE EXCEPTION 'You are not authorized to acknowledge this release.'
           USING ERRCODE = '42501';
       END IF;
+
       IF NEW.id IS DISTINCT FROM OLD.id
          OR NEW.release_ref IS DISTINCT FROM OLD.release_ref
          OR NEW.project_id IS DISTINCT FROM OLD.project_id
          OR NEW.evidence_id IS DISTINCT FROM OLD.evidence_id
          OR NEW.verification_id IS DISTINCT FROM OLD.verification_id
+         OR NEW.work_package_id IS DISTINCT FROM OLD.work_package_id
+         OR NEW.evidence_version IS DISTINCT FROM OLD.evidence_version
+         OR NEW.release_version IS DISTINCT FROM OLD.release_version
+         OR NEW.parent_release_id IS DISTINCT FROM OLD.parent_release_id
+         OR NEW.superseded_by_release_id IS DISTINCT FROM OLD.superseded_by_release_id
+         OR NEW.superseded_at IS DISTINCT FROM OLD.superseded_at
          OR NEW.release_status IS DISTINCT FROM OLD.release_status
          OR NEW.is_active_release IS DISTINCT FROM OLD.is_active_release
          OR NEW.audience_scope IS DISTINCT FROM OLD.audience_scope
          OR NEW.target_contact_ids IS DISTINCT FROM OLD.target_contact_ids
+         OR NEW.area_label IS DISTINCT FROM OLD.area_label
+         OR NEW.floor_level IS DISTINCT FROM OLD.floor_level
+         OR NEW.milestone_label IS DISTINCT FROM OLD.milestone_label
+         OR NEW.work_package_label IS DISTINCT FROM OLD.work_package_label
          OR NEW.client_facing_title IS DISTINCT FROM OLD.client_facing_title
          OR NEW.client_facing_description IS DISTINCT FROM OLD.client_facing_description
          OR NEW.client_media_items IS DISTINCT FROM OLD.client_media_items
          OR NEW.released_by IS DISTINCT FROM OLD.released_by
+         OR NEW.released_by_name IS DISTINCT FROM OLD.released_by_name
+         OR NEW.released_by_role IS DISTINCT FROM OLD.released_by_role
          OR NEW.released_at IS DISTINCT FROM OLD.released_at
-         OR NEW.superseded_by_release_id IS DISTINCT FROM OLD.superseded_by_release_id
-         OR NEW.superseded_at IS DISTINCT FROM OLD.superseded_at
+         OR NEW.release_reason_note IS DISTINCT FROM OLD.release_reason_note
+         OR NEW.created_at IS DISTINCT FROM OLD.created_at
       THEN
-        RAISE EXCEPTION 'Released evidence records are read-only; only acknowledgement notes may be recorded.'
+        RAISE EXCEPTION 'Released evidence records are read-only; only acknowledgement fields may be updated.'
+          USING ERRCODE = '42501';
+      END IF;
+
+      IF OLD.client_acknowledged = true AND COALESCE(NEW.client_acknowledged, false) = false THEN
+        RAISE EXCEPTION 'Client release acknowledgements cannot be reversed.'
           USING ERRCODE = '42501';
       END IF;
 
@@ -1475,7 +1811,7 @@ CREATE TRIGGER trg_01_guard_evidence_client_release
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_guard_evidence_client_release();
 
--- 9D. client_submitted_evidence BEFORE INSERT/UPDATE guard (vault + COI)
+-- 9D. client_submitted_evidence BEFORE INSERT/UPDATE guard (vault + COI + RPC-only client replies)
 CREATE OR REPLACE FUNCTION public.trg_guard_client_submitted_evidence()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -1556,14 +1892,13 @@ BEGIN
     END LOOP;
 
     NEW.submission_ref := 'CSE-' || to_char(now(), 'YYYY') || '-' || upper(substring(encode(gen_random_bytes(3), 'hex') FROM 1 FOR 6));
-    NEW.workflow_status := COALESCE(NULLIF(NEW.workflow_status, ''), 'client_submitted');
-    IF NEW.workflow_status NOT IN ('client_submitted', 'received') THEN
-      NEW.workflow_status := 'client_submitted';
-    END IF;
+    NEW.workflow_status := 'client_submitted';
     NEW.assigned_reviewer_id := NULL;
     NEW.assigned_reviewer_name := NULL;
     NEW.internal_review_notes := NULL;
+    NEW.client_response_note := NULL;
     NEW.resolution_summary := NULL;
+    NEW.related_incident_id := NULL;
     NEW.reviewed_by := NULL;
     NEW.reviewed_at := NULL;
     NEW.resolved_by := NULL;
@@ -1575,35 +1910,132 @@ BEGIN
 
   -- UPDATE guard
   IF v_uid IS NOT NULL THEN
-    IF OLD.subject_user_id IS NOT NULL AND v_uid = OLD.subject_user_id THEN
+    -- Universal COI wall across BOTH old and new subject assignments
+    IF (OLD.subject_user_id IS NOT NULL AND v_uid = OLD.subject_user_id)
+       OR (NEW.subject_user_id IS NOT NULL AND v_uid = NEW.subject_user_id)
+    THEN
       RAISE EXCEPTION 'Conflict of interest: You cannot access or update a concern or complaint naming yourself.'
         USING ERRCODE = '42501';
     END IF;
 
-    IF OLD.is_confidential = true AND public.auth_is_internal_staff(v_uid) THEN
-      IF NOT public.auth_is_leadership(v_uid) AND v_uid IS DISTINCT FROM OLD.assigned_reviewer_id THEN
-        RAISE EXCEPTION 'Confidential client submissions are restricted to Management Leadership or the assigned independent reviewer.'
-          USING ERRCODE = '42501';
-      END IF;
-    END IF;
-
-    IF NOT public.auth_is_internal_staff(v_uid) AND COALESCE(v_via_rpc, '') <> 'trusted' THEN
-      IF v_uid IS DISTINCT FROM OLD.submitted_by OR OLD.workflow_status <> 'clarification_requested' THEN
-        RAISE EXCEPTION 'Clients cannot alter internal triage fields or closed submissions directly.'
-          USING ERRCODE = '42501';
-      END IF;
-    END IF;
-
+    -- Immutable core provenance & confidentiality flags
     IF NEW.id IS DISTINCT FROM OLD.id
        OR NEW.submission_ref IS DISTINCT FROM OLD.submission_ref
        OR NEW.project_id IS DISTINCT FROM OLD.project_id
        OR NEW.client_id IS DISTINCT FROM OLD.client_id
        OR NEW.submitted_by IS DISTINCT FROM OLD.submitted_by
+       OR NEW.submitted_by_contact_id IS DISTINCT FROM OLD.submitted_by_contact_id
+       OR NEW.submitted_by_name IS DISTINCT FROM OLD.submitted_by_name
        OR NEW.is_confidential IS DISTINCT FROM OLD.is_confidential
        OR NEW.created_at IS DISTINCT FROM OLD.created_at
     THEN
       RAISE EXCEPTION 'Submission provenance and confidentiality flags are immutable.'
         USING ERRCODE = '42501';
+    END IF;
+
+    -- Non-staff updates: MUST pass through reply_client_evidence_submission() RPC
+    -- and ONLY touch description, attachments, workflow_status ('clarification_requested' -> 'under_internal_review'), updated_at
+    IF NOT public.auth_is_internal_staff(v_uid) THEN
+      IF COALESCE(v_via_rpc, '') <> 'trusted' THEN
+        RAISE EXCEPTION 'Direct client updates to submissions are blocked; use the clarification reply workflow.'
+          USING ERRCODE = '42501';
+      END IF;
+
+      IF v_uid IS DISTINCT FROM OLD.submitted_by
+         OR OLD.workflow_status <> 'clarification_requested'
+         OR NEW.workflow_status <> 'under_internal_review'
+      THEN
+        RAISE EXCEPTION 'Clients may only reply when clarification has been requested.'
+          USING ERRCODE = '42501';
+      END IF;
+
+      IF NEW.work_package_id IS DISTINCT FROM OLD.work_package_id
+         OR NEW.area_label IS DISTINCT FROM OLD.area_label
+         OR NEW.floor_level IS DISTINCT FROM OLD.floor_level
+         OR NEW.category IS DISTINCT FROM OLD.category
+         OR NEW.title IS DISTINCT FROM OLD.title
+         OR NEW.urgency IS DISTINCT FROM OLD.urgency
+         OR NEW.subject_user_id IS DISTINCT FROM OLD.subject_user_id
+         OR NEW.subject_description IS DISTINCT FROM OLD.subject_description
+         OR NEW.assigned_reviewer_id IS DISTINCT FROM OLD.assigned_reviewer_id
+         OR NEW.assigned_reviewer_name IS DISTINCT FROM OLD.assigned_reviewer_name
+         OR NEW.internal_review_notes IS DISTINCT FROM OLD.internal_review_notes
+         OR NEW.client_response_note IS DISTINCT FROM OLD.client_response_note
+         OR NEW.resolution_summary IS DISTINCT FROM OLD.resolution_summary
+         OR NEW.related_request_id IS DISTINCT FROM OLD.related_request_id
+         OR NEW.related_incident_id IS DISTINCT FROM OLD.related_incident_id
+         OR NEW.reviewed_by IS DISTINCT FROM OLD.reviewed_by
+         OR NEW.reviewed_at IS DISTINCT FROM OLD.reviewed_at
+         OR NEW.resolved_by IS DISTINCT FROM OLD.resolved_by
+         OR NEW.resolved_at IS DISTINCT FROM OLD.resolved_at
+      THEN
+        RAISE EXCEPTION 'Client clarification replies may only update reply text, attachments, and review status.'
+          USING ERRCODE = '42501';
+      END IF;
+
+      NEW.updated_at := now();
+      RETURN NEW;
+    END IF;
+
+    -- Internal staff updates: enforce confidential isolation, subject controls, and cross-project integrity
+    IF OLD.is_confidential = true THEN
+      IF NOT public.auth_is_leadership(v_uid) AND v_uid IS DISTINCT FROM OLD.assigned_reviewer_id THEN
+        RAISE EXCEPTION 'Confidential client submissions are restricted to Management Leadership or the assigned independent reviewer.'
+          USING ERRCODE = '42501';
+      END IF;
+      IF NOT public.auth_is_leadership(v_uid) AND (
+        NEW.assigned_reviewer_id IS DISTINCT FROM OLD.assigned_reviewer_id
+        OR NEW.subject_user_id IS DISTINCT FROM OLD.subject_user_id
+      ) THEN
+        RAISE EXCEPTION 'Only Management Leadership may change subject or independent reviewer assignments on confidential submissions.'
+          USING ERRCODE = '42501';
+      END IF;
+    END IF;
+
+    -- Staff cannot alter original client submission content
+    IF NEW.work_package_id IS DISTINCT FROM OLD.work_package_id
+       OR NEW.area_label IS DISTINCT FROM OLD.area_label
+       OR NEW.floor_level IS DISTINCT FROM OLD.floor_level
+       OR NEW.category IS DISTINCT FROM OLD.category
+       OR NEW.title IS DISTINCT FROM OLD.title
+       OR NEW.description IS DISTINCT FROM OLD.description
+       OR NEW.attachments IS DISTINCT FROM OLD.attachments
+       OR NEW.related_request_id IS DISTINCT FROM OLD.related_request_id
+    THEN
+      RAISE EXCEPTION 'Original client submission content and links cannot be altered during internal triage.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    -- Cross-project incident link validation
+    IF NEW.related_incident_id IS DISTINCT FROM OLD.related_incident_id AND NEW.related_incident_id IS NOT NULL THEN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.subsequent_damage_incidents sdi
+        WHERE sdi.id = NEW.related_incident_id
+          AND sdi.project_id = OLD.project_id
+      ) THEN
+        RAISE EXCEPTION 'Linked damage incident does not belong to this project.'
+          USING ERRCODE = '22023';
+      END IF;
+    END IF;
+
+    -- Assigned reviewer authority & project assignment validation
+    IF NEW.assigned_reviewer_id IS DISTINCT FROM OLD.assigned_reviewer_id AND NEW.assigned_reviewer_id IS NOT NULL THEN
+      IF NEW.subject_user_id IS NOT NULL AND NEW.assigned_reviewer_id = NEW.subject_user_id THEN
+        RAISE EXCEPTION 'Conflict of interest: The named subject cannot be assigned as reviewer.'
+          USING ERRCODE = '42501';
+      END IF;
+      IF NOT public.internal_user_can_review_client_submissions(NEW.assigned_reviewer_id) THEN
+        RAISE EXCEPTION 'Assigned reviewer must be an active internal staff user with client-submission review authority.'
+          USING ERRCODE = '42501';
+      END IF;
+      IF OLD.is_confidential = false AND NOT (
+        public.internal_user_is_portal_manager(NEW.assigned_reviewer_id)
+        OR public.auth_is_assigned_to_project(OLD.project_id, NEW.assigned_reviewer_id)
+      ) THEN
+        RAISE EXCEPTION 'Non-confidential submission reviewers must be assigned to the project or hold portal manager authority.'
+          USING ERRCODE = '42501';
+      END IF;
     END IF;
   END IF;
 
@@ -1655,9 +2087,22 @@ BEGIN
 
   IF NOT (
     public.auth_is_portal_manager(v_uid)
+    OR public.auth_has_permission_code('evidence.upload', v_uid)
+    OR public.auth_user_has_role('supervisor', v_uid)
+    OR public.auth_user_has_role('technical', v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You do not hold internal site evidence upload authority.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT (
+    public.auth_is_portal_manager(v_uid)
     OR public.auth_is_assigned_to_project(p_project_id, v_uid)
   ) THEN
     RAISE EXCEPTION 'You are not assigned to this project.' USING ERRCODE = '42501';
+  END IF;
+
+  IF trim(COALESCE(p_area_label, '')) = '' OR trim(COALESCE(p_title, '')) = '' THEN
+    RAISE EXCEPTION 'Area label and evidence title are required.' USING ERRCODE = '22023';
   END IF;
 
   PERFORM set_config('davejoe.evidence_rpc', 'trusted', true);
@@ -1725,17 +2170,25 @@ BEGIN
     RAISE EXCEPTION 'Active internal staff authentication is required.' USING ERRCODE = '42501';
   END IF;
 
+  IF NOT (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_has_permission_code('evidence.upload', v_uid)
+    OR public.auth_user_has_role('supervisor', v_uid)
+    OR public.auth_user_has_role('technical', v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You do not hold internal site evidence upload authority.' USING ERRCODE = '42501';
+  END IF;
+
   SELECT * INTO v_ev FROM public.project_evidence WHERE id = p_evidence_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Internal evidence record not found.' USING ERRCODE = '42501';
   END IF;
 
   IF NOT (
-    v_ev.submitted_by = v_uid
-    OR public.auth_is_portal_manager(v_uid)
+    public.auth_is_portal_manager(v_uid)
     OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
   ) THEN
-    RAISE EXCEPTION 'You are not authorized to resubmit evidence on this project.' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'You are not assigned to this project to resubmit evidence.' USING ERRCODE = '42501';
   END IF;
 
   IF v_ev.workflow_status NOT IN ('qc_rejected', 'additional_evidence_requested', 'corrective_work_requested') THEN
@@ -1813,6 +2266,15 @@ BEGIN
   SELECT * INTO v_ev FROM public.project_evidence WHERE id = p_evidence_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Evidence record not found.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT (
+    public.auth_is_leadership(v_uid)
+    OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
+    OR public.auth_user_has_role('technical', v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You are not assigned or authorized to verify evidence on this project.'
+      USING ERRCODE = '42501';
   END IF;
 
   IF v_ev.submitted_by = v_uid THEN
@@ -1901,11 +2363,27 @@ DECLARE
   v_rel public.evidence_client_releases%ROWTYPE;
   v_prev_ver integer;
   v_wp_label text;
+  v_scope text;
+  v_targets uuid[];
 BEGIN
   IF v_uid IS NULL OR NOT public.auth_can_release_evidence(v_uid) THEN
     RAISE EXCEPTION 'Only authorised client release personnel may publish evidence to the Client Portal.'
       USING ERRCODE = '42501';
   END IF;
+
+  IF trim(COALESCE(p_client_facing_title, '')) = '' OR trim(COALESCE(p_client_facing_description, '')) = '' THEN
+    RAISE EXCEPTION 'Client-facing title and description are required.' USING ERRCODE = '22023';
+  END IF;
+
+  v_scope := COALESCE(NULLIF(trim(COALESCE(p_audience_scope, '')), ''), 'all_authorized_clients');
+  IF v_scope NOT IN ('all_authorized_clients', 'client_and_partner', 'primary_client_only', 'selected_contacts') THEN
+    RAISE EXCEPTION 'Invalid client release audience scope.' USING ERRCODE = '22023';
+  END IF;
+
+  v_targets := CASE
+    WHEN v_scope = 'selected_contacts' THEN COALESCE(p_target_contact_ids, '{}'::uuid[])
+    ELSE '{}'::uuid[]
+  END;
 
   SELECT * INTO v_ev FROM public.project_evidence WHERE id = p_evidence_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -1974,8 +2452,8 @@ BEGIN
     v_prev_ver + 1,
     'released',
     true,
-    COALESCE(NULLIF(trim(p_audience_scope), ''), 'all_authorized_clients'),
-    COALESCE(p_target_contact_ids, '{}'::uuid[]),
+    v_scope,
+    v_targets,
     COALESCE(NULLIF(trim(COALESCE(p_area_label, '')), ''), v_ev.area_label),
     COALESCE(NULLIF(trim(COALESCE(p_floor_level, '')), ''), v_ev.floor_level),
     COALESCE(NULLIF(trim(COALESCE(p_milestone_label, '')), ''), v_ev.milestone_label),
@@ -2116,8 +2594,11 @@ AS $$
 DECLARE
   v_uid uuid := auth.uid();
   v_old public.evidence_client_releases%ROWTYPE;
+  v_ev public.project_evidence%ROWTYPE;
   v_new public.evidence_client_releases%ROWTYPE;
   v_prev_ver integer;
+  v_scope text;
+  v_targets uuid[];
 BEGIN
   IF v_uid IS NULL OR NOT public.auth_can_release_evidence(v_uid) THEN
     RAISE EXCEPTION 'Only authorised release personnel may correct or withdraw released client evidence.'
@@ -2141,6 +2622,25 @@ BEGIN
   IF NOT FOUND OR v_old.is_active_release = false OR v_old.release_status NOT IN ('released', 'corrected') THEN
     RAISE EXCEPTION 'Only active released items may be corrected or withdrawn.' USING ERRCODE = '42501';
   END IF;
+
+  SELECT * INTO v_ev
+  FROM public.project_evidence
+  WHERE id = v_old.evidence_id;
+
+  IF FOUND AND v_ev.submitted_by = v_uid THEN
+    RAISE EXCEPTION 'Separation of duties: You cannot alter client releases for evidence you uploaded yourself.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_scope := COALESCE(NULLIF(trim(COALESCE(p_audience_scope, '')), ''), v_old.audience_scope);
+  IF v_scope NOT IN ('all_authorized_clients', 'client_and_partner', 'primary_client_only', 'selected_contacts') THEN
+    RAISE EXCEPTION 'Invalid client release audience scope.' USING ERRCODE = '22023';
+  END IF;
+
+  v_targets := CASE
+    WHEN v_scope = 'selected_contacts' THEN COALESCE(p_target_contact_ids, v_old.target_contact_ids, '{}'::uuid[])
+    ELSE '{}'::uuid[]
+  END;
 
   SELECT COALESCE(MAX(release_version), 0)
   INTO v_prev_ver
@@ -2184,8 +2684,8 @@ BEGIN
     v_old.id,
     p_action,
     CASE WHEN p_action = 'corrected' THEN true ELSE false END,
-    COALESCE(NULLIF(trim(COALESCE(p_audience_scope, '')), ''), v_old.audience_scope),
-    COALESCE(p_target_contact_ids, v_old.target_contact_ids),
+    v_scope,
+    v_targets,
     v_old.area_label,
     v_old.floor_level,
     v_old.milestone_label,
@@ -2414,6 +2914,13 @@ BEGIN
       RAISE EXCEPTION 'Confidential submissions may only be managed by Management Leadership or the assigned independent reviewer.'
         USING ERRCODE = '42501';
     END IF;
+    IF p_assigned_reviewer_id IS NOT NULL
+       AND p_assigned_reviewer_id IS DISTINCT FROM v_sub.assigned_reviewer_id
+       AND NOT public.auth_is_leadership(v_uid)
+    THEN
+      RAISE EXCEPTION 'Only Management Leadership may assign or reassign an independent reviewer on confidential submissions.'
+        USING ERRCODE = '42501';
+    END IF;
   ELSE
     IF NOT (
       public.auth_is_portal_manager(v_uid)
@@ -2437,12 +2944,43 @@ BEGIN
     RAISE EXCEPTION 'Unsupported submission workflow status.' USING ERRCODE = '42501';
   END IF;
 
+  -- Cross-project subsequent_damage_incidents integrity check
+  IF p_related_incident_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.subsequent_damage_incidents sdi
+    WHERE sdi.id = p_related_incident_id
+      AND sdi.project_id = v_sub.project_id
+  ) THEN
+    RAISE EXCEPTION 'Linked damage incident does not belong to this project.' USING ERRCODE = '22023';
+  END IF;
+
   IF p_assigned_reviewer_id IS NOT NULL THEN
     IF v_sub.subject_user_id IS NOT NULL AND p_assigned_reviewer_id = v_sub.subject_user_id THEN
       RAISE EXCEPTION 'Conflict of interest: The named subject cannot be assigned as reviewer.'
         USING ERRCODE = '42501';
     END IF;
-    v_reviewer_name := public.auth_resolve_profile_display_name(p_assigned_reviewer_id);
+    IF NOT public.internal_user_can_review_client_submissions(p_assigned_reviewer_id) THEN
+      RAISE EXCEPTION 'Assigned reviewer must be an active internal staff user with client-submission review authority.'
+        USING ERRCODE = '42501';
+    END IF;
+    IF v_sub.is_confidential = false AND NOT (
+      public.internal_user_is_portal_manager(p_assigned_reviewer_id)
+      OR public.auth_is_assigned_to_project(v_sub.project_id, p_assigned_reviewer_id)
+    ) THEN
+      RAISE EXCEPTION 'Non-confidential submission reviewers must be assigned to this project or hold portal manager authority.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    -- Safe direct profile display name lookup (avoids self-only auth_resolve_profile_display_name)
+    SELECT COALESCE(
+      NULLIF(trim(p.display_name), ''),
+      NULLIF(trim(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''),
+      'Assigned Reviewer'
+    )
+    INTO v_reviewer_name
+    FROM public.profiles p
+    WHERE p.id = p_assigned_reviewer_id
+    LIMIT 1;
   ELSE
     v_reviewer_name := v_sub.assigned_reviewer_name;
   END IF;
@@ -2492,7 +3030,7 @@ BEGIN
 END;
 $$;
 
--- 10I. Client reply when clarification is requested
+-- 10I. Client reply when clarification is requested (strictly RPC-enforced)
 CREATE OR REPLACE FUNCTION public.reply_client_evidence_submission(
   p_submission_id uuid,
   p_client_reply text,
@@ -2521,8 +3059,24 @@ BEGIN
     RAISE EXCEPTION 'Only the submitting client contact may reply to this submission.' USING ERRCODE = '42501';
   END IF;
 
+  IF v_sub.subject_user_id IS NOT NULL AND v_sub.subject_user_id = v_uid THEN
+    RAISE EXCEPTION 'Conflict of interest: You cannot respond to a submission naming yourself.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.auth_client_has_project_access(v_sub.project_id, 'submit_requests_complaints', v_uid) THEN
+    RAISE EXCEPTION 'Active client concern/submission authority on this project is required to reply.' USING ERRCODE = '42501';
+  END IF;
+
   IF v_sub.workflow_status <> 'clarification_requested' THEN
     RAISE EXCEPTION 'Clarification replies are only allowed when Davejoe requests clarification.' USING ERRCODE = '42501';
+  END IF;
+
+  IF trim(COALESCE(p_client_reply, '')) = '' THEN
+    RAISE EXCEPTION 'Clarification reply text is required.' USING ERRCODE = '22023';
+  END IF;
+
+  IF jsonb_typeof(COALESCE(p_additional_attachments, '[]'::jsonb)) <> 'array' THEN
+    RAISE EXCEPTION 'Additional reply attachments must be a JSON array.' USING ERRCODE = '42501';
   END IF;
 
   v_expected_bucket := CASE WHEN v_sub.is_confidential THEN 'confidential-case-evidence' ELSE 'client-portal-evidence' END;
@@ -2537,8 +3091,12 @@ BEGIN
        OR position('..' in v_path) > 0
        OR COALESCE(array_length(v_parts, 1), 0) < 3
        OR v_parts[1] IS DISTINCT FROM v_sub.project_id::text
+       OR (
+         v_sub.is_confidential = true
+         AND (COALESCE(array_length(v_parts, 1), 0) < 4 OR v_parts[2] IS DISTINCT FROM v_uid::text)
+       )
     THEN
-      RAISE EXCEPTION 'Attached files must reside in the matching private project storage bucket.'
+      RAISE EXCEPTION 'Attached files must reside in the matching project-scoped private storage bucket.'
         USING ERRCODE = '42501';
     END IF;
   END LOOP;
@@ -2582,13 +3140,10 @@ GRANT EXECUTE ON FUNCTION public.reply_client_evidence_submission(uuid, text, js
 -- ------------------------------------------------------------------------------
 
 -- 11A. Dedicated internal-only bucket ('internal-site-evidence') — CLIENTS CATEGORICALLY DENIED
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES (
-  'internal-site-evidence',
-  'internal-site-evidence',
-  false,
-  52428800, -- 50MB
-  ARRAY[
+-- Explicit verification & lockdown: never silently preserve a public=true or misconfigured bucket.
+DO $$
+DECLARE
+  v_expected_mimes text[] := ARRAY[
     'image/jpeg',
     'image/png',
     'image/webp',
@@ -2597,9 +3152,46 @@ VALUES (
     'video/quicktime',
     'video/webm',
     'application/pdf'
-  ]
-)
-ON CONFLICT (id) DO NOTHING;
+  ];
+  v_bucket record;
+  v_obj_count bigint := 0;
+BEGIN
+  SELECT id, public, file_size_limit, allowed_mime_types
+  INTO v_bucket
+  FROM storage.buckets
+  WHERE id = 'internal-site-evidence';
+
+  IF NOT FOUND THEN
+    INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    VALUES ('internal-site-evidence', 'internal-site-evidence', false, 52428800, v_expected_mimes);
+  ELSE
+    IF v_bucket.public IS DISTINCT FROM false THEN
+      SELECT count(*) INTO v_obj_count FROM storage.objects WHERE bucket_id = 'internal-site-evidence';
+      IF v_obj_count > 0 THEN
+        RAISE EXCEPTION 'Security abort: existing storage bucket internal-site-evidence is public=true and contains % object(s). Quarantine or clean objects before continuing.', v_obj_count;
+      END IF;
+    END IF;
+
+    UPDATE storage.buckets
+    SET public = false,
+        file_size_limit = 52428800,
+        allowed_mime_types = v_expected_mimes
+    WHERE id = 'internal-site-evidence';
+  END IF;
+
+  SELECT id, public, file_size_limit, allowed_mime_types
+  INTO v_bucket
+  FROM storage.buckets
+  WHERE id = 'internal-site-evidence';
+
+  IF NOT FOUND
+     OR v_bucket.public IS DISTINCT FROM false
+     OR v_bucket.file_size_limit IS DISTINCT FROM 52428800
+     OR v_bucket.allowed_mime_types IS DISTINCT FROM v_expected_mimes
+  THEN
+    RAISE EXCEPTION 'Security verification failed for storage bucket internal-site-evidence.';
+  END IF;
+END $$;
 
 DROP POLICY IF EXISTS "internal_site_evidence_storage_select" ON storage.objects;
 CREATE POLICY "internal_site_evidence_storage_select" ON storage.objects
@@ -2658,13 +3250,9 @@ CREATE POLICY "internal_site_evidence_storage_delete" ON storage.objects
 
 -- 11B. Dedicated client-released bucket ('released-client-evidence')
 -- Clients ONLY read objects linked to an active non-withdrawn release matching their audience scope.
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES (
-  'released-client-evidence',
-  'released-client-evidence',
-  false,
-  52428800, -- 50MB
-  ARRAY[
+DO $$
+DECLARE
+  v_expected_mimes text[] := ARRAY[
     'image/jpeg',
     'image/png',
     'image/webp',
@@ -2673,9 +3261,46 @@ VALUES (
     'video/quicktime',
     'video/webm',
     'application/pdf'
-  ]
-)
-ON CONFLICT (id) DO NOTHING;
+  ];
+  v_bucket record;
+  v_obj_count bigint := 0;
+BEGIN
+  SELECT id, public, file_size_limit, allowed_mime_types
+  INTO v_bucket
+  FROM storage.buckets
+  WHERE id = 'released-client-evidence';
+
+  IF NOT FOUND THEN
+    INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    VALUES ('released-client-evidence', 'released-client-evidence', false, 52428800, v_expected_mimes);
+  ELSE
+    IF v_bucket.public IS DISTINCT FROM false THEN
+      SELECT count(*) INTO v_obj_count FROM storage.objects WHERE bucket_id = 'released-client-evidence';
+      IF v_obj_count > 0 THEN
+        RAISE EXCEPTION 'Security abort: existing storage bucket released-client-evidence is public=true and contains % object(s). Quarantine or clean objects before continuing.', v_obj_count;
+      END IF;
+    END IF;
+
+    UPDATE storage.buckets
+    SET public = false,
+        file_size_limit = 52428800,
+        allowed_mime_types = v_expected_mimes
+    WHERE id = 'released-client-evidence';
+  END IF;
+
+  SELECT id, public, file_size_limit, allowed_mime_types
+  INTO v_bucket
+  FROM storage.buckets
+  WHERE id = 'released-client-evidence';
+
+  IF NOT FOUND
+     OR v_bucket.public IS DISTINCT FROM false
+     OR v_bucket.file_size_limit IS DISTINCT FROM 52428800
+     OR v_bucket.allowed_mime_types IS DISTINCT FROM v_expected_mimes
+  THEN
+    RAISE EXCEPTION 'Security verification failed for storage bucket released-client-evidence.';
+  END IF;
+END $$;
 
 DROP POLICY IF EXISTS "released_client_evidence_storage_select" ON storage.objects;
 CREATE POLICY "released_client_evidence_storage_select" ON storage.objects
@@ -2855,13 +3480,17 @@ BEGIN
           AND COALESCE(c.portal_enabled, true) = true
           AND p.status::text = 'active'
           AND (
-            NEW.audience_scope IN ('all_authorized_clients', 'client_and_partner')
+            NEW.audience_scope = 'client_and_partner'
+            OR (
+              NEW.audience_scope = 'all_authorized_clients'
+              AND lower(COALESCE(cpa.party_role, cc.party_role, 'owner')) NOT IN ('main_contractor', 'subcontractor')
+            )
             OR (
               NEW.audience_scope = 'primary_client_only'
               AND (
                 COALESCE(cc.is_primary_contact, false) = true
                 OR COALESCE(cpa.authority_level, cc.authority_level, 1) >= 3
-                OR COALESCE(cpa.party_role, cc.party_role) IN ('owner', 'diaspora_owner', 'corporate_client')
+                OR lower(COALESCE(cpa.party_role, cc.party_role, 'owner')) IN ('owner', 'diaspora_owner', 'corporate_client')
               )
             )
             OR (
@@ -3000,5 +3629,122 @@ CREATE TRIGGER trg_notify_client_submitted_evidence
   AFTER INSERT OR UPDATE OF workflow_status ON public.client_submitted_evidence
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_notify_client_submitted_evidence();
+
+-- ------------------------------------------------------------------------------
+-- 13. SAFE COMPATIBILITY UPGRADE FOR public.client_requests_complaints TRIGGER
+--     Hardens trg_guard_complaint_conflict_of_interest() to preserve subject COI
+--     exclusion, confidentiality/Leadership controls, and independent reviewer
+--     synchronization from update_client_submission_status().
+-- ------------------------------------------------------------------------------
+DO $compat$
+BEGIN
+  IF to_regclass('public.client_requests_complaints') IS NOT NULL THEN
+    ALTER TABLE public.client_requests_complaints
+      ADD COLUMN IF NOT EXISTS independent_reviewer_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_client_req_cmp_reviewer
+      ON public.client_requests_complaints (independent_reviewer_id)
+      WHERE independent_reviewer_id IS NOT NULL;
+
+    EXECUTE $fn$
+      CREATE OR REPLACE FUNCTION public.trg_guard_complaint_conflict_of_interest()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, pg_temp
+      AS $inner$
+      DECLARE
+        v_uid uuid := auth.uid();
+      BEGIN
+        IF v_uid IS NOT NULL THEN
+          -- 1. Universal Conflict-of-Interest exclusion FIRST across both old & new subject
+          IF (OLD.subject_user_id IS NOT NULL AND v_uid = OLD.subject_user_id)
+             OR (NEW.subject_user_id IS NOT NULL AND v_uid = NEW.subject_user_id)
+          THEN
+            RAISE EXCEPTION 'Conflict of interest: You cannot modify or close a complaint concerning yourself.'
+              USING ERRCODE = '42501';
+          END IF;
+
+          -- 2. Non-staff cannot mutate internal complaint handling records
+          IF NOT public.auth_is_active(v_uid) OR NOT public.auth_is_internal_staff(v_uid) THEN
+            RAISE EXCEPTION 'Clients cannot directly modify ticket triage or resolution records.'
+              USING ERRCODE = '42501';
+          END IF;
+
+          -- 3. Confidential Management complaints restricted to Leadership or assigned independent reviewer
+          IF OLD.is_confidential_management = true
+             AND NOT public.auth_is_leadership(v_uid)
+             AND v_uid IS DISTINCT FROM OLD.independent_reviewer_id
+          THEN
+            RAISE EXCEPTION 'Confidential Management complaints can only be controlled by Management, Executive Director, or the assigned independent reviewer.'
+              USING ERRCODE = '42501';
+          END IF;
+
+          -- 4. Only Leadership may alter confidentiality, subject_user_id, or independent_reviewer_id
+          IF (
+            NEW.is_confidential_management IS DISTINCT FROM OLD.is_confidential_management
+            OR NEW.subject_user_id IS DISTINCT FROM OLD.subject_user_id
+            OR NEW.independent_reviewer_id IS DISTINCT FROM OLD.independent_reviewer_id
+          ) AND NOT public.auth_is_leadership(v_uid) THEN
+            RAISE EXCEPTION 'Only Management or Executive Director may change confidentiality or independent reviewer assignments.'
+              USING ERRCODE = '42501';
+          END IF;
+
+          -- 5. Validate new independent_reviewer_id is active authorized staff and not the subject
+          IF NEW.independent_reviewer_id IS DISTINCT FROM OLD.independent_reviewer_id
+             AND NEW.independent_reviewer_id IS NOT NULL
+          THEN
+            IF NEW.subject_user_id IS NOT NULL AND NEW.independent_reviewer_id = NEW.subject_user_id THEN
+              RAISE EXCEPTION 'Conflict of interest: The named subject cannot be assigned as independent reviewer.'
+                USING ERRCODE = '42501';
+            END IF;
+            IF NOT public.internal_user_can_review_client_submissions(NEW.independent_reviewer_id) THEN
+              RAISE EXCEPTION 'Assigned independent reviewer must be active internal staff with review authority.'
+                USING ERRCODE = '42501';
+            END IF;
+          END IF;
+
+          -- 6. Preserve reporter, reference, project, client, and record kind immutability
+          IF NEW.submitted_by_user_id IS DISTINCT FROM OLD.submitted_by_user_id
+             OR NEW.submitted_by_contact_id IS DISTINCT FROM OLD.submitted_by_contact_id
+             OR NEW.reference_no IS DISTINCT FROM OLD.reference_no
+             OR NEW.project_id IS DISTINCT FROM OLD.project_id
+             OR NEW.client_id IS DISTINCT FROM OLD.client_id
+             OR NEW.record_kind IS DISTINCT FROM OLD.record_kind
+             OR NEW.created_at IS DISTINCT FROM OLD.created_at
+          THEN
+            RAISE EXCEPTION 'Original complaint reference, project, and submitter identity are immutable.'
+              USING ERRCODE = '42501';
+          END IF;
+
+          -- 7. Server-derive resolution actor metadata when resolving/closing
+          IF NEW.status IN ('resolved', 'closed') AND OLD.status IS DISTINCT FROM NEW.status THEN
+            NEW.resolved_by := v_uid;
+            NEW.resolved_by_name := public.auth_resolve_profile_display_name(v_uid);
+            NEW.resolved_at := COALESCE(NEW.resolved_at, now());
+          END IF;
+        END IF;
+
+        NEW.updated_at := now();
+        RETURN NEW;
+      END;
+      $inner$;
+    $fn$;
+
+    REVOKE ALL ON FUNCTION public.trg_guard_complaint_conflict_of_interest() FROM PUBLIC, anon, authenticated;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_trigger
+      WHERE tgname = 'trg_complaint_conflict_guard'
+        AND tgrelid = 'public.client_requests_complaints'::regclass
+        AND NOT tgisinternal
+    ) THEN
+      CREATE TRIGGER trg_complaint_conflict_guard
+        BEFORE UPDATE ON public.client_requests_complaints
+        FOR EACH ROW
+        EXECUTE FUNCTION public.trg_guard_complaint_conflict_of_interest();
+    END IF;
+  END IF;
+END $compat$;
 
 COMMIT;

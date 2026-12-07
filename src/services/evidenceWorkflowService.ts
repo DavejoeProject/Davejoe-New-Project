@@ -91,6 +91,10 @@ export interface QcChecklist {
 export interface StoredMediaAsset extends Omit<MediaEvidenceItem, 'bucket_id'> {
   bucket_id: string;
   file_size_bytes?: number;
+  source_type?: 'promoted_internal_evidence' | 'curated_release_upload' | 'corrected_prior_release';
+  source_bucket_id?: string;
+  source_storage_path?: string;
+  source_evidence_id?: string;
 }
 
 export interface ProjectEvidenceRecord {
@@ -322,6 +326,21 @@ export const CLIENT_SUBMISSION_STATUS_META: Record<
 // PURE SECURITY & WORKFLOW VALIDATION HELPERS (ALSO VERIFIED IN TESTS)
 // ==============================================================================
 const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EXTERNAL_URL_OR_SCHEME_RE = /^(?:https?:|data:|blob:|javascript:|file:)/i;
+const PARTNER_ONLY_PARTY_ROLES = new Set(['main_contractor', 'subcontractor']);
+
+export const ALLOWED_EVIDENCE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'application/pdf',
+] as const;
+
+export const MAX_EVIDENCE_FILE_BYTES = 52_428_800; // 50 MB
 
 export function canActorVerifyEvidence(params: {
   roleKey?: string | null;
@@ -417,19 +436,21 @@ export function isClientVisibleRelease(
   if (release.release_status !== 'released' && release.release_status !== 'corrected') return false;
   if (!viewer.authorizedProjectIds.includes(release.project_id)) return false;
 
-  if (
-    release.audience_scope === 'all_authorized_clients' ||
-    release.audience_scope === 'client_and_partner'
-  ) {
+  const normalizedPartyRole = String(viewer.partyRole || 'owner').toLowerCase();
+
+  if (release.audience_scope === 'client_and_partner') {
     return true;
+  }
+  if (release.audience_scope === 'all_authorized_clients') {
+    return !PARTNER_ONLY_PARTY_ROLES.has(normalizedPartyRole);
   }
   if (release.audience_scope === 'primary_client_only') {
     return Boolean(
       viewer.isPrimaryContact ||
         (viewer.authorityLevel ?? 1) >= 3 ||
-        viewer.partyRole === 'owner' ||
-        viewer.partyRole === 'diaspora_owner' ||
-        viewer.partyRole === 'corporate_client'
+        normalizedPartyRole === 'owner' ||
+        normalizedPartyRole === 'diaspora_owner' ||
+        normalizedPartyRole === 'corporate_client'
     );
   }
   if (release.audience_scope === 'selected_contacts') {
@@ -447,7 +468,14 @@ export function validateEvidenceStoragePath(params: {
   secondSegmentUuid?: string;
 }): boolean {
   const { bucketId, storagePath, projectId, secondSegmentUuid } = params;
-  if (!storagePath || storagePath.startsWith('/') || storagePath.includes('..')) return false;
+  if (
+    !storagePath ||
+    storagePath.startsWith('/') ||
+    storagePath.includes('..') ||
+    EXTERNAL_URL_OR_SCHEME_RE.test(storagePath)
+  ) {
+    return false;
+  }
   if (!UUID_SEGMENT_RE.test(projectId)) return false;
   const parts = storagePath.split('/');
   if (parts.length < 3) return false;
@@ -462,6 +490,20 @@ export function validateEvidenceStoragePath(params: {
     return parts[1] === secondSegmentUuid;
   }
   return bucketId === CLIENT_PORTAL_EVIDENCE_BUCKET;
+}
+
+function validateCuratedUploadFile(file: File): void {
+  if (!file || typeof file.size !== 'number' || file.size <= 0 || file.size > MAX_EVIDENCE_FILE_BYTES) {
+    throw new Error(
+      `Curated file "${file?.name || 'attachment'}" must be between 1 byte and 50 MB.`
+    );
+  }
+  const mime = String(file.type || '').toLowerCase();
+  if (!ALLOWED_EVIDENCE_MIME_TYPES.includes(mime as (typeof ALLOWED_EVIDENCE_MIME_TYPES)[number])) {
+    throw new Error(
+      `Unsupported file type "${mime || 'unknown'}" for "${file.name}". Only approved photo, video, and PDF formats are allowed.`
+    );
+  }
 }
 
 export function generateUuidClientSide(): string {
@@ -570,17 +612,79 @@ export const EvidenceWorkflowService = {
   async promoteMediaToReleasedBucket(params: {
     projectId: string;
     releaseId: string;
+    evidence: Pick<ProjectEvidenceRecord, 'id' | 'project_id' | 'media_items'>;
     selectedAssets: StoredMediaAsset[];
     extraFiles?: File[];
     actorName?: string;
   }): Promise<StoredMediaAsset[]> {
-    const { projectId, releaseId, selectedAssets, extraFiles = [], actorName } = params;
+    const { projectId, releaseId, evidence, selectedAssets, extraFiles = [], actorName } = params;
+
+    if (!evidence || evidence.project_id !== projectId) {
+      throw new Error('Selected internal evidence record does not match the target project.');
+    }
+    if (!UUID_SEGMENT_RE.test(projectId) || !UUID_SEGMENT_RE.test(releaseId)) {
+      throw new Error('Invalid project or release identifier for media promotion.');
+    }
+    if (selectedAssets.length === 0 && extraFiles.length === 0) {
+      throw new Error('At least one verified internal asset or curated file is required for release.');
+    }
+
+    const allowedInternalPaths = new Set(
+      (evidence.media_items || [])
+        .filter(
+          (item) =>
+            item.bucket_id === INTERNAL_EVIDENCE_BUCKET &&
+            typeof item.storage_path === 'string' &&
+            item.storage_path.trim() !== ''
+        )
+        .map((item) => item.storage_path)
+    );
+
+    // Pre-validate every asset & curated file synchronously BEFORE touching storage
+    for (const asset of selectedAssets) {
+      const sourcePath = String(asset?.storage_path || '').trim();
+      const sourceBucket = String(asset?.bucket_id || '').trim();
+      if (
+        !sourcePath ||
+        sourcePath.startsWith('/') ||
+        sourcePath.includes('..') ||
+        EXTERNAL_URL_OR_SCHEME_RE.test(sourcePath)
+      ) {
+        throw new Error(
+          `Rejected release media "${asset?.file_name || 'asset'}": invalid or external storage path.`
+        );
+      }
+      if (sourceBucket !== INTERNAL_EVIDENCE_BUCKET) {
+        throw new Error(
+          `Rejected release media "${asset?.file_name || 'asset'}": only internal-site-evidence assets can be promoted during release.`
+        );
+      }
+      const pathParts = sourcePath.split('/');
+      if (
+        pathParts.length < 3 ||
+        pathParts[0] !== projectId ||
+        !UUID_SEGMENT_RE.test(pathParts[1] || '')
+      ) {
+        throw new Error(
+          `Rejected release media "${asset?.file_name || 'asset'}": storage path must be scoped to project ${projectId}.`
+        );
+      }
+      if (!allowedInternalPaths.has(sourcePath)) {
+        throw new Error(
+          `Rejected release media "${asset?.file_name || 'asset'}": asset does not belong to the selected verified project_evidence record.`
+        );
+      }
+    }
+
+    for (const file of extraFiles) {
+      validateCuratedUploadFile(file);
+    }
+
     const releasedItems: StoredMediaAsset[] = [];
 
     for (const asset of selectedAssets) {
-      const sourceBucket = asset.bucket_id || INTERNAL_EVIDENCE_BUCKET;
       const { data: blob, error: dlErr } = await supabase.storage
-        .from(sourceBucket)
+        .from(INTERNAL_EVIDENCE_BUCKET)
         .download(asset.storage_path);
       if (dlErr || !blob) {
         throw formatUploadActorPathError(
@@ -612,6 +716,10 @@ export const EvidenceWorkflowService = {
         caption: asset.caption,
         uploaded_at: new Date().toISOString(),
         uploaded_by_name: actorName,
+        source_type: 'promoted_internal_evidence',
+        source_bucket_id: INTERNAL_EVIDENCE_BUCKET,
+        source_storage_path: asset.storage_path,
+        source_evidence_id: evidence.id,
       });
     }
 
@@ -639,10 +747,167 @@ export const EvidenceWorkflowService = {
         file_size_bytes: file.size,
         uploaded_at: new Date().toISOString(),
         uploaded_by_name: actorName,
+        source_type: 'curated_release_upload',
+        source_bucket_id: RELEASED_EVIDENCE_BUCKET,
+        source_evidence_id: evidence.id,
       });
     }
 
     return releasedItems;
+  },
+
+  async copyPriorReleasedMediaForCorrection(params: {
+    projectId: string;
+    newReleaseId: string;
+    priorRelease: Pick<
+      EvidenceClientReleaseRecord,
+      'id' | 'project_id' | 'evidence_id' | 'client_media_items'
+    >;
+    keptReleasedMedia: StoredMediaAsset[];
+    extraFiles?: File[];
+    actorName?: string;
+  }): Promise<StoredMediaAsset[]> {
+    const {
+      projectId,
+      newReleaseId,
+      priorRelease,
+      keptReleasedMedia,
+      extraFiles = [],
+      actorName,
+    } = params;
+
+    if (!priorRelease || priorRelease.project_id !== projectId) {
+      throw new Error('Prior release record does not belong to this project.');
+    }
+    if (!UUID_SEGMENT_RE.test(projectId) || !UUID_SEGMENT_RE.test(newReleaseId)) {
+      throw new Error('Invalid project or release identifier for release correction.');
+    }
+    if (keptReleasedMedia.length === 0 && extraFiles.length === 0) {
+      throw new Error('At least one curated media file is required for a corrected release.');
+    }
+
+    const allowedPriorPaths = new Set(
+      (priorRelease.client_media_items || [])
+        .filter(
+          (item) =>
+            item.bucket_id === RELEASED_EVIDENCE_BUCKET &&
+            typeof item.storage_path === 'string' &&
+            item.storage_path.trim() !== ''
+        )
+        .map((item) => item.storage_path)
+    );
+
+    for (const asset of keptReleasedMedia) {
+      const sourcePath = String(asset?.storage_path || '').trim();
+      const sourceBucket = String(asset?.bucket_id || '').trim();
+      if (
+        !sourcePath ||
+        sourcePath.startsWith('/') ||
+        sourcePath.includes('..') ||
+        EXTERNAL_URL_OR_SCHEME_RE.test(sourcePath)
+      ) {
+        throw new Error(
+          `Rejected correction media "${asset?.file_name || 'asset'}": invalid or external storage path.`
+        );
+      }
+      if (sourceBucket !== RELEASED_EVIDENCE_BUCKET) {
+        throw new Error(
+          `Rejected correction media "${asset?.file_name || 'asset'}": carried-over assets must come from released-client-evidence.`
+        );
+      }
+      if (
+        !validateEvidenceStoragePath({
+          bucketId: RELEASED_EVIDENCE_BUCKET,
+          storagePath: sourcePath,
+          projectId,
+          secondSegmentUuid: priorRelease.id,
+        }) ||
+        !allowedPriorPaths.has(sourcePath)
+      ) {
+        throw new Error(
+          `Rejected correction media "${asset?.file_name || 'asset'}": asset does not belong to the superseded prior release.`
+        );
+      }
+    }
+
+    for (const file of extraFiles) {
+      validateCuratedUploadFile(file);
+    }
+
+    const updatedItems: StoredMediaAsset[] = [];
+
+    for (const asset of keptReleasedMedia) {
+      const { data: blob, error: dlErr } = await supabase.storage
+        .from(RELEASED_EVIDENCE_BUCKET)
+        .download(asset.storage_path);
+      if (dlErr || !blob) {
+        throw formatUploadActorPathError(
+          dlErr,
+          `Unable to carry over "${asset.file_name}" into the corrected release.`
+        );
+      }
+      const safeName = sanitizeFilename(asset.file_name);
+      const unique = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const destPath = `${projectId}/${newReleaseId}/${unique}_${safeName}`;
+      const { error: upErr } = await supabase.storage
+        .from(RELEASED_EVIDENCE_BUCKET)
+        .upload(destPath, blob, {
+          contentType: asset.mime_type || blob.type || 'application/octet-stream',
+          upsert: false,
+        });
+      if (upErr) {
+        throw formatUploadActorPathError(
+          upErr,
+          `Unable to store corrected release asset "${asset.file_name}".`
+        );
+      }
+      updatedItems.push({
+        bucket_id: RELEASED_EVIDENCE_BUCKET,
+        storage_path: destPath,
+        file_name: asset.file_name,
+        mime_type: asset.mime_type || blob.type || 'application/octet-stream',
+        file_size_bytes: asset.file_size_bytes ?? blob.size,
+        caption: asset.caption,
+        uploaded_at: new Date().toISOString(),
+        uploaded_by_name: actorName,
+        source_type: 'corrected_prior_release',
+        source_bucket_id: RELEASED_EVIDENCE_BUCKET,
+        source_storage_path: asset.storage_path,
+        source_evidence_id: priorRelease.evidence_id,
+      });
+    }
+
+    for (const file of extraFiles) {
+      const safeName = sanitizeFilename(file.name);
+      const unique = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const destPath = `${projectId}/${newReleaseId}/${unique}_${safeName}`;
+      const { error: upErr } = await supabase.storage
+        .from(RELEASED_EVIDENCE_BUCKET)
+        .upload(destPath, file, {
+          contentType: file.type || 'application/octet-stream',
+          upsert: false,
+        });
+      if (upErr) {
+        throw formatUploadActorPathError(
+          upErr,
+          `Unable to upload corrected release file "${file.name}".`
+        );
+      }
+      updatedItems.push({
+        bucket_id: RELEASED_EVIDENCE_BUCKET,
+        storage_path: destPath,
+        file_name: file.name,
+        mime_type: file.type || 'application/octet-stream',
+        file_size_bytes: file.size,
+        uploaded_at: new Date().toISOString(),
+        uploaded_by_name: actorName,
+        source_type: 'curated_release_upload',
+        source_bucket_id: RELEASED_EVIDENCE_BUCKET,
+        source_evidence_id: priorRelease.evidence_id,
+      });
+    }
+
+    return updatedItems;
   },
 
   async getSignedMediaUrl(
@@ -714,7 +979,7 @@ export const EvidenceWorkflowService = {
     const { data, error } = await supabase
       .from('client_project_access')
       .select(
-        'client_contact_id, party_role, contact:client_contacts(id, full_name, email, party_role, is_primary_contact, is_active)'
+        'client_contact_id, party_role, client:clients(portal_enabled), contact:client_contacts(id, full_name, email, party_role, is_primary_contact, is_active)'
       )
       .eq('project_id', projectId)
       .eq('is_active', true)
@@ -724,7 +989,8 @@ export const EvidenceWorkflowService = {
     const out: ProjectAudienceContact[] = [];
     for (const row of data || []) {
       const c = (row as any).contact;
-      if (!c || c.is_active === false) continue;
+      const clientRow = (row as any).client;
+      if (!c || c.is_active === false || clientRow?.portal_enabled === false) continue;
       out.push({
         contact_id: c.id,
         full_name: c.full_name,
@@ -956,6 +1222,7 @@ export const EvidenceWorkflowService = {
     const clientMediaItems = await this.promoteMediaToReleasedBucket({
       projectId: params.evidence.project_id,
       releaseId,
+      evidence: params.evidence,
       selectedAssets: params.selectedInternalMedia,
       extraFiles: params.extraCuratedFiles || [],
       actorName: params.actorName,
@@ -968,7 +1235,8 @@ export const EvidenceWorkflowService = {
       p_client_facing_description: params.clientFacingDescription,
       p_client_media_items: clientMediaItems,
       p_audience_scope: params.audienceScope,
-      p_target_contact_ids: params.targetContactIds || [],
+      p_target_contact_ids:
+        params.audienceScope === 'selected_contacts' ? params.targetContactIds || [] : [],
       p_area_label: params.areaLabel || params.evidence.area_label,
       p_floor_level: params.floorLevel || params.evidence.floor_level || null,
       p_milestone_label: params.milestoneLabel || params.evidence.milestone_label || null,
@@ -1033,14 +1301,16 @@ export const EvidenceWorkflowService = {
     actorName?: string;
   }): Promise<EvidenceClientReleaseRecord> {
     const newReleaseId = generateUuidClientSide();
-    const newMedia = await this.promoteMediaToReleasedBucket({
+    const newMedia = await this.copyPriorReleasedMediaForCorrection({
       projectId: params.priorRelease.project_id,
-      releaseId: newReleaseId,
-      selectedAssets: params.keptReleasedMedia,
+      newReleaseId,
+      priorRelease: params.priorRelease,
+      keptReleasedMedia: params.keptReleasedMedia,
       extraFiles: params.extraFiles || [],
       actorName: params.actorName,
     });
 
+    const nextScope = params.audienceScope || params.priorRelease.audience_scope;
     const { data, error } = await supabase.rpc('correct_or_withdraw_evidence_release', {
       p_prior_release_id: params.priorRelease.id,
       p_action: 'corrected',
@@ -1049,8 +1319,11 @@ export const EvidenceWorkflowService = {
       p_client_facing_title: params.clientFacingTitle,
       p_client_facing_description: params.clientFacingDescription,
       p_client_media_items: newMedia,
-      p_audience_scope: params.audienceScope || params.priorRelease.audience_scope,
-      p_target_contact_ids: params.targetContactIds || params.priorRelease.target_contact_ids || [],
+      p_audience_scope: nextScope,
+      p_target_contact_ids:
+        nextScope === 'selected_contacts'
+          ? params.targetContactIds || params.priorRelease.target_contact_ids || []
+          : [],
     });
 
     if (error) {
@@ -1207,9 +1480,14 @@ export const EvidenceWorkflowService = {
     replyText: string;
     additionalAttachments?: StoredMediaAsset[];
   }): Promise<ClientSubmittedEvidenceRecord> {
+    const trimmedReply = params.replyText?.trim();
+    if (!trimmedReply) {
+      throw new Error('Clarification reply text is required.');
+    }
+
     const { data, error } = await supabase.rpc('reply_client_evidence_submission', {
       p_submission_id: params.submissionId,
-      p_client_reply: params.replyText,
+      p_client_reply: trimmedReply,
       p_additional_attachments: params.additionalAttachments || [],
     });
 
