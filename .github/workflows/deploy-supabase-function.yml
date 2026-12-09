@@ -63,5 +63,5 @@ jobs:
           SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
         run: |
           supabase functions deploy admin-manage-user \
-            --remote="$SUPABASE_PROJECT_ID" \
+            --project-ref "$SUPABASE_PROJECT_ID" \
             --yes
