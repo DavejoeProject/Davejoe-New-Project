@@ -22,6 +22,7 @@ import {
 } from '../../services/materialsService';
 import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { DashboardNavKey } from './Sidebar';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface MaterialsLandingModuleProps {
   onBackToDashboard?: () => void;
@@ -33,6 +34,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
   onSelectSection,
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   const [summary, setSummary] = useState<MaterialSummary | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -87,7 +89,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Materials Directory',
       shortLabel: 'Materials',
       purpose: "View and manage the organization's master material catalog, standard unit rates, and inventory thresholds.",
-      route: '/management/materials/directory',
+      route: `${basePath}/materials/directory`,
       icon: Package,
       badge: 'Master Catalog',
       statLabel: 'Registered Materials',
@@ -98,7 +100,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Material Requests',
       shortLabel: 'Requests',
       purpose: 'Review and manage site material requisitions, site supervisor requests, and approval queues.',
-      route: '/management/materials/requests',
+      route: `${basePath}/materials/requests`,
       icon: FileText,
       badge: 'Site Requisitions',
       statLabel: 'Pending Requests',
@@ -109,7 +111,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Procurement',
       shortLabel: 'Procurement',
       purpose: 'Manage vendor purchasing, purchase orders, commercial commitments, and supplier relations.',
-      route: '/management/materials/procurement',
+      route: `${basePath}/materials/procurement`,
       icon: ShoppingCart,
       badge: 'Purchase Orders',
       statLabel: 'Active Orders',
@@ -120,7 +122,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Deliveries',
       shortLabel: 'Deliveries',
       purpose: 'Track incoming site material shipments, delivery waybills, and on-site physical receipts.',
-      route: '/management/materials/deliveries',
+      route: `${basePath}/materials/deliveries`,
       icon: Truck,
       badge: 'Site Logistics',
       statLabel: 'Waybill Logs',
@@ -131,7 +133,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Stock',
       shortLabel: 'Stock & Movements',
       purpose: 'Monitor physical stock balances, warehouse storage locations, and site issue movements.',
-      route: '/management/materials/stock',
+      route: `${basePath}/materials/stock`,
       icon: Boxes,
       badge: 'Inventory Ledger',
       statLabel: 'Low Stock Alerts',
@@ -142,7 +144,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Losses & Returns',
       shortLabel: 'Losses & Returns',
       purpose: 'Track construction site wastage, damaged goods, transit losses, and returns to suppliers.',
-      route: '/management/materials/losses-returns',
+      route: `${basePath}/materials/losses-returns`,
       icon: RotateCcw,
       badge: 'Discrepancy Control',
       statLabel: 'Incident Logs',
@@ -153,7 +155,7 @@ export const MaterialsLandingModule: React.FC<MaterialsLandingModuleProps> = ({
       title: 'Reconciliation',
       shortLabel: 'Reconciliation',
       purpose: 'Perform audits comparing theoretical usage, purchase orders, physical stock, and billing variances.',
-      route: '/management/materials/reconciliation',
+      route: `${basePath}/materials/reconciliation`,
       icon: Scale,
       badge: 'Audit & Control',
       statLabel: 'Audits',

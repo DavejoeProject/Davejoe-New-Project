@@ -11,6 +11,8 @@ import {
   Scale,
 } from 'lucide-react';
 
+import { getManagementBasePath } from '../../lib/routeUtils';
+
 export type MaterialsTabKey =
   | 'overview'
   | 'directory'
@@ -28,6 +30,7 @@ interface MaterialsNavTabsProps {
 export const MaterialsNavTabs: React.FC<MaterialsNavTabsProps> = ({ activeTab }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const basePath = getManagementBasePath(location.pathname);
 
   const tabs: Array<{
     key: MaterialsTabKey;
@@ -38,49 +41,49 @@ export const MaterialsNavTabs: React.FC<MaterialsNavTabsProps> = ({ activeTab })
     {
       key: 'overview',
       label: 'Materials',
-      path: '/management/materials',
+      path: `${basePath}/materials`,
       icon: LayoutDashboard,
     },
     {
       key: 'directory',
       label: 'Directory',
-      path: '/management/materials/directory',
+      path: `${basePath}/materials/directory`,
       icon: Package,
     },
     {
       key: 'requests',
       label: 'Requests',
-      path: '/management/materials/requests',
+      path: `${basePath}/materials/requests`,
       icon: FileText,
     },
     {
       key: 'procurement',
       label: 'Procurement',
-      path: '/management/materials/procurement',
+      path: `${basePath}/materials/procurement`,
       icon: ShoppingCart,
     },
     {
       key: 'deliveries',
       label: 'Deliveries',
-      path: '/management/materials/deliveries',
+      path: `${basePath}/materials/deliveries`,
       icon: Truck,
     },
     {
       key: 'stock',
       label: 'Stock',
-      path: '/management/materials/stock',
+      path: `${basePath}/materials/stock`,
       icon: Boxes,
     },
     {
       key: 'losses-returns',
       label: 'Losses & Returns',
-      path: '/management/materials/losses-returns',
+      path: `${basePath}/materials/losses-returns`,
       icon: RotateCcw,
     },
     {
       key: 'reconciliation',
       label: 'Reconciliation',
-      path: '/management/materials/reconciliation',
+      path: `${basePath}/materials/reconciliation`,
       icon: Scale,
     },
   ];

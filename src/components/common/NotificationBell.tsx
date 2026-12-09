@@ -151,12 +151,22 @@ function resolveDefaultRoute(notification: AppNotification, roleKey: string | nu
     return `/client-portal?${params.toString()}`;
   }
 
-  if (roleKey === 'management') {
-    if (mod === 'work_packages') return `/management/work-packages${projQuery}`;
-    if (mod === 'service_requests') return '/management/service-requests';
-    if (mod === 'procurement' || mod === 'materials') return '/management/materials/requests';
-    if (mod === 'finance') return '/management/financial-control/projects';
-    if (mod === 'overtime' || mod === 'workforce') return '/management/workforce/overtime';
+  if (roleKey === 'management' || roleKey === 'executive_director') {
+    const prefix = roleKey === 'executive_director' ? '/executive' : '/management';
+    if (mod === 'work_packages') return `${prefix}/work-packages${projQuery}`;
+    if (mod === 'service_requests') return `${prefix}/service-requests`;
+    if (mod === 'procurement' || mod === 'materials') return `${prefix}/materials/requests`;
+    if (mod === 'finance') return `${prefix}/financial-control/projects`;
+    if (mod === 'overtime' || mod === 'workforce') return `${prefix}/workforce/overtime`;
+    if (mod === 'technical_qc' && notification.related_table === 'project_evidence') {
+      return `${prefix}/qc-verification`;
+    }
+    if (mod === 'client_portal' && notification.related_table === 'evidence_verification_records') {
+      return `${prefix}/client-release`;
+    }
+    if (mod === 'requests_complaints' && notification.related_table === 'client_submitted_evidence') {
+      return `${prefix}/client-submissions`;
+    }
     if (
       mod === 'client_portal' ||
       mod === 'variations' ||
@@ -165,12 +175,12 @@ function resolveDefaultRoute(notification: AppNotification, roleKey: string | nu
       mod === 'specifications' ||
       mod === 'completions'
     ) {
-      return '/management/client-portal';
+      return `${prefix}/client-portal`;
     }
     if (mod === 'projects' && notification.project_id) {
-      return `/management/projects/${notification.project_id}`;
+      return `${prefix}/projects/${notification.project_id}`;
     }
-    return '/management/projects';
+    return `${prefix}/projects`;
   }
 
   if (roleKey === 'admin') {
@@ -192,11 +202,6 @@ function resolveDefaultRoute(notification: AppNotification, roleKey: string | nu
       return `/admin/projects/${notification.project_id}`;
     }
     return '/admin/projects';
-  }
-
-  if (roleKey === 'executive_director') {
-    if (mod === 'work_packages') return `/executive/work-packages${projQuery}`;
-    return '/executive';
   }
 
   if (roleKey === 'supervisor') {

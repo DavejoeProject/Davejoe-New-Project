@@ -150,8 +150,10 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
       hasVerifyPermission: hasPermission('evidence.qc_verify'),
       actorUserId: user?.id,
       submittedByUserId: selectedEvidence.submitted_by,
+      targetProjectId: selectedEvidence.project_id,
+      assignedProjectIds: projects.map((p) => p.id),
     });
-  }, [selectedEvidence, currentRoleKey, hasPermission, user?.id]);
+  }, [selectedEvidence, currentRoleKey, hasPermission, user?.id, projects]);
 
   const selectedHistory = useMemo(
     () =>

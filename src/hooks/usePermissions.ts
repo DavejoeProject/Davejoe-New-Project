@@ -9,11 +9,17 @@ export const usePermissions = () => {
     currentRoleKey,
   } = useAuth();
 
+  const isExecutiveDirector = currentRoleKey === 'executive_director';
+  const isLeadership =
+    currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+
   return {
     permissions,
     hasPermission,
     hasAnyPermission,
     hasAllPermissions,
-    isManagement: currentRoleKey === 'management',
+    isManagement: isLeadership,
+    isExecutiveDirector,
+    isLeadership,
   };
 };

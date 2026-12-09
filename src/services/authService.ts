@@ -694,15 +694,33 @@ export class AuthService {
     });
 
     if (authError || !authData.user || !authData.session) {
-      // Audit log failed sign-in attempt
+      const errMsgLower = (authError?.message || '').toLowerCase();
+      const errCodeLower = ((authError as any)?.code || '').toLowerCase();
+
       await AuditLogger.log({
         action: 'auth.login_failed',
         module: 'authentication',
-        oldValues: { email: sanitizedEmail },
+        oldValues: {
+          email: sanitizedEmail,
+          reason: errCodeLower || errMsgLower || 'unknown',
+        },
       });
 
-      if (authError?.message?.toLowerCase().includes('network')) {
+      if (errMsgLower.includes('network') || errMsgLower.includes('fetch')) {
         throw new Error('Network error: Unable to connect to Supabase. Please check your internet connection.');
+      }
+      if (errMsgLower.includes('email not confirmed') || errCodeLower === 'email_not_confirmed') {
+        const err = new Error('Email address has not been confirmed for this account.');
+        (err as any).secondaryText = 'Ask Management, Executive Director, or Admin to run "Repair / Sync Auth" on your account.';
+        throw err;
+      }
+      if (errMsgLower.includes('banned') || errCodeLower === 'user_banned') {
+        throw new Error('Your account is currently suspended or disabled in the authentication service. Please contact Management or Executive Director.');
+      }
+      if (errMsgLower.includes('database error querying schema') || (authError as any)?.status >= 500) {
+        const err = new Error('Authentication identity record is incomplete or temporarily unavailable.');
+        (err as any).secondaryText = 'An administrator should inspect or repair this account in User Management.';
+        throw err;
       }
       throw new Error('Invalid credentials. Please verify your email and password.');
     }
@@ -710,7 +728,13 @@ export class AuthService {
     // Authoritative verification via getUser() as per security requirements
     const {
       data: { user: verifiedUser },
+      error: verifiedUserError,
     } = await supabase.auth.getUser();
+
+    if (verifiedUserError && isJwtExpiredError(verifiedUserError)) {
+      await supabase.auth.signOut();
+      throw new Error('Authentication session expired immediately after sign-in. Please try again.');
+    }
 
     const user = verifiedUser || authData.user;
     const session = authData.session;
@@ -718,9 +742,21 @@ export class AuthService {
     // 2. Fetch profile from profiles table
     const profile = await this.getProfile(user.id);
 
-    
+    if (!profile) {
+      await supabase.auth.signOut();
+      await AuditLogger.log({
+        action: 'auth.missing_profile_blocked',
+        module: 'authentication',
+        recordId: user.id,
+        oldValues: { email: sanitizedEmail },
+      });
+      const err = new Error('Your login succeeded, but no staff profile record exists for this account.');
+      (err as any).secondaryText = 'Ask Management, Executive Director, or Admin to sync your staff profile in User Management.';
+      throw err;
+    }
+
     // 3. Verify account status: only active profiles may sign in.
-    const statusLower = profile?.status?.toLowerCase().trim();
+    const statusLower = profile.status?.toLowerCase().trim();
 
     if (statusLower !== 'active') {
       await supabase.auth.signOut();
@@ -731,7 +767,7 @@ export class AuthService {
         recordId: user.id,
         oldValues: {
           email: sanitizedEmail,
-          status: profile?.status ?? 'missing',
+          status: profile.status ?? 'missing',
         },
       });
 
@@ -849,9 +885,12 @@ const activeRoles: StandardRoleKey[] = [
     console.log('[Auth] Selected login role:', selectedRole || '(none)');
     console.log('[Auth] Final redirect:', redirectRoute);
 
-    // 6. Fetch granular permissions
-    const isFullAdminOrManagement = primaryRoleKey === 'management' || primaryRoleKey === 'admin';
-    const permissions = await this.getUserPermissions(user.id, isFullAdminOrManagement);
+    // 6. Fetch granular permissions (Executive Director has full operational & governance parity with Management / CEO)
+    const isFullLeadershipOrAdmin =
+      primaryRoleKey === 'management' ||
+      primaryRoleKey === 'executive_director' ||
+      primaryRoleKey === 'admin';
+    const permissions = await this.getUserPermissions(user.id, isFullLeadershipOrAdmin);
 
     // 7. Audit successful sign-in
     await AuditLogger.log({
@@ -931,88 +970,32 @@ const activeRoles: StandardRoleKey[] = [
       }
     }
 
-    const isExecutiveDirector =
-      assignedSlugs.some((s) => s.toLowerCase().trim() === 'executive_director' || normalizeRoleKey(s) === 'executive_director') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'executive_director');
+    const rolePriority: StandardRoleKey[] = [
+      'management',
+      'executive_director',
+      'admin',
+      'technical',
+      'supervisor',
+      'procurement',
+      'accounts',
+      'artisan',
+      'social_media_manager',
+      'client_partner',
+    ];
 
-    if (isExecutiveDirector) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'executive_director',
-        redirectRoute: '/executive',
-      };
-    }
-
-    const isAdmin =
-      assignedSlugs.some((s) => s.toLowerCase().trim() === 'admin') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'admin');
-
-    if (isAdmin) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'admin',
-        redirectRoute: '/admin',
-      };
-    }
-
-    const isManagement =
-      assignedSlugs.some((s) => s.toLowerCase().trim() === 'management') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'management');
-
-    if (isManagement) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'management',
-        redirectRoute: '/management',
-      };
-    }
-
-    const isSupervisor =
-      assignedSlugs.some((s) => normalizeRoleKey(s) === 'supervisor') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'supervisor');
-
-    if (isSupervisor) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'supervisor',
-        redirectRoute: '/supervisor',
-      };
-    }
-
-    const isArtisan =
-      assignedSlugs.some((s) => normalizeRoleKey(s) === 'artisan') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'artisan');
-
-    if (isArtisan) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'artisan',
-        redirectRoute: '/artisan',
-      };
-    }
-
-    const isClientPartner =
-      assignedSlugs.some((s) => normalizeRoleKey(s) === 'client_partner') ||
-      assignedRoles.some((r) => normalizeRoleKey(r) === 'client_partner');
-
-    if (isClientPartner) {
-      return {
-        user,
-        profile,
-        assignedRoles,
-        primaryRoleKey: 'client_partner',
-        redirectRoute: '/client',
-      };
+    for (const candidateKey of rolePriority) {
+      const matched =
+        assignedSlugs.some((s) => normalizeRoleKey(s) === candidateKey) ||
+        assignedRoles.some((r) => normalizeRoleKey(r) === candidateKey);
+      if (matched) {
+        return {
+          user,
+          profile,
+          assignedRoles,
+          primaryRoleKey: candidateKey,
+          redirectRoute: ROLE_CONFIGS[candidateKey].route,
+        };
+      }
     }
 
     const firstRole =
@@ -1024,7 +1007,7 @@ const activeRoles: StandardRoleKey[] = [
       profile,
       assignedRoles,
       primaryRoleKey: firstRole,
-      redirectRoute: '/access-denied',
+      redirectRoute: firstRole ? ROLE_CONFIGS[firstRole].route : '/access-denied',
     };
   }
 

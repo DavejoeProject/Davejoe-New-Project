@@ -29,6 +29,7 @@ import {
 import { formatNigerianDate } from '../../services/materialsService';
 import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { RecordReconciliationModal } from './RecordReconciliationModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface ReconciliationModuleProps {
   onBackToDashboard?: () => void;
@@ -36,6 +37,7 @@ interface ReconciliationModuleProps {
 
 export const ReconciliationModule: React.FC<ReconciliationModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Data states
   const [reconciliations, setReconciliations] = useState<MaterialReconciliationRecord[]>([]);
@@ -428,7 +430,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = () => {
                       <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
                         {rec.projects ? (
                           <Link
-                            to={`/management/projects/${rec.project_id}`}
+                            to={`${basePath}/projects/${rec.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             <span className="font-mono text-[11px] text-slate-500 mr-1">
@@ -562,7 +564,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = () => {
                   <div className="text-[11px] font-mono text-slate-600 flex items-center justify-between">
                     <span>Code: {selectedReconciliation.material?.material_code || '—'}</span>
                     <Link
-                      to="/management/materials/directory"
+                      to={`${basePath}/materials/directory`}
                       className="text-[#18b892] hover:underline inline-flex items-center gap-0.5"
                     >
                       <span>Catalog</span>
@@ -582,7 +584,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = () => {
                     <span>Code: {selectedReconciliation.projects?.project_code || '—'}</span>
                     {selectedReconciliation.project_id && (
                       <Link
-                        to={`/management/projects/${selectedReconciliation.project_id}`}
+                        to={`${basePath}/projects/${selectedReconciliation.project_id}`}
                         className="text-[#18b892] hover:underline inline-flex items-center gap-0.5"
                       >
                         <span>Project</span>

@@ -108,17 +108,22 @@ export const LoginForm: React.FC = () => {
           secondary: secondaryMsg || 'Accounts for this role and its dashboard have not been activated yet.',
           role: `${roleName} access is not yet available.`,
         });
-      } else if (errorMsg.includes('Database authorization error')) {
+      } else if (
+        errorMsg.includes('Database authorization error') ||
+        errorMsg.includes('suspended') ||
+        errorMsg.includes('pending') ||
+        errorMsg.includes('inactive') ||
+        errorMsg.includes('staff profile record') ||
+        errorMsg.includes('not been confirmed') ||
+        errorMsg.includes('identity record')
+      ) {
         setErrors({
           general: errorMsg,
+          secondary: secondaryMsg,
         });
       } else if (errorMsg.includes('Invalid credentials')) {
         setErrors({
           general: 'Invalid credentials. Please verify your email and password.',
-        });
-      } else if (errorMsg.includes('inactive') || errorMsg.includes('suspended')) {
-        setErrors({
-          general: 'Your account is currently inactive. Please contact an administrator.',
         });
       } else if (errorMsg.includes('No assigned role')) {
         setErrors({

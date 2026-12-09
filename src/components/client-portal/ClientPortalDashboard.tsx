@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Building2, CheckCircle2, Loader2, Lock } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import {
   ClientAccount,
@@ -130,19 +131,19 @@ export const ClientPortalDashboard: React.FC = () => {
     return qId ? qId.trim() : null;
   }, [location.pathname, location.search]);
 
-  // Load strictly authorized projects for this authenticated client contact
-  useEffect(() => {
-    let mounted = true;
-    async function init() {
+  const loadPortalContext = useCallback(
+    async (options?: { silent?: boolean }) => {
       if (!user) return;
-      setLoading(true);
-      setError(null);
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       setUnauthorizedProjectBlocked(false);
       try {
         const ctx = await ClientPortalService.getMyClientPortalContext(user.id);
         const records = ctx.accessRecords;
 
-        if (!mounted) return;
         setAccessRecords(records);
         setClientAccount(ctx.account || records[0]?.client || null);
 
@@ -159,63 +160,184 @@ export const ClientPortalDashboard: React.FC = () => {
           return;
         }
 
-        if (records.length > 0) {
-          setSelectedProjectId(records[0].project_id);
-        } else {
-          setSelectedProjectId('');
+        setSelectedProjectId((prev) => {
+          if (prev && records.some((r) => r.project_id === prev)) {
+            return prev;
+          }
+          return records.length > 0 ? records[0].project_id : '';
+        });
+
+        if (records.length === 0) {
           setBundle(null);
         }
       } catch (err) {
-        if (mounted) {
+        if (!silent) {
           setError(sanitizeClientPortalError(err, 'Unable to load your authorized projects.'));
         }
       } finally {
-        if (mounted) setLoading(false);
+        if (!silent) setLoading(false);
       }
-    }
-    void init();
-    return () => {
-      mounted = false;
+    },
+    [user, requestedUrlProjectId]
+  );
+
+  // Load strictly authorized projects for this authenticated client contact
+  useEffect(() => {
+    void loadPortalContext();
+  }, [loadPortalContext]);
+
+  // Real-time synchronization for newly assigned, updated, or revoked project access
+  useEffect(() => {
+    if (!user?.id) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleContextSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void loadPortalContext({ silent: true });
+      }, 250);
     };
-  }, [user, requestedUrlProjectId]);
 
-  const refreshBundle = useCallback(async () => {
-    if (!selectedProjectId) return;
-    setBundleLoading(true);
-    setError(null);
-    try {
-      const [data, authEval] = await Promise.all([
-        ClientPortalService.getProjectPortalBundle(selectedProjectId, {
-          isClientView: true,
-          access: activeAccess || undefined,
-        }),
-        user
-          ? CorporateAuthorityService.evaluateEffectiveAuthority(activeAccess, user.id).catch(
-              () => null
-            )
-          : Promise.resolve(null),
-      ]);
+    const accessChannel = supabase
+      .channel(`client-portal-access-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'client_project_access',
+          filter: `user_id=eq.${user.id}`,
+        },
+        scheduleContextSync
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'client_contacts',
+          filter: `user_id=eq.${user.id}`,
+        },
+        scheduleContextSync
+      )
+      .subscribe();
 
-      const ext = await ClientPortalWorkflowService.loadExtendedBundle(
-        selectedProjectId,
-        activeAccess?.client_id || data.project.client_id,
-        activeAccess || null,
-        data.project.project_delivery_model
-      ).catch(() => EMPTY_EXTENDED_BUNDLE);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      void supabase.removeChannel(accessChannel);
+    };
+  }, [user?.id, loadPortalContext]);
 
-      setBundle(data);
-      setExtendedBundle(ext);
-      setEffectiveAuthority(authEval);
-    } catch (err) {
-      setError(sanitizeClientPortalError(err, 'Unable to load project details.'));
-    } finally {
-      setBundleLoading(false);
-    }
-  }, [selectedProjectId, activeAccess, user]);
+  const refreshBundle = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!selectedProjectId) return;
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setBundleLoading(true);
+        setError(null);
+      }
+      try {
+        const [data, authEval] = await Promise.all([
+          ClientPortalService.getProjectPortalBundle(selectedProjectId, {
+            isClientView: true,
+            access: activeAccess || undefined,
+          }),
+          user
+            ? CorporateAuthorityService.evaluateEffectiveAuthority(activeAccess, user.id).catch(
+                () => null
+              )
+            : Promise.resolve(null),
+        ]);
+
+        const ext = await ClientPortalWorkflowService.loadExtendedBundle(
+          selectedProjectId,
+          activeAccess?.client_id || data.project.client_id,
+          activeAccess || null,
+          data.project.project_delivery_model
+        ).catch(() => EMPTY_EXTENDED_BUNDLE);
+
+        setBundle(data);
+        setExtendedBundle(ext);
+        setEffectiveAuthority(authEval);
+      } catch (err) {
+        if (!silent) {
+          setError(sanitizeClientPortalError(err, 'Unable to load project details.'));
+        }
+      } finally {
+        if (!silent) setBundleLoading(false);
+      }
+    },
+    [selectedProjectId, activeAccess, user]
+  );
 
   useEffect(() => {
     void refreshBundle();
   }, [refreshBundle]);
+
+  // Project-scoped real-time synchronization for progress, work packages, specs, released evidence, and client deliverables
+  useEffect(() => {
+    if (!selectedProjectId) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleBundleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshBundle({ silent: true });
+      }, 300);
+    };
+
+    const projectTables = [
+      'project_work_packages',
+      'project_progress_updates',
+      'project_specifications',
+      'evidence_client_releases',
+      'project_area_completions',
+      'prework_surface_inspections',
+      'client_quotations_contracts',
+      'project_variations',
+      'client_requests_complaints',
+      'client_weekly_summaries',
+      'client_invoices',
+      'client_payment_submissions',
+      'client_project_messages',
+    ];
+
+    let channel = supabase
+      .channel(`client-portal-project-${selectedProjectId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'projects',
+          filter: `id=eq.${selectedProjectId}`,
+        },
+        () => {
+          scheduleBundleRefresh();
+          void loadPortalContext({ silent: true });
+        }
+      );
+
+    for (const table of projectTables) {
+      channel = channel.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table,
+          filter: `project_id=eq.${selectedProjectId}`,
+        },
+        scheduleBundleRefresh
+      );
+    }
+
+    channel.subscribe();
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      void supabase.removeChannel(channel);
+    };
+  }, [selectedProjectId, refreshBundle, loadPortalContext]);
 
   // Load multi-project corporate portfolio rollup when client has multiple projects or portfolio access
   useEffect(() => {

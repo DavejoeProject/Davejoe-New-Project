@@ -1,8 +1,7 @@
-import { createClient } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured, supabaseUrl, supabaseKey } from '../lib/supabase';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { ensureValidSession } from '../lib/authSession';
 import { AuditLogger } from '../lib/audit';
-import { UserProfile, StandardRoleKey, normalizeRoleKey } from './authService';
+import { UserProfile } from './authService';
 
 type AdminManageUserAction =
   | 'invite_user'
@@ -12,7 +11,9 @@ type AdminManageUserAction =
   | 'assign_role'
   | 'remove_role'
   | 'assign_role_permission'
-  | 'remove_role_permission';
+  | 'remove_role_permission'
+  | 'diagnose_user'
+  | 'repair_user';
 
 async function callAdminManageUser<T = unknown>(
   action: AdminManageUserAction,
@@ -93,13 +94,11 @@ async function callAdminManageUser<T = unknown>(
     // Enhance message if it's the generic network/CORS error
     if (detailedMessage.includes('Failed to send a request to the Edge Function')) {
       console.warn(
-        `[AdminService] Edge Function unreachable for action "${action}". ` +
-        `Falling back to database execution.`,
+        `[AdminService] Edge Function unreachable for action "${action}".`,
         { action, payload: loggablePayload }
       );
       detailedMessage =
-        'Failed to send a request to the Edge Function. The "admin-manage-user" Edge Function is not reachable or not deployed. ' +
-        'Ensure "supabase functions deploy admin-manage-user" has been run, or use the database RPC "admin_create_user".';
+        'Unable to reach the "admin-manage-user" authentication service Edge Function. Ensure "supabase functions deploy admin-manage-user" is deployed and accessible.';
     } else {
       console.warn(`[AdminService] Edge Function "${action}" returned status/error:`, {
         action,
@@ -185,6 +184,39 @@ export interface AdminDashboardMetrics {
   recentAuditCount: number;
 }
 
+export interface StaffAuthDiagnosticItem {
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  profile_status: string | null;
+  role_slugs: string[];
+  has_auth_user: boolean;
+  has_auth_identity: boolean;
+  email_confirmed: boolean;
+  is_banned_in_auth: boolean;
+  has_profile: boolean;
+  issue_code: string;
+}
+
+export interface SingleUserAuthDiagnosis {
+  success: boolean;
+  user_id: string;
+  email?: string | null;
+  has_auth_user: boolean;
+  has_auth_identity: boolean;
+  email_confirmed: boolean;
+  is_banned_in_auth: boolean;
+  has_profile: boolean;
+  profile_status: string | null;
+  assigned_roles: string[];
+  needs_identity_recovery?: boolean;
+  needs_reprovisioning?: boolean;
+  repaired?: boolean;
+  actions_taken?: string[];
+  recovery_email_sent?: boolean;
+  message?: string;
+}
+
 export class AdminService {
   /**
    * Create a staff account through the server-authorized Edge Function.
@@ -247,247 +279,91 @@ export class AdminService {
       }
     }
 
-    let rpcFallbackReason = 'Not found or unavailable';
+    // Create the account strictly via the server-authorized Edge Function (Supabase Auth Admin API)
+    // so GoTrue auth.users, auth.identities, confirmation flags, profiles, and user_roles stay atomic.
+    const result = await callAdminManageUser<{
+      success: boolean;
+      user_id: string;
+      assigned_roles: string[];
+      message?: string;
+    }>('create_user', {
+      email,
+      password,
+      first_name: firstName,
+      last_name: lastName,
+      phone: input.phone?.trim() || '',
+      role_slugs: roleSlugs,
+      status: targetStatus,
+    });
 
-    // 1. Try PostgreSQL RPC admin_create_user first
-    // This executes directly against the database via PostgREST and does NOT require Edge Function deployment.
-    try {
-      const { data: rpcData, error: rpcError } = await supabase.rpc('admin_create_user', {
-        p_email: email,
-        p_password: password,
-        p_first_name: firstName,
-        p_last_name: lastName,
-        p_phone: input.phone?.trim() || null,
-        p_roles: roleSlugs,
-      });
-
-      if (!rpcError && rpcData && typeof rpcData === 'object') {
-        const res = rpcData as { success?: boolean; user_id?: string; assigned_roles?: string[]; error?: string };
-        if (res.user_id) {
-          // Ensure requested status is persisted
-          if (targetStatus !== 'active') {
-            await AdminService.updateUserStatus(res.user_id, targetStatus).catch(() => {});
-          }
-
-          try {
-            await AuditLogger.log({
-              action: 'admin.user_created',
-              module: 'administration',
-              tableName: 'profiles',
-              recordId: res.user_id,
-              newValues: {
-                user_id: res.user_id,
-                email,
-                display_name: `${firstName} ${lastName}`.trim(),
-                roles: res.assigned_roles || roleSlugs,
-                status: targetStatus,
-                engine: 'postgresql_rpc',
-              },
-            });
-          } catch (auditErr) {
-            console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
-          }
-
-          return {
-            success: true,
-            user_id: res.user_id,
-            assigned_roles: res.assigned_roles || roleSlugs,
-          };
-        }
-      }
-
-      if (rpcError) {
-        rpcFallbackReason = rpcError.message || rpcError.code || rpcFallbackReason;
-      }
-
-      // If the RPC returned an application error (e.g. user already exists or caller unauthorized), throw it directly
-      if (
-        rpcError &&
-        rpcError.code !== 'PGRST202' &&
-        !rpcError.message.includes('admin_create_user') &&
-        !rpcError.message.includes('not found') &&
-        !rpcError.message.includes('schema cache')
-      ) {
-        throw new Error(rpcError.message);
-      }
-    } catch (rpcErr: any) {
-      if (rpcErr?.message) {
-        rpcFallbackReason = rpcErr.message;
-      }
-      // Re-throw explicit application-level errors from the database
-      if (
-        rpcErr.message &&
-        !rpcErr.message.includes('admin_create_user') &&
-        !rpcErr.message.includes('PGRST202') &&
-        !rpcErr.message.includes('not found') &&
-        !rpcErr.message.includes('schema cache')
-      ) {
-        throw rpcErr;
-      }
-      console.warn('[AdminService] Database RPC admin_create_user unavailable; attempting fallback:', rpcFallbackReason);
+    if (!result?.success || !result.user_id) {
+      throw new Error(result?.message || 'The server did not confirm account creation.');
     }
 
-    // 2. Try the admin-manage-user Edge Function
     try {
-      const result = await callAdminManageUser<{
-        success: boolean;
-        user_id: string;
-        assigned_roles: string[];
-        message?: string;
-      }>('create_user', {
-        email,
-        password,
-        first_name: firstName,
-        last_name: lastName,
-        phone: input.phone?.trim() || '',
-        role_slugs: roleSlugs,
-      });
-
-      if (!result?.success || !result.user_id) {
-        throw new Error(result?.message || 'The server did not confirm account creation.');
-      }
-
-      try {
-        await AuditLogger.log({
-          action: 'admin.user_created',
-          module: 'administration',
-          tableName: 'profiles',
-          recordId: result.user_id,
-          newValues: {
-            user_id: result.user_id,
-            email,
-            display_name: `${firstName} ${lastName}`.trim(),
-            roles: result.assigned_roles || roleSlugs,
-            engine: 'edge_function',
-          },
-        });
-      } catch (auditErr) {
-        console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
-      }
-
-      return result;
-    } catch (edgeErr: any) {
-      console.warn('[AdminService] Edge Function unavailable; transitioning to Direct Auth signup:', edgeErr?.message);
-
-      // 3. Resilient Fallback: Direct Supabase Auth engine via isolated ephemeral client
-      // Uses standard GoTrue auth endpoint (/auth/v1/signup). Does not alter current admin session.
-      try {
-        const ephemeralClient = createClient(supabaseUrl, supabaseKey, {
-          auth: {
-            persistSession: false,
-            autoRefreshToken: false,
-            detectSessionInUrl: false,
-          },
-        });
-
-        const displayName = `${firstName} ${lastName}`.trim() || email.split('@')[0];
-
-        const { data: signUpData, error: signUpError } = await ephemeralClient.auth.signUp({
+      await AuditLogger.log({
+        action: 'admin.user_created',
+        module: 'administration',
+        tableName: 'profiles',
+        recordId: result.user_id,
+        newValues: {
+          user_id: result.user_id,
           email,
-          password,
-          options: {
-            data: {
-              first_name: firstName,
-              last_name: lastName || null,
-              display_name: displayName,
-              phone: input.phone?.trim() || null,
-            },
-          },
-        });
-
-        if (signUpError) {
-          const lowerMsg = (signUpError.message || '').toLowerCase();
-          if (lowerMsg.includes('already registered') || lowerMsg.includes('already exists')) {
-            throw new Error(
-              `An account with email "${email}" already exists in authentication records. Check User Management or use a different email address.`
-            );
-          }
-          throw new Error(signUpError.message || 'Authentication service could not register account.');
-        }
-
-        const newUserId = signUpData?.user?.id;
-        if (!newUserId) {
-          throw new Error('Authentication service did not return a valid user identity.');
-        }
-
-        // Upsert profile record using authenticated administrator session
-        const { error: profileError } = await supabase.from('profiles').upsert({
-          id: newUserId,
-          email,
-          first_name: firstName,
-          last_name: lastName || null,
-          display_name: displayName,
-          phone: input.phone?.trim() || null,
+          display_name: `${firstName} ${lastName}`.trim(),
+          roles: result.assigned_roles || roleSlugs,
           status: targetStatus,
-        }, { onConflict: 'id' });
-
-        if (profileError) {
-          console.warn('[AdminService] Profile upsert notice:', profileError.message);
-        }
-
-        // Assign requested roles using authenticated administrator session
-        const { data: matchedRoles, error: rolesLookupError } = await supabase
-          .from('roles')
-          .select('id, slug, name')
-          .in('slug', roleSlugs);
-
-        if (rolesLookupError) {
-          console.warn('[AdminService] Role lookup notice:', rolesLookupError.message);
-        }
-
-        if (matchedRoles && matchedRoles.length > 0) {
-          const { data: sessionInfo } = await supabase.auth.getSession();
-          const currentCallerId = sessionInfo?.session?.user?.id || null;
-
-          for (const role of matchedRoles) {
-            const { error: urErr } = await supabase.from('user_roles').upsert({
-              user_id: newUserId,
-              role_id: role.id,
-              assigned_by: currentCallerId,
-            }, { onConflict: 'user_id,role_id' });
-            if (urErr) {
-              console.warn(`[AdminService] Role assignment notice (${role.slug}):`, urErr.message);
-            }
-          }
-        }
-
-        try {
-          await AuditLogger.log({
-            action: 'admin.user_created',
-            module: 'administration',
-            tableName: 'profiles',
-            recordId: newUserId,
-            newValues: {
-              user_id: newUserId,
-              email,
-              display_name: displayName,
-              roles: roleSlugs,
-              engine: 'direct_auth',
-            },
-          });
-        } catch (auditErr) {
-          console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
-        }
-
-        return {
-          success: true,
-          user_id: newUserId,
-          assigned_roles: roleSlugs,
-        };
-      } catch (authFallbackErr: any) {
-        const msg = authFallbackErr?.message || 'Failed to create user account.';
-        if (msg.toLowerCase().includes('already exists')) {
-          console.warn('[AdminService] Duplicate email blocked during user creation:', email);
-        } else {
-          console.warn('[AdminService] User creation fallback failure:', {
-            rpcReason: rpcFallbackReason,
-            edgeReason: edgeErr?.message,
-            authReason: msg,
-          });
-        }
-        throw authFallbackErr;
-      }
+          engine: 'auth_admin_edge_function',
+        },
+      });
+    } catch (auditErr) {
+      console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
     }
+
+    return result;
+  }
+
+  /**
+   * Read-only diagnostic RPC listing any staff accounts with broken or out-of-sync Supabase Auth state.
+   */
+  static async diagnoseStaffAuthIntegrity(): Promise<StaffAuthDiagnosticItem[]> {
+    if (!isSupabaseConfigured) return [];
+    try {
+      const { data, error } = await supabase.rpc('diagnose_staff_auth_integrity');
+      if (error) {
+        console.warn('[AdminService] diagnose_staff_auth_integrity notice:', error.message);
+        return [];
+      }
+      return Array.isArray(data) ? (data as StaffAuthDiagnosticItem[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Inspect an individual staff account using Supabase Auth Admin API.
+   */
+  static async diagnoseUserAuth(userId: string): Promise<SingleUserAuthDiagnosis> {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured.');
+    }
+    return callAdminManageUser<SingleUserAuthDiagnosis>('diagnose_user', { user_id: userId });
+  }
+
+  /**
+   * Non-destructive repair & Auth state sync for an existing staff account (preserves UUIDs & never mutates passwords via SQL).
+   */
+  static async repairUserAuthSync(
+    userId: string,
+    options?: { sendRecoveryEmail?: boolean }
+  ): Promise<SingleUserAuthDiagnosis> {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured.');
+    }
+    const res = await callAdminManageUser<SingleUserAuthDiagnosis>('repair_user', {
+      user_id: userId,
+      send_recovery_email: Boolean(options?.sendRecoveryEmail),
+    });
+    return res;
   }
 
   // ============================================================================
@@ -930,39 +806,63 @@ export class AdminService {
     let oldStatus = 'pending';
     let errorMessage: string | null = null;
 
-    // 1. Primary path: Database RPC admin_update_user_status
+    // 1. Primary path: admin-manage-user Edge Function (updates profiles + Auth ban_duration + email_confirm atomically)
     try {
-      const { data: rpcData, error: rpcError } = await supabase.rpc('admin_update_user_status', {
-        p_user_id: userId,
-        p_status: newStatus,
+      const edgeRes = await callAdminManageUser<{
+        success?: boolean;
+        oldValues?: { status?: string };
+        newValues?: { status?: string };
+      }>('update_status', {
+        user_id: userId,
+        status: newStatus,
       });
-
-      if (!rpcError && rpcData && typeof rpcData === 'object' && (rpcData as any).success) {
+      if (edgeRes?.success) {
         success = true;
-        oldStatus = (rpcData as any).old_status || oldStatus;
-      } else if (
-        rpcError &&
-        !rpcError.message.includes('admin_update_user_status') &&
-        !rpcError.message.includes('not found') &&
-        !rpcError.message.includes('schema cache') &&
-        rpcError.code !== 'PGRST202'
-      ) {
-        throw new Error(rpcError.message);
+        oldStatus = edgeRes.oldValues?.status || oldStatus;
       }
-    } catch (rpcErr: any) {
-      if (
-        rpcErr.message &&
-        !rpcErr.message.includes('not found') &&
-        !rpcErr.message.includes('admin_update_user_status') &&
-        !rpcErr.message.includes('schema cache') &&
-        rpcErr.code !== 'PGRST202'
-      ) {
-        throw rpcErr;
+    } catch (edgeErr: any) {
+      const msg = edgeErr?.message || '';
+      if (!msg.includes('Unable to reach')) {
+        throw edgeErr;
       }
-      console.warn('[AdminService] RPC admin_update_user_status unavailable; using direct profiles table update:', rpcErr?.message);
+      console.warn('[AdminService] Edge Function unavailable for update_status; trying database RPC.');
     }
 
-    // 2. Direct profiles table update with RLS (profiles_update_policy)
+    // 2. Secondary path: Database RPC admin_update_user_status
+    if (!success) {
+      try {
+        const { data: rpcData, error: rpcError } = await supabase.rpc('admin_update_user_status', {
+          p_user_id: userId,
+          p_status: newStatus,
+        });
+
+        if (!rpcError && rpcData && typeof rpcData === 'object' && (rpcData as any).success) {
+          success = true;
+          oldStatus = (rpcData as any).old_status || oldStatus;
+        } else if (
+          rpcError &&
+          !rpcError.message.includes('admin_update_user_status') &&
+          !rpcError.message.includes('not found') &&
+          !rpcError.message.includes('schema cache') &&
+          rpcError.code !== 'PGRST202'
+        ) {
+          throw new Error(rpcError.message);
+        }
+      } catch (rpcErr: any) {
+        if (
+          rpcErr.message &&
+          !rpcErr.message.includes('not found') &&
+          !rpcErr.message.includes('admin_update_user_status') &&
+          !rpcErr.message.includes('schema cache') &&
+          rpcErr.code !== 'PGRST202'
+        ) {
+          throw rpcErr;
+        }
+        console.warn('[AdminService] RPC admin_update_user_status unavailable; using direct profiles table update:', rpcErr?.message);
+      }
+    }
+
+    // 3. Direct profiles table update with RLS (profiles_update_policy)
     if (!success) {
       const { data: currentProfile } = await supabase
         .from('profiles')

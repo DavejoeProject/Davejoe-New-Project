@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { AdminService, AdminUserListItem, AdminRoleItem } from '../../services/adminService';
+import {
+  AdminService,
+  AdminUserListItem,
+  AdminRoleItem,
+  StaffAuthDiagnosticItem,
+} from '../../services/adminService';
 import { UserControlCentre } from './UserControlCentre';
 import { CreateUserModal } from './CreateUserModal';
 import {
@@ -74,17 +79,21 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
 
   // Selected User for Control Centre Drawer / Modal
   const [selectedUser, setSelectedUser] = useState<AdminUserListItem | null>(null);
+  const [authIssues, setAuthIssues] = useState<StaffAuthDiagnosticItem[]>([]);
 
   const fetchUsers = useCallback(async () => {
     setError(null);
     try {
-      const { users: fetchedUsers, totalCount: count } = await AdminService.getUsers({
-        search: searchQuery.trim(),
-        roleSlug: selectedRole,
-        status: selectedStatus,
-        page: currentPage,
-        limit: pageSize,
-      });
+      const [{ users: fetchedUsers, totalCount: count }, diagnostics] = await Promise.all([
+        AdminService.getUsers({
+          search: searchQuery.trim(),
+          roleSlug: selectedRole,
+          status: selectedStatus,
+          page: currentPage,
+          limit: pageSize,
+        }),
+        AdminService.diagnoseStaffAuthIntegrity(),
+      ]);
 
       // Client-side sorting for display consistency
       let sorted = [...fetchedUsers];
@@ -104,6 +113,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
 
       setUsers(sorted);
       setTotalCount(count);
+      setAuthIssues(diagnostics.filter((d) => d.issue_code && d.issue_code !== 'ok'));
     } catch (err: any) {
       console.error('[UserManagementView] Error fetching users:', err);
       setError(err?.message || 'Failed to load user directory from database.');
@@ -441,6 +451,36 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Auth Sync Integrity Alert (if any staff accounts need Auth sync/repair) */}
+      {authIssues.length > 0 && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-2">
+          <div className="flex items-center gap-2 font-bold">
+            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {authIssues.length} staff account{authIssues.length === 1 ? '' : 's'} detected with incomplete Supabase Auth synchronization
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {authIssues.slice(0, 6).map((issue) => {
+              const matchedUser = users.find((u) => u.id === issue.user_id);
+              return (
+                <button
+                  key={issue.user_id}
+                  type="button"
+                  onClick={() => {
+                    if (matchedUser) setSelectedUser(matchedUser);
+                  }}
+                  disabled={!matchedUser}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 hover:border-amber-400 text-[11px] font-medium text-amber-900 cursor-pointer disabled:opacity-60"
+                >
+                  {(issue.display_name || issue.email || issue.user_id.slice(0, 8))} &bull; {issue.issue_code.replace(/_/g, ' ')}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

@@ -27,6 +27,7 @@ import { formatNigerianDate } from '../../services/materialsService';
 import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { RecordDeliveryModal } from './RecordDeliveryModal';
 import { RecordReceiptModal } from './RecordReceiptModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface DeliveriesModuleProps {
   onBackToDashboard?: () => void;
@@ -34,6 +35,7 @@ interface DeliveriesModuleProps {
 
 export const DeliveriesModule: React.FC<DeliveriesModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Active section tab: 'deliveries' vs 'receipts'
   const [activeSection, setActiveSection] = useState<'deliveries' | 'receipts'>('deliveries');
@@ -360,7 +362,7 @@ export const DeliveriesModule: React.FC<DeliveriesModuleProps> = () => {
                   {deliveries.map((del) => (
                     <tr
                       key={del.id}
-                      onClick={() => navigate(`/management/materials/deliveries/${del.id}`)}
+                      onClick={() => navigate(`${basePath}/materials/deliveries/${del.id}`)}
                       className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
                     >
                       <td className="py-3.5 px-4">
@@ -377,7 +379,7 @@ export const DeliveriesModule: React.FC<DeliveriesModuleProps> = () => {
                       <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
                         {del.projects ? (
                           <Link
-                            to={`/management/projects/${del.project_id}`}
+                            to={`${basePath}/projects/${del.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             <span className="font-mono text-[11px] text-slate-500 mr-1">
@@ -419,7 +421,7 @@ export const DeliveriesModule: React.FC<DeliveriesModuleProps> = () => {
                       <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/materials/deliveries/${del.id}`)}
+                          onClick={() => navigate(`${basePath}/materials/deliveries/${del.id}`)}
                           className="p-1.5 text-slate-500 hover:text-[#18b892] hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                           title="View Delivery"
                         >
@@ -478,7 +480,7 @@ export const DeliveriesModule: React.FC<DeliveriesModuleProps> = () => {
                       <td className="py-3.5 px-3">
                         {rec.purchase_orders ? (
                           <Link
-                            to={`/management/materials/procurement/${rec.purchase_orders.id}`}
+                            to={`${basePath}/materials/procurement/${rec.purchase_orders.id}`}
                             className="font-mono font-semibold text-[#18b892] hover:underline"
                           >
                             {rec.purchase_orders.purchase_code}

@@ -33,6 +33,7 @@ import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { RecordStockAdjustmentModal } from './RecordStockAdjustmentModal';
 import { RecordMaterialUsageModal } from './RecordMaterialUsageModal';
 import { StockDetailModal } from './StockDetailModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface StockModuleProps {
   onBackToDashboard?: () => void;
@@ -40,6 +41,7 @@ interface StockModuleProps {
 
 export const StockModule: React.FC<StockModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Section switcher: 'positions' | 'movements' | 'usage'
   const [activeSection, setActiveSection] = useState<'positions' | 'movements' | 'usage'>('positions');
@@ -527,7 +529,7 @@ export const StockModule: React.FC<StockModuleProps> = () => {
                         <td className="py-3.5 px-3 text-slate-700">
                           {m.projects ? (
                             <Link
-                              to={`/management/projects/${m.project_id}`}
+                              to={`${basePath}/projects/${m.project_id}`}
                               className="hover:text-[#18b892] hover:underline"
                             >
                               {m.projects.name}
@@ -603,7 +605,7 @@ export const StockModule: React.FC<StockModuleProps> = () => {
                       <td className="py-3.5 px-3">
                         {u.projects ? (
                           <Link
-                            to={`/management/projects/${u.project_id}`}
+                            to={`${basePath}/projects/${u.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             {u.projects.name}

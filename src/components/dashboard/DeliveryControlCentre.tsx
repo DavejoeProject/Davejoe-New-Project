@@ -23,6 +23,7 @@ import {
   MaterialReceiptRecord,
 } from '../../services/materialDeliveriesService';
 import { formatNigerianDate } from '../../services/materialsService';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface DeliveryControlCentreProps {
   deliveryId?: string;
@@ -36,6 +37,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
   onBack,
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
   const params = useParams<{ deliveryId?: string }>();
   const activeId = propId || params.deliveryId;
 
@@ -97,7 +99,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
 
   const handleBack = () => {
     if (onBack) onBack();
-    else navigate('/management/materials/deliveries');
+    else navigate(`${basePath}/materials/deliveries`);
   };
 
   if (isLoading) {
@@ -223,7 +225,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
                 <strong className="text-slate-700">Project:</strong>{' '}
                 {delivery.projects ? (
                   <Link
-                    to={`/management/projects/${delivery.project_id}`}
+                    to={`${basePath}/projects/${delivery.project_id}`}
                     className="text-[#18b892] hover:underline font-medium inline-flex items-center gap-0.5"
                   >
                     <span>{delivery.projects.project_code} • {delivery.projects.name}</span>
@@ -310,7 +312,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
                 <span className="text-slate-500">Destination Project:</span>
                 {delivery.projects ? (
                   <Link
-                    to={`/management/projects/${delivery.project_id}`}
+                    to={`${basePath}/projects/${delivery.project_id}`}
                     className="font-semibold text-slate-800 hover:text-[#18b892] hover:underline inline-flex items-center gap-1"
                   >
                     <Building className="w-3.5 h-3.5 text-slate-400" />
@@ -412,7 +414,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
                       <div className="font-bold text-slate-900">
                         {it.material ? (
                           <Link
-                            to="/management/materials/directory"
+                            to={`${basePath}/materials/directory`}
                             className="hover:text-[#18b892] hover:underline"
                           >
                             {it.material.name}
@@ -488,7 +490,7 @@ export const DeliveryControlCentre: React.FC<DeliveryControlCentreProps> = ({
                     <div className="text-[11px] text-slate-600">
                       <span>Purchase Order: </span>
                       <Link
-                        to={`/management/materials/procurement/${r.purchase_orders.id}`}
+                        to={`${basePath}/materials/procurement/${r.purchase_orders.id}`}
                         className="text-[#18b892] hover:underline font-mono font-semibold"
                       >
                         {r.purchase_orders.purchase_code}

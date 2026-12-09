@@ -303,17 +303,177 @@ AS $$
   );
 $$;
 
+-- Project-scoped QC verification & storage path helpers (Technical/QC restricted to assigned projects;
+-- Management, Executive Director & Admin retain global oversight via auth_is_portal_manager).
+CREATE OR REPLACE FUNCTION public.auth_can_verify_project_evidence(
+  p_project_id uuid,
+  p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL OR p_project_id IS NULL THEN
+    RETURN false;
+  END IF;
+
+  IF NOT public.auth_can_verify_evidence(v_uid) THEN
+    RETURN false;
+  END IF;
+
+  RETURN (
+    public.auth_is_leadership(v_uid)
+    OR public.auth_is_portal_manager(v_uid)
+    OR public.auth_is_assigned_to_project(p_project_id, v_uid)
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.auth_can_read_internal_evidence_object(
+  p_object_name text,
+  p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+  v_parts text[];
+  v_project_id uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL
+     OR p_object_name IS NULL
+     OR trim(p_object_name) = ''
+     OR left(p_object_name, 1) = '/'
+     OR position('..' in p_object_name) > 0
+     OR p_object_name ~* '^(https?:|data:|blob:|file:|javascript:)'
+  THEN
+    RETURN false;
+  END IF;
+
+  IF NOT public.auth_is_active(v_uid) OR NOT public.auth_is_internal_staff(v_uid) THEN
+    RETURN false;
+  END IF;
+
+  v_parts := string_to_array(p_object_name, '/');
+  IF COALESCE(array_length(v_parts, 1), 0) < 3
+     OR v_parts[1] !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     OR v_parts[2] !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  THEN
+    RETURN false;
+  END IF;
+
+  v_project_id := v_parts[1]::uuid;
+  IF NOT EXISTS (SELECT 1 FROM public.projects pr WHERE pr.id = v_project_id) THEN
+    RETURN false;
+  END IF;
+
+  RETURN (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_is_assigned_to_project(v_project_id, v_uid)
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.auth_can_insert_internal_evidence_object(
+  p_object_name text,
+  p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+DECLARE
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+  v_parts text[];
+  v_project_id uuid;
+BEGIN
+  IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
+    RETURN false;
+  END IF;
+
+  v_uid := COALESCE(v_auth_uid, p_user_id);
+  IF v_uid IS NULL
+     OR p_object_name IS NULL
+     OR trim(p_object_name) = ''
+     OR left(p_object_name, 1) = '/'
+     OR position('..' in p_object_name) > 0
+     OR p_object_name ~* '^(https?:|data:|blob:|file:|javascript:)'
+  THEN
+    RETURN false;
+  END IF;
+
+  IF NOT public.auth_is_active(v_uid) OR NOT public.auth_is_internal_staff(v_uid) THEN
+    RETURN false;
+  END IF;
+
+  v_parts := string_to_array(p_object_name, '/');
+  IF COALESCE(array_length(v_parts, 1), 0) < 3
+     OR v_parts[1] !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     OR v_parts[2] IS DISTINCT FROM v_uid::text
+  THEN
+    RETURN false;
+  END IF;
+
+  v_project_id := v_parts[1]::uuid;
+  IF NOT EXISTS (SELECT 1 FROM public.projects pr WHERE pr.id = v_project_id) THEN
+    RETURN false;
+  END IF;
+
+  RETURN (
+    public.auth_is_portal_manager(v_uid)
+    OR (
+      public.auth_is_assigned_to_project(v_project_id, v_uid)
+      AND (
+        public.auth_has_permission_code('evidence.upload', v_uid)
+        OR public.auth_user_has_role('supervisor', v_uid)
+        OR public.auth_user_has_role('technical', v_uid)
+      )
+    )
+  );
+END;
+$$;
+
 REVOKE ALL ON FUNCTION public.auth_has_permission_code(text, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_user_has_role(text, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_can_verify_evidence(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.auth_can_verify_project_evidence(uuid, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.auth_can_release_evidence(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.auth_can_read_internal_evidence_object(text, uuid) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.auth_can_insert_internal_evidence_object(text, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.internal_user_is_portal_manager(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.internal_user_can_review_client_submissions(uuid) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.auth_has_permission_code(text, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_user_has_role(text, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_can_verify_evidence(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.auth_can_verify_project_evidence(uuid, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_can_release_evidence(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.auth_can_read_internal_evidence_object(text, uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.auth_can_insert_internal_evidence_object(text, uuid) TO authenticated;
 
 -- ------------------------------------------------------------------------------
 -- 3. TABLE 1: INTERNAL SITE EVIDENCE REGISTER (PRIVATE TO STAFF ONLY)
@@ -701,12 +861,14 @@ BEGIN
   v_project_id := v_parts[1]::uuid;
   v_release_id := v_parts[2]::uuid;
 
-  -- Internal staff assigned/authorized on project may inspect released objects
+  -- Management, Executive Director & Admin retain global oversight; all other internal staff (including Technical/QC & Supervisors) require active assignment to v_project_id
   IF public.auth_is_internal_staff(v_uid) THEN
+    IF NOT EXISTS (SELECT 1 FROM public.projects pr WHERE pr.id = v_project_id) THEN
+      RETURN false;
+    END IF;
     RETURN (
       public.auth_is_portal_manager(v_uid)
       OR public.auth_is_assigned_to_project(v_project_id, v_uid)
-      OR public.auth_user_has_role('technical', v_uid)
     );
   END IF;
 
@@ -902,6 +1064,7 @@ GRANT EXECUTE ON FUNCTION public.auth_can_read_confidential_evidence(text, uuid)
 -- ------------------------------------------------------------------------------
 
 -- 8A. project_evidence: INTERNAL STAFF ONLY (Clients have ZERO SELECT/WRITE access)
+-- Technical/QC & Site Supervisors are strictly project-scoped; Management/Executive/Admin retain global oversight.
 DROP POLICY IF EXISTS "project_evidence_staff_select" ON public.project_evidence;
 CREATE POLICY "project_evidence_staff_select" ON public.project_evidence
   FOR SELECT TO authenticated
@@ -910,7 +1073,6 @@ CREATE POLICY "project_evidence_staff_select" ON public.project_evidence
     AND public.auth_is_internal_staff(auth.uid())
     AND (
       public.auth_is_portal_manager(auth.uid())
-      OR public.auth_can_verify_evidence(auth.uid())
       OR public.auth_is_assigned_to_project(project_id, auth.uid())
     )
   );
@@ -943,7 +1105,7 @@ CREATE POLICY "project_evidence_staff_update" ON public.project_evidence
     AND public.auth_is_internal_staff(auth.uid())
     AND (
       public.auth_is_portal_manager(auth.uid())
-      OR public.auth_can_verify_evidence(auth.uid())
+      OR public.auth_can_verify_project_evidence(project_id, auth.uid())
       OR (
         submitted_by = auth.uid()
         AND public.auth_is_assigned_to_project(project_id, auth.uid())
@@ -960,7 +1122,7 @@ CREATE POLICY "project_evidence_staff_update" ON public.project_evidence
     AND public.auth_is_internal_staff(auth.uid())
     AND (
       public.auth_is_portal_manager(auth.uid())
-      OR public.auth_can_verify_evidence(auth.uid())
+      OR public.auth_can_verify_project_evidence(project_id, auth.uid())
       OR (
         submitted_by = auth.uid()
         AND public.auth_is_assigned_to_project(project_id, auth.uid())
@@ -973,7 +1135,7 @@ CREATE POLICY "project_evidence_staff_update" ON public.project_evidence
     )
   );
 
--- 8B. evidence_verification_records: INTERNAL STAFF ONLY, APPEND-ONLY
+-- 8B. evidence_verification_records: INTERNAL STAFF ONLY, APPEND-ONLY, PROJECT-SCOPED FOR TECHNICAL/QC
 DROP POLICY IF EXISTS "evidence_verification_staff_select" ON public.evidence_verification_records;
 CREATE POLICY "evidence_verification_staff_select" ON public.evidence_verification_records
   FOR SELECT TO authenticated
@@ -982,7 +1144,6 @@ CREATE POLICY "evidence_verification_staff_select" ON public.evidence_verificati
     AND public.auth_is_internal_staff(auth.uid())
     AND (
       public.auth_is_portal_manager(auth.uid())
-      OR public.auth_can_verify_evidence(auth.uid())
       OR public.auth_is_assigned_to_project(project_id, auth.uid())
     )
   );
@@ -991,16 +1152,12 @@ DROP POLICY IF EXISTS "evidence_verification_qc_insert" ON public.evidence_verif
 CREATE POLICY "evidence_verification_qc_insert" ON public.evidence_verification_records
   FOR INSERT TO authenticated
   WITH CHECK (
-    public.auth_can_verify_evidence(auth.uid())
+    public.auth_can_verify_project_evidence(project_id, auth.uid())
     AND reviewer_id = auth.uid()
-    AND (
-      public.auth_is_leadership(auth.uid())
-      OR public.auth_is_assigned_to_project(project_id, auth.uid())
-      OR public.auth_user_has_role('technical', auth.uid())
-    )
   );
 
 -- 8C. evidence_client_releases: CLIENTS SEE ACTIVE NON-WITHDRAWN AUDIENCE-MATCHED RELEASES ONLY
+-- Technical/QC staff see releases ONLY on currently assigned projects; Management/Executive/Admin retain global oversight.
 DROP POLICY IF EXISTS "evidence_client_releases_select" ON public.evidence_client_releases;
 CREATE POLICY "evidence_client_releases_select" ON public.evidence_client_releases
   FOR SELECT TO authenticated
@@ -1010,8 +1167,6 @@ CREATE POLICY "evidence_client_releases_select" ON public.evidence_client_releas
       AND public.auth_is_internal_staff(auth.uid())
       AND (
         public.auth_is_portal_manager(auth.uid())
-        OR public.auth_can_release_evidence(auth.uid())
-        OR public.auth_can_verify_evidence(auth.uid())
         OR public.auth_is_assigned_to_project(project_id, auth.uid())
       )
     )
@@ -1028,6 +1183,10 @@ CREATE POLICY "evidence_client_releases_officer_insert" ON public.evidence_clien
   WITH CHECK (
     public.auth_can_release_evidence(auth.uid())
     AND released_by = auth.uid()
+    AND (
+      public.auth_is_portal_manager(auth.uid())
+      OR public.auth_is_assigned_to_project(project_id, auth.uid())
+    )
   );
 
 -- Client UPDATEs are restricted strictly to acknowledgement on active audience-matched releases
@@ -1037,7 +1196,13 @@ DROP POLICY IF EXISTS "evidence_client_releases_update" ON public.evidence_clien
 CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releases
   FOR UPDATE TO authenticated
   USING (
-    public.auth_can_release_evidence(auth.uid())
+    (
+      public.auth_can_release_evidence(auth.uid())
+      AND (
+        public.auth_is_portal_manager(auth.uid())
+        OR public.auth_is_assigned_to_project(project_id, auth.uid())
+      )
+    )
     OR (
       public.auth_is_active(auth.uid())
       AND NOT public.auth_is_internal_staff(auth.uid())
@@ -1054,7 +1219,13 @@ CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releas
     )
   )
   WITH CHECK (
-    public.auth_can_release_evidence(auth.uid())
+    (
+      public.auth_can_release_evidence(auth.uid())
+      AND (
+        public.auth_is_portal_manager(auth.uid())
+        OR public.auth_is_assigned_to_project(project_id, auth.uid())
+      )
+    )
     OR (
       public.auth_is_active(auth.uid())
       AND NOT public.auth_is_internal_staff(auth.uid())
@@ -1072,7 +1243,7 @@ CREATE POLICY "evidence_client_releases_update" ON public.evidence_client_releas
     )
   );
 
--- 8D. client_submitted_evidence: UNIVERSAL SUBJECT EXCLUSION + CONFIDENTIAL LEADERSHIP ISOLATION
+-- 8D. client_submitted_evidence: UNIVERSAL SUBJECT EXCLUSION + CONFIDENTIAL LEADERSHIP ISOLATION + PROJECT-SCOPED TECHNICAL REVIEW
 DROP POLICY IF EXISTS "client_submitted_evidence_select" ON public.client_submitted_evidence;
 CREATE POLICY "client_submitted_evidence_select" ON public.client_submitted_evidence
   FOR SELECT TO authenticated
@@ -1091,7 +1262,6 @@ CREATE POLICY "client_submitted_evidence_select" ON public.client_submitted_evid
             public.auth_is_internal_staff(auth.uid())
             AND (
               public.auth_is_portal_manager(auth.uid())
-              OR public.auth_can_verify_evidence(auth.uid())
               OR public.auth_is_assigned_to_project(project_id, auth.uid())
             )
           )
@@ -1124,8 +1294,14 @@ CREATE POLICY "client_submitted_evidence_update" ON public.client_submitted_evid
           OR assigned_reviewer_id = auth.uid()
         ELSE
           public.auth_is_portal_manager(auth.uid())
-          OR public.auth_can_verify_evidence(auth.uid())
-          OR assigned_reviewer_id = auth.uid()
+          OR (
+            public.auth_is_assigned_to_project(project_id, auth.uid())
+            AND (
+              public.auth_can_verify_evidence(auth.uid())
+              OR public.auth_has_permission_code('evidence.review_client_submissions', auth.uid())
+              OR assigned_reviewer_id = auth.uid()
+            )
+          )
       END
     )
   )
@@ -1140,8 +1316,14 @@ CREATE POLICY "client_submitted_evidence_update" ON public.client_submitted_evid
           OR assigned_reviewer_id = auth.uid()
         ELSE
           public.auth_is_portal_manager(auth.uid())
-          OR public.auth_can_verify_evidence(auth.uid())
-          OR assigned_reviewer_id = auth.uid()
+          OR (
+            public.auth_is_assigned_to_project(project_id, auth.uid())
+            AND (
+              public.auth_can_verify_evidence(auth.uid())
+              OR public.auth_has_permission_code('evidence.review_client_submissions', auth.uid())
+              OR assigned_reviewer_id = auth.uid()
+            )
+          )
       END
     )
   );
@@ -1262,6 +1444,14 @@ BEGIN
 
   -- UPDATE guard
   IF v_uid IS NOT NULL AND COALESCE(v_via_rpc, '') <> 'trusted' THEN
+    IF NOT (
+      public.auth_is_portal_manager(v_uid)
+      OR public.auth_is_assigned_to_project(OLD.project_id, v_uid)
+    ) THEN
+      RAISE EXCEPTION 'You are not assigned to this project to modify internal evidence.'
+        USING ERRCODE = '42501';
+    END IF;
+
     -- Direct table updates cannot transition workflow_status into verified/released
     IF NEW.workflow_status IS DISTINCT FROM OLD.workflow_status THEN
       IF NOT (
@@ -1385,6 +1575,11 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  IF v_uid IS NOT NULL AND NOT public.auth_can_verify_project_evidence(v_ev.project_id, v_uid) THEN
+    RAISE EXCEPTION 'You are not assigned or authorized to record QC verification decisions for this project.'
+      USING ERRCODE = '42501';
+  END IF;
+
   -- STRICT SEPARATION OF DUTIES: Uploader cannot verify their own submission
   IF v_ev.submitted_by = NEW.reviewer_id THEN
     RAISE EXCEPTION 'Separation of duties: You cannot verify, approve, or review evidence you uploaded yourself.'
@@ -1483,6 +1678,14 @@ BEGIN
     SELECT * INTO v_ev FROM public.project_evidence WHERE id = NEW.evidence_id;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Referenced project evidence record does not exist.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    IF v_uid IS NOT NULL AND NOT (
+      public.auth_is_portal_manager(v_uid)
+      OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
+    ) THEN
+      RAISE EXCEPTION 'You are not assigned or globally authorized to manage client releases for this project.'
         USING ERRCODE = '42501';
     END IF;
 
@@ -1977,7 +2180,7 @@ BEGIN
       RETURN NEW;
     END IF;
 
-    -- Internal staff updates: enforce confidential isolation, subject controls, and cross-project integrity
+    -- Internal staff updates: enforce confidential isolation, project scope for Technical/QC, subject controls, and cross-project integrity
     IF OLD.is_confidential = true THEN
       IF NOT public.auth_is_leadership(v_uid) AND v_uid IS DISTINCT FROM OLD.assigned_reviewer_id THEN
         RAISE EXCEPTION 'Confidential client submissions are restricted to Management Leadership or the assigned independent reviewer.'
@@ -1988,6 +2191,21 @@ BEGIN
         OR NEW.subject_user_id IS DISTINCT FROM OLD.subject_user_id
       ) THEN
         RAISE EXCEPTION 'Only Management Leadership may change subject or independent reviewer assignments on confidential submissions.'
+          USING ERRCODE = '42501';
+      END IF;
+    ELSE
+      IF NOT (
+        public.auth_is_portal_manager(v_uid)
+        OR (
+          public.auth_is_assigned_to_project(OLD.project_id, v_uid)
+          AND (
+            public.auth_can_verify_evidence(v_uid)
+            OR public.auth_has_permission_code('evidence.review_client_submissions', v_uid)
+            OR v_uid = OLD.assigned_reviewer_id
+          )
+        )
+      ) THEN
+        RAISE EXCEPTION 'You are not assigned or authorized to review client submissions for this project.'
           USING ERRCODE = '42501';
       END IF;
     END IF;
@@ -2268,12 +2486,8 @@ BEGIN
     RAISE EXCEPTION 'Evidence record not found.' USING ERRCODE = '42501';
   END IF;
 
-  IF NOT (
-    public.auth_is_leadership(v_uid)
-    OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
-    OR public.auth_user_has_role('technical', v_uid)
-  ) THEN
-    RAISE EXCEPTION 'You are not assigned or authorized to verify evidence on this project.'
+  IF NOT public.auth_can_verify_project_evidence(v_ev.project_id, v_uid) THEN
+    RAISE EXCEPTION 'You are not assigned to this project to verify evidence.'
       USING ERRCODE = '42501';
   END IF;
 
@@ -2388,6 +2602,14 @@ BEGIN
   SELECT * INTO v_ev FROM public.project_evidence WHERE id = p_evidence_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Internal evidence record not found.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You are not assigned or globally authorized to release evidence on this project.'
+      USING ERRCODE = '42501';
   END IF;
 
   IF v_ev.submitted_by = v_uid THEN
@@ -2512,6 +2734,14 @@ BEGIN
     RAISE EXCEPTION 'Only QC-verified items awaiting release may be returned or rejected.' USING ERRCODE = '42501';
   END IF;
 
+  IF NOT (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_is_assigned_to_project(v_ev.project_id, v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You are not assigned or globally authorized to return or reject releases on this project.'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT COALESCE(MAX(release_version), 0)
   INTO v_prev_ver
   FROM public.evidence_client_releases
@@ -2621,6 +2851,14 @@ BEGIN
 
   IF NOT FOUND OR v_old.is_active_release = false OR v_old.release_status NOT IN ('released', 'corrected') THEN
     RAISE EXCEPTION 'Only active released items may be corrected or withdrawn.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT (
+    public.auth_is_portal_manager(v_uid)
+    OR public.auth_is_assigned_to_project(v_old.project_id, v_uid)
+  ) THEN
+    RAISE EXCEPTION 'You are not assigned or globally authorized to modify client releases on this project.'
+      USING ERRCODE = '42501';
   END IF;
 
   SELECT * INTO v_ev
@@ -2924,10 +3162,16 @@ BEGIN
   ELSE
     IF NOT (
       public.auth_is_portal_manager(v_uid)
-      OR public.auth_can_verify_evidence(v_uid)
-      OR v_uid = v_sub.assigned_reviewer_id
+      OR (
+        public.auth_is_assigned_to_project(v_sub.project_id, v_uid)
+        AND (
+          public.auth_can_verify_evidence(v_uid)
+          OR public.auth_has_permission_code('evidence.review_client_submissions', v_uid)
+          OR v_uid = v_sub.assigned_reviewer_id
+        )
+      )
     ) THEN
-      RAISE EXCEPTION 'You are not authorized to review client evidence submissions.'
+      RAISE EXCEPTION 'You are not assigned or authorized to review client evidence submissions on this project.'
         USING ERRCODE = '42501';
     END IF;
   END IF;
@@ -3198,22 +3442,7 @@ CREATE POLICY "internal_site_evidence_storage_select" ON storage.objects
   FOR SELECT TO authenticated
   USING (
     bucket_id = 'internal-site-evidence'
-    AND public.auth_is_active(auth.uid())
-    AND public.auth_is_internal_staff(auth.uid())
-    AND left(name, 1) <> '/'
-    AND position('..' in name) = 0
-    AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    AND (
-      public.auth_is_portal_manager(auth.uid())
-      OR public.auth_can_verify_evidence(auth.uid())
-      OR (
-        CASE
-          WHEN (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-            THEN public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
-          ELSE false
-        END
-      )
-    )
+    AND public.auth_can_read_internal_evidence_object(name, auth.uid())
   );
 
 DROP POLICY IF EXISTS "internal_site_evidence_storage_insert" ON storage.objects;
@@ -3221,23 +3450,7 @@ CREATE POLICY "internal_site_evidence_storage_insert" ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (
     bucket_id = 'internal-site-evidence'
-    AND public.auth_is_active(auth.uid())
-    AND public.auth_is_internal_staff(auth.uid())
-    AND left(name, 1) <> '/'
-    AND position('..' in name) = 0
-    AND COALESCE(array_length(storage.foldername(name), 1), 0) >= 2
-    AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    AND (storage.foldername(name))[2] = auth.uid()::text
-    AND (
-      public.auth_is_portal_manager(auth.uid())
-      OR (
-        CASE
-          WHEN (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-            THEN public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
-          ELSE false
-        END
-      )
-    )
+    AND public.auth_can_insert_internal_evidence_object(name, auth.uid())
   );
 
 DROP POLICY IF EXISTS "internal_site_evidence_storage_delete" ON storage.objects;
@@ -3321,6 +3534,16 @@ CREATE POLICY "released_client_evidence_storage_insert" ON storage.objects
     AND COALESCE(array_length(storage.foldername(name), 1), 0) >= 2
     AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     AND (storage.foldername(name))[2] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND (
+      public.auth_is_portal_manager(auth.uid())
+      OR (
+        CASE
+          WHEN (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN public.auth_is_assigned_to_project(((storage.foldername(name))[1])::uuid, auth.uid())
+          ELSE false
+        END
+      )
+    )
   );
 
 DROP POLICY IF EXISTS "released_client_evidence_storage_delete" ON storage.objects;
@@ -3335,40 +3558,72 @@ CREATE POLICY "released_client_evidence_storage_delete" ON storage.objects
 -- 12. REAL-TIME NOTIFICATION TRIGGERS (IDEMPOTENT, REDACTED, ROLE-TARGETED)
 -- ------------------------------------------------------------------------------
 
--- 12A. Internal evidence uploaded/resubmitted -> notify QC officers & Management (exclude uploader)
+-- 12A. Internal evidence uploaded/resubmitted -> notify Management globally & assigned Technical/QC officers (exclude uploader)
 CREATE OR REPLACE FUNCTION public.trg_notify_project_evidence()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+  v_tech_uid uuid;
 BEGIN
-  IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NULL THEN
-    RETURN NEW;
-  END IF;
-
   IF (TG_OP = 'INSERT')
      OR (TG_OP = 'UPDATE' AND OLD.workflow_status IS DISTINCT FROM NEW.workflow_status AND NEW.workflow_status = 'internal_pending_verification')
   THEN
-    PERFORM public.internal_notify_roles(
-      ARRAY['technical', 'management', 'executive_director'],
-      NEW.submitted_by,
-      CASE WHEN TG_OP = 'INSERT'
-        THEN 'New Site Evidence Pending QC: ' || NEW.evidence_ref
-        ELSE 'Resubmitted Site Evidence Pending QC: ' || NEW.evidence_ref
-      END,
-      'Internal evidence "' || NEW.title || '" (' || NEW.area_label || ') requires Technical/QC verification.',
-      'approval_request',
-      'technical_qc',
-      'normal',
-      'project_evidence',
-      NEW.id,
-      NEW.project_id,
-      '/technical',
-      'project_evidence_pending:' || NEW.id::text || ':v' || NEW.current_version::text,
-      jsonb_build_object('evidence_ref', NEW.evidence_ref, 'version', NEW.current_version),
-      NEW.submitted_by
-    );
+    IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NOT NULL THEN
+      PERFORM public.internal_notify_roles(
+        ARRAY['management', 'executive_director'],
+        NEW.submitted_by,
+        CASE WHEN TG_OP = 'INSERT'
+          THEN 'New Site Evidence Pending QC: ' || NEW.evidence_ref
+          ELSE 'Resubmitted Site Evidence Pending QC: ' || NEW.evidence_ref
+        END,
+        'Internal evidence "' || NEW.title || '" (' || NEW.area_label || ') requires Technical/QC verification.',
+        'approval_request',
+        'technical_qc',
+        'normal',
+        'project_evidence',
+        NEW.id,
+        NEW.project_id,
+        '/technical',
+        'project_evidence_pending:' || NEW.id::text || ':v' || NEW.current_version::text,
+        jsonb_build_object('evidence_ref', NEW.evidence_ref, 'version', NEW.current_version),
+        NEW.submitted_by
+      );
+    END IF;
+
+    IF to_regprocedure('public.internal_create_notification(uuid,uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb)') IS NOT NULL THEN
+      FOR v_tech_uid IN
+        SELECT DISTINCT ur.user_id
+        FROM public.user_roles ur
+        JOIN public.roles r ON r.id = ur.role_id
+        JOIN public.profiles p ON p.id = ur.user_id
+        WHERE lower(r.slug) = 'technical'
+          AND p.status::text = 'active'
+          AND ur.user_id IS DISTINCT FROM NEW.submitted_by
+          AND public.auth_is_assigned_to_project(NEW.project_id, ur.user_id)
+      LOOP
+        PERFORM public.internal_create_notification(
+          v_tech_uid,
+          NEW.submitted_by,
+          CASE WHEN TG_OP = 'INSERT'
+            THEN 'New Site Evidence Pending QC: ' || NEW.evidence_ref
+            ELSE 'Resubmitted Site Evidence Pending QC: ' || NEW.evidence_ref
+          END,
+          'Internal evidence "' || NEW.title || '" (' || NEW.area_label || ') requires Technical/QC verification.',
+          'approval_request',
+          'technical_qc',
+          'normal',
+          'project_evidence',
+          NEW.id,
+          NEW.project_id,
+          '/technical',
+          'project_evidence_pending:' || NEW.id::text || ':v' || NEW.current_version::text,
+          jsonb_build_object('evidence_ref', NEW.evidence_ref, 'version', NEW.current_version)
+        );
+      END LOOP;
+    END IF;
   END IF;
 
   RETURN NEW;
@@ -3522,7 +3777,7 @@ BEGIN
   ELSIF NEW.release_status IN ('returned_for_clarification', 'rejected_for_release', 'withdrawn') THEN
     IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NOT NULL THEN
       PERFORM public.internal_notify_roles(
-        ARRAY['technical', 'management', 'executive_director'],
+        ARRAY['management', 'executive_director'],
         NEW.released_by,
         'Client Release ' || upper(replace(NEW.release_status, '_', ' ')) || ': ' || NEW.release_ref,
         COALESCE(NEW.release_reason_note, 'A client release status action was recorded internally.'),
@@ -3538,6 +3793,34 @@ BEGIN
         NULL
       );
     END IF;
+
+    IF to_regprocedure('public.internal_create_notification(uuid,uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb)') IS NOT NULL THEN
+      FOR v_client_uid IN
+        SELECT DISTINCT ur.user_id
+        FROM public.user_roles ur
+        JOIN public.roles r ON r.id = ur.role_id
+        JOIN public.profiles p ON p.id = ur.user_id
+        WHERE lower(r.slug) = 'technical'
+          AND p.status::text = 'active'
+          AND public.auth_is_assigned_to_project(NEW.project_id, ur.user_id)
+      LOOP
+        PERFORM public.internal_create_notification(
+          v_client_uid,
+          NEW.released_by,
+          'Client Release ' || upper(replace(NEW.release_status, '_', ' ')) || ': ' || NEW.release_ref,
+          COALESCE(NEW.release_reason_note, 'A client release status action was recorded internally.'),
+          'status_update',
+          'client_portal',
+          'high',
+          'evidence_client_releases',
+          NEW.id,
+          NEW.project_id,
+          '/technical',
+          'evidence_release_internal:' || NEW.id::text,
+          jsonb_build_object('release_ref', NEW.release_ref, 'release_status', NEW.release_status)
+        );
+      END LOOP;
+    END IF;
   END IF;
 
   RETURN NEW;
@@ -3551,17 +3834,19 @@ CREATE TRIGGER trg_notify_evidence_client_release
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_notify_evidence_client_release();
 
--- 12D. Client-submitted concern/evidence -> redacted notification with subject exclusion
+-- 12D. Client-submitted concern/evidence -> redacted notification with subject exclusion & project-scoped Technical delivery
 CREATE OR REPLACE FUNCTION public.trg_notify_client_submitted_evidence()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+  v_tech_uid uuid;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NOT NULL THEN
-      IF NEW.is_confidential = true THEN
+    IF NEW.is_confidential = true THEN
+      IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NOT NULL THEN
         PERFORM public.internal_notify_roles(
           ARRAY['management', 'executive_director'],
           NEW.submitted_by,
@@ -3578,9 +3863,11 @@ BEGIN
           jsonb_build_object('submission_ref', NEW.submission_ref, 'confidential', true),
           NEW.subject_user_id
         );
-      ELSE
+      END IF;
+    ELSE
+      IF to_regprocedure('public.internal_notify_roles(text[],uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb,uuid)') IS NOT NULL THEN
         PERFORM public.internal_notify_roles(
-          ARRAY['management', 'executive_director', 'admin', 'technical'],
+          ARRAY['management', 'executive_director', 'admin'],
           NEW.submitted_by,
           'Client Concern / Evidence Submitted: ' || NEW.submission_ref,
           'Client submitted "' || NEW.title || '" (' || NEW.area_label || ') for internal review.',
@@ -3595,6 +3882,35 @@ BEGIN
           jsonb_build_object('submission_ref', NEW.submission_ref, 'category', NEW.category),
           NEW.subject_user_id
         );
+      END IF;
+
+      IF to_regprocedure('public.internal_create_notification(uuid,uuid,text,text,text,text,text,text,uuid,uuid,text,text,jsonb)') IS NOT NULL THEN
+        FOR v_tech_uid IN
+          SELECT DISTINCT ur.user_id
+          FROM public.user_roles ur
+          JOIN public.roles r ON r.id = ur.role_id
+          JOIN public.profiles p ON p.id = ur.user_id
+          WHERE lower(r.slug) = 'technical'
+            AND p.status::text = 'active'
+            AND (NEW.subject_user_id IS NULL OR ur.user_id <> NEW.subject_user_id)
+            AND public.auth_is_assigned_to_project(NEW.project_id, ur.user_id)
+        LOOP
+          PERFORM public.internal_create_notification(
+            v_tech_uid,
+            NEW.submitted_by,
+            'Client Concern / Evidence Submitted: ' || NEW.submission_ref,
+            'Client submitted "' || NEW.title || '" (' || NEW.area_label || ') for internal review.',
+            'communication',
+            'requests_complaints',
+            CASE WHEN NEW.urgency IN ('high', 'urgent') THEN 'high' ELSE 'normal' END,
+            'client_submitted_evidence',
+            NEW.id,
+            NEW.project_id,
+            '/technical',
+            'client_sub_open:' || NEW.id::text,
+            jsonb_build_object('submission_ref', NEW.submission_ref, 'category', NEW.category)
+          );
+        END LOOP;
       END IF;
     END IF;
   ELSIF TG_OP = 'UPDATE' AND OLD.workflow_status IS DISTINCT FROM NEW.workflow_status THEN

@@ -7,6 +7,7 @@ import {
   INTERNAL_EVIDENCE_BUCKET,
   RELEASED_EVIDENCE_BUCKET,
   canActorReleaseEvidence,
+  canActorReviewClientSubmission,
   canActorVerifyEvidence,
   isClientVisibleRelease,
   validateEvidenceStoragePath,
@@ -375,7 +376,8 @@ async function run() {
       migrationSql.includes('NEW.subject_user_id') &&
       ceoSrc.includes('QcVerificationQueueModule') &&
       adminSrc.includes('ClientReleaseQueueModule') &&
-      execSrc.includes('ClientSubmissionsReviewModule'),
+      (execSrc.includes('ClientSubmissionsReviewModule') ||
+        (execSrc.includes('<CeoDashboard') && ceoSrc.includes('ClientSubmissionsReviewModule'))),
     'All 4 notification triggers use idempotent event_key values, exclude uploaders/subjects, redact confidential bodies, and wire to CEO/Admin/Executive/Technical/Supervisor/Client dashboards'
   );
 
@@ -758,6 +760,270 @@ async function run() {
       migrationSql.includes('NEW.related_incident_id := NULL;') &&
       migrationSql.includes("RAISE EXCEPTION 'Historical client release records cannot be edited directly; use Correction or Withdrawal.'"),
     'Insert triggers reset client acknowledgement & triage fields server-side and reject direct staff edits on historical release rows'
+  );
+
+  // ============================================================================
+  // TECHNICAL/QC PROJECT-SCOPED ACCESS & AUTHORITY HIERARCHY TESTS (N11 - N19)
+  // ============================================================================
+  const ADMIN_USER = 'abababab-abab-4bab-8bab-abababababab';
+  const EXEC_USER = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+  const MULTI_ROLE_UPLOADER = 'efefefef-efef-4fef-8fef-efefefefefef';
+
+  // Stateful project assignment fixture modeling public.project_workforce_assignments + user_roles
+  const assignmentRecords = [
+    { project_id: PROJ_A, user_id: QC_USER, is_active: true },
+    { project_id: PROJ_A, user_id: SUP_USER, is_active: true },
+    { project_id: PROJ_A, user_id: MULTI_ROLE_UPLOADER, is_active: true },
+  ];
+  const userRolesMap: Record<string, string[]> = {
+    [QC_USER]: ['technical'],
+    [SUP_USER]: ['supervisor'],
+    [MGMT_USER]: ['management'],
+    [EXEC_USER]: ['executive_director'],
+    [ADMIN_USER]: ['admin'],
+    [MULTI_ROLE_UPLOADER]: ['management', 'technical'],
+  };
+  const globalOversightRoles = new Set(['management', 'executive_director', 'admin']);
+  const isAssignedToProject = (projectId: string, userId: string): boolean => {
+    const roles = userRolesMap[userId] || [];
+    if (roles.some((r) => globalOversightRoles.has(r))) return true;
+    return assignmentRecords.some(
+      (a) => a.project_id === projectId && a.user_id === userId && a.is_active
+    );
+  };
+  const assignedProjectsFor = (userId: string): string[] =>
+    [PROJ_A, PROJ_B].filter((pid) => isAssignedToProject(pid, userId));
+
+  const projectEvidenceSelectPolicy =
+    migrationSql.match(/CREATE POLICY "project_evidence_staff_select" ON public\.project_evidence[\s\S]*?;/)?.[0] || '';
+  const verificationSelectPolicy =
+    migrationSql.match(/CREATE POLICY "evidence_verification_staff_select" ON public\.evidence_verification_records[\s\S]*?;/)?.[0] || '';
+  const verificationInsertPolicy =
+    migrationSql.match(/CREATE POLICY "evidence_verification_qc_insert" ON public\.evidence_verification_records[\s\S]*?;/)?.[0] || '';
+  const releaseSelectPolicy =
+    migrationSql.match(/CREATE POLICY "evidence_client_releases_select" ON public\.evidence_client_releases[\s\S]*?;/)?.[0] || '';
+  const cseSelectPolicy =
+    migrationSql.match(/CREATE POLICY "client_submitted_evidence_select" ON public\.client_submitted_evidence[\s\S]*?;/)?.[0] || '';
+  const internalStorageSelectPolicy =
+    migrationSql.match(/CREATE POLICY "internal_site_evidence_storage_select" ON storage\.objects[\s\S]*?;/)?.[0] || '';
+  const releasedStorageFn =
+    migrationSql.match(/CREATE OR REPLACE FUNCTION public\.auth_can_read_released_evidence_object[\s\S]*?\$\$;/i)?.[0] || '';
+  const internalStorageFn =
+    migrationSql.match(/CREATE OR REPLACE FUNCTION public\.auth_can_read_internal_evidence_object[\s\S]*?\$\$;/i)?.[0] || '';
+  const qcRpcFn =
+    migrationSql.match(/CREATE OR REPLACE FUNCTION public\.review_project_evidence_qc[\s\S]*?\$\$;/i)?.[0] || '';
+  const reviewTriggerFn =
+    migrationSql.match(/CREATE OR REPLACE FUNCTION public\.trg_guard_client_submitted_evidence[\s\S]*?\$\$;/i)?.[0] || '';
+
+  // N11 (Req 4.1): Technical user assigned to Project A can read & verify Project A evidence
+  const techCanVerifyProjA = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  check(
+    'Negative N11',
+    'Technical user assigned to Project A can read, inspect, and verify Project A evidence',
+    isAssignedToProject(PROJ_A, QC_USER) &&
+      techCanVerifyProjA.allowed &&
+      projectEvidenceSelectPolicy.includes('public.auth_is_assigned_to_project(project_id, auth.uid())'),
+    'Active assignment to Project A grants Technical/QC read and verification access strictly on Project A'
+  );
+
+  // N12 (Req 4.2): Same Technical user CANNOT read Project B evidence
+  const techBlockedProjB = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  check(
+    'Negative N12',
+    'Same Technical user cannot read Project B project_evidence, verification records, releases, or submissions',
+    !isAssignedToProject(PROJ_B, QC_USER) &&
+      !techBlockedProjB.allowed &&
+      !projectEvidenceSelectPolicy.includes('auth_can_verify_evidence') &&
+      !verificationSelectPolicy.includes('auth_can_verify_evidence') &&
+      !releaseSelectPolicy.includes('auth_can_verify_evidence') &&
+      !cseSelectPolicy.includes('auth_can_verify_evidence'),
+    'Removed blanket auth_can_verify_evidence() from all 4 staff SELECT policies; unassigned Project B is denied'
+  );
+
+  // N13 (Req 4.3): Same Technical user CANNOT download Project B internal evidence through Storage
+  check(
+    'Negative N13',
+    'Technical user cannot download Project B internal-site-evidence objects through Storage RLS',
+    internalStorageSelectPolicy.includes('public.auth_can_read_internal_evidence_object(name, auth.uid())') &&
+      !internalStorageSelectPolicy.includes('auth_can_verify_evidence') &&
+      internalStorageFn.includes('v_project_id := v_parts[1]::uuid;') &&
+      internalStorageFn.includes('FROM public.projects pr WHERE pr.id = v_project_id') &&
+      internalStorageFn.includes('public.auth_is_assigned_to_project(v_project_id, v_uid)') &&
+      !internalStorageFn.includes('auth_can_verify_evidence') &&
+      !internalStorageFn.includes("auth_user_has_role('technical'"),
+    'internal-site-evidence Storage SELECT extracts & validates v_project_id from path and enforces auth_is_assigned_to_project'
+  );
+
+  // N14 (Req 4.4): Same Technical user CANNOT read Project B released evidence through Storage merely because Technical
+  check(
+    'Negative N14',
+    'Technical user cannot read Project B released-client-evidence objects merely by holding Technical role',
+    !releasedStorageFn.includes("auth_user_has_role('technical'") &&
+      releasedStorageFn.includes('FROM public.projects pr WHERE pr.id = v_project_id') &&
+      releasedStorageFn.includes('public.auth_is_portal_manager(v_uid)') &&
+      releasedStorageFn.includes('public.auth_is_assigned_to_project(v_project_id, v_uid)'),
+    'Removed blanket technical role exception from auth_can_read_released_evidence_object; requires active assignment or portal manager'
+  );
+
+  // N15 (Req 4.5): Same Technical user CANNOT verify Project B evidence through QC RPC / INSERT / trigger
+  check(
+    'Negative N15',
+    'Technical user cannot verify Project B evidence through review_project_evidence_qc RPC, direct INSERT, or trigger',
+    qcRpcFn.includes('public.auth_can_verify_project_evidence(v_ev.project_id, v_uid)') &&
+      !qcRpcFn.includes("auth_user_has_role('technical'") &&
+      verificationInsertPolicy.includes('public.auth_can_verify_project_evidence(project_id, auth.uid())') &&
+      !verificationInsertPolicy.includes("auth_user_has_role('technical'") &&
+      migrationSql.includes('IF v_uid IS NOT NULL AND NOT public.auth_can_verify_project_evidence(v_ev.project_id, v_uid) THEN') &&
+      !techBlockedProjB.allowed,
+    'review_project_evidence_qc, evidence_verification_qc_insert, and trg_guard_evidence_verification all enforce auth_can_verify_project_evidence'
+  );
+
+  // N16 (Req 4.6): Same Technical user CANNOT review Project B client submissions
+  const techCanReviewProjA = canActorReviewClientSubmission({
+    roleKey: 'technical',
+    hasReviewPermission: true,
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  const techBlockedReviewProjB = canActorReviewClientSubmission({
+    roleKey: 'technical',
+    hasReviewPermission: true,
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  check(
+    'Negative N16',
+    'Technical user can review Project A client submissions but cannot review Project B submissions',
+    techCanReviewProjA.allowed &&
+      !techBlockedReviewProjB.allowed &&
+      triageFn.includes('public.auth_is_assigned_to_project(v_sub.project_id, v_uid)') &&
+      cseUpdatePolicy.includes('public.auth_is_assigned_to_project(project_id, auth.uid())') &&
+      reviewTriggerFn.includes('public.auth_is_assigned_to_project(OLD.project_id, v_uid)'),
+    'client_submitted_evidence_update, update_client_submission_status RPC, and trg_guard_client_submitted_evidence scope Technical/QC strictly to assigned projects'
+  );
+
+  // N17 (Req 4.7): Removing the user's active project assignment immediately removes their access
+  assignmentRecords[0].is_active = false;
+  const techVerifyAfterRemoval = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  const techReviewAfterRemoval = canActorReviewClientSubmission({
+    roleKey: 'technical',
+    hasReviewPermission: true,
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    assignedReviewerId: QC_USER,
+    isConfidential: false,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
+  const techFailClosedNoAssignmentList = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: SUP_USER,
+  });
+  check(
+    'Negative N17',
+    'Removing Technical user active project assignment immediately removes access (including prior reviewer link on non-confidential items)',
+    !isAssignedToProject(PROJ_A, QC_USER) &&
+      !techVerifyAfterRemoval.allowed &&
+      !techReviewAfterRemoval.allowed &&
+      !techFailClosedNoAssignmentList.allowed &&
+      /ELSE\s+public\.auth_is_portal_manager\(auth\.uid\(\)\)\s+OR \(\s+public\.auth_is_assigned_to_project\(project_id, auth\.uid\(\)\)\s+AND \(/.test(
+        cseUpdatePolicy
+      ),
+    'Deactivating assignment immediately blocks verify, read, storage, and client-submission review (no un-scoped assigned_reviewer_id bypass on non-confidential rows)'
+  );
+
+  // N18 (Req 4.8): Management, Executive Director, and Admin retain intended global oversight
+  const mgmtGlobalVerify = canActorVerifyEvidence({
+    roleKey: 'management',
+    hasVerifyPermission: true,
+    actorUserId: MGMT_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: [],
+  });
+  const execGlobalVerify = canActorVerifyEvidence({
+    roleKey: 'executive_director',
+    hasVerifyPermission: true,
+    actorUserId: EXEC_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: [],
+  });
+  const adminGlobalRelease = canActorReleaseEvidence({
+    roleKey: 'admin',
+    hasReleasePermission: true,
+    evidenceStatus: 'qc_verified',
+    actorUserId: ADMIN_USER,
+    submittedByUserId: SUP_USER,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: [],
+  });
+  const adminGlobalReview = canActorReviewClientSubmission({
+    roleKey: 'admin',
+    hasReviewPermission: true,
+    actorUserId: ADMIN_USER,
+    isConfidential: false,
+    targetProjectId: PROJ_B,
+    assignedProjectIds: [],
+  });
+  check(
+    'Negative N18',
+    'Management, Executive Director, and Admin retain global oversight across evidence, storage, and submissions',
+    mgmtGlobalVerify.allowed &&
+      execGlobalVerify.allowed &&
+      adminGlobalRelease.allowed &&
+      adminGlobalReview.allowed &&
+      projectEvidenceSelectPolicy.includes('public.auth_is_portal_manager(auth.uid())') &&
+      verificationSelectPolicy.includes('public.auth_is_portal_manager(auth.uid())') &&
+      releaseSelectPolicy.includes('public.auth_is_portal_manager(auth.uid())') &&
+      internalStorageFn.includes('public.auth_is_portal_manager(v_uid)') &&
+      releasedStorageFn.includes('public.auth_is_portal_manager(v_uid)'),
+    'Management, Executive Director, and Admin retain org-wide oversight via auth_is_portal_manager / auth_is_leadership'
+  );
+
+  // N19 (Req 4.9): Multi-role uploader cannot verify own submission
+  const multiRoleSelfVerifyBlocked = canActorVerifyEvidence({
+    roleKey: 'management',
+    hasVerifyPermission: true,
+    actorUserId: MULTI_ROLE_UPLOADER,
+    submittedByUserId: MULTI_ROLE_UPLOADER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(MULTI_ROLE_UPLOADER),
+  });
+  check(
+    'Negative N19',
+    'Uploader cannot verify their own submission even when holding multiple roles (e.g. Management + Technical)',
+    !multiRoleSelfVerifyBlocked.allowed &&
+      qcRpcFn.includes('IF v_ev.submitted_by = v_uid THEN') &&
+      migrationSql.includes('IF v_ev.submitted_by = NEW.reviewer_id THEN'),
+    'Uploader-vs-verifier separation of duties remains enforced across multi-role and global oversight accounts'
   );
 
   // ============================================================================

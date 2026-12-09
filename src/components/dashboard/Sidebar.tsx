@@ -234,12 +234,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
   onLogout,
-  userName = 'Mayowa',
-  userRole = 'Management / CEO',
+  userName = 'Executive User',
+  userRole = 'Executive Leadership',
   onCloseMobile,
 }) => {
   const { hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
+  const avatarInitial = (userName?.trim()?.[0] || 'U').toUpperCase();
 
   const getSidebarItemUnreadCount = React.useCallback(
     (key: DashboardNavKey): number => {
@@ -533,7 +534,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="px-3 py-2.5 rounded-xl bg-white border border-slate-200/80 mb-2 shadow-2xs">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-[#18b892] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-2xs">
-                M
+                {avatarInitial}
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-sm font-bold text-slate-900 truncate leading-tight">
@@ -551,7 +552,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={`${userName} • ${userRole}`}
           >
             <div className="w-9 h-9 rounded-xl bg-[#18b892] text-white flex items-center justify-center font-bold text-sm shadow-2xs">
-              M
+              {avatarInitial}
             </div>
           </div>
         )}

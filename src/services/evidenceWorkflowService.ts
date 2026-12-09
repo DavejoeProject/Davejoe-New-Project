@@ -342,13 +342,47 @@ export const ALLOWED_EVIDENCE_MIME_TYPES = [
 
 export const MAX_EVIDENCE_FILE_BYTES = 52_428_800; // 50 MB
 
+const GLOBAL_OVERSIGHT_ROLES = new Set(['management', 'executive_director', 'admin']);
+
+function isActorProjectAssigned(params: {
+  roleKey?: string | null;
+  targetProjectId?: string | null;
+  assignedProjectIds?: string[];
+  isProjectAssigned?: boolean;
+}): boolean {
+  const normalizedRole = String(params.roleKey || '').toLowerCase();
+  if (GLOBAL_OVERSIGHT_ROLES.has(normalizedRole)) {
+    return true;
+  }
+  if (typeof params.isProjectAssigned === 'boolean') {
+    return params.isProjectAssigned;
+  }
+  if (Array.isArray(params.assignedProjectIds)) {
+    return Boolean(
+      params.targetProjectId && params.assignedProjectIds.includes(params.targetProjectId)
+    );
+  }
+  return false;
+}
+
 export function canActorVerifyEvidence(params: {
   roleKey?: string | null;
   hasVerifyPermission?: boolean;
   actorUserId?: string | null;
   submittedByUserId?: string | null;
+  targetProjectId?: string | null;
+  assignedProjectIds?: string[];
+  isProjectAssigned?: boolean;
 }): { allowed: boolean; reason?: string } {
-  const { roleKey, hasVerifyPermission, actorUserId, submittedByUserId } = params;
+  const {
+    roleKey,
+    hasVerifyPermission,
+    actorUserId,
+    submittedByUserId,
+    targetProjectId,
+    assignedProjectIds,
+    isProjectAssigned,
+  } = params;
   if (!actorUserId) {
     return { allowed: false, reason: 'Authentication required.' };
   }
@@ -363,6 +397,19 @@ export function canActorVerifyEvidence(params: {
     return {
       allowed: false,
       reason: 'Only Technical/QC or Management Leadership personnel may verify internal evidence.',
+    };
+  }
+  if (
+    !isActorProjectAssigned({
+      roleKey: normalizedRole,
+      targetProjectId,
+      assignedProjectIds,
+      isProjectAssigned,
+    })
+  ) {
+    return {
+      allowed: false,
+      reason: 'Technical/QC personnel may only verify evidence for currently assigned projects.',
     };
   }
   if (submittedByUserId && actorUserId === submittedByUserId) {
@@ -380,8 +427,20 @@ export function canActorReleaseEvidence(params: {
   evidenceStatus: EvidenceWorkflowStatus;
   actorUserId?: string | null;
   submittedByUserId?: string | null;
+  targetProjectId?: string | null;
+  assignedProjectIds?: string[];
+  isProjectAssigned?: boolean;
 }): { allowed: boolean; reason?: string } {
-  const { roleKey, hasReleasePermission, evidenceStatus, actorUserId, submittedByUserId } = params;
+  const {
+    roleKey,
+    hasReleasePermission,
+    evidenceStatus,
+    actorUserId,
+    submittedByUserId,
+    targetProjectId,
+    assignedProjectIds,
+    isProjectAssigned,
+  } = params;
   if (!actorUserId) {
     return { allowed: false, reason: 'Authentication required.' };
   }
@@ -393,15 +452,23 @@ export function canActorReleaseEvidence(params: {
     };
   }
   const roleEligible =
-    normalizedRole === 'management' ||
-    normalizedRole === 'executive_director' ||
-    normalizedRole === 'admin' ||
-    Boolean(hasReleasePermission);
+    GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) || Boolean(hasReleasePermission);
 
   if (!roleEligible) {
     return {
       allowed: false,
       reason: 'Only authorized client release personnel may publish evidence to clients.',
+    };
+  }
+  if (
+    !GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) &&
+    (isProjectAssigned === false ||
+      (Array.isArray(assignedProjectIds) &&
+        (!targetProjectId || !assignedProjectIds.includes(targetProjectId))))
+  ) {
+    return {
+      allowed: false,
+      reason: 'You are not assigned to this project to manage client releases.',
     };
   }
   if (submittedByUserId && actorUserId === submittedByUserId) {
@@ -416,6 +483,89 @@ export function canActorReleaseEvidence(params: {
       reason: 'Only QC-verified evidence may be released to the Client Portal.',
     };
   }
+  return { allowed: true };
+}
+
+export function canActorReviewClientSubmission(params: {
+  roleKey?: string | null;
+  hasReviewPermission?: boolean;
+  hasVerifyPermission?: boolean;
+  actorUserId?: string | null;
+  subjectUserId?: string | null;
+  assignedReviewerId?: string | null;
+  isConfidential?: boolean;
+  targetProjectId?: string | null;
+  assignedProjectIds?: string[];
+  isProjectAssigned?: boolean;
+}): { allowed: boolean; reason?: string } {
+  const {
+    roleKey,
+    hasReviewPermission,
+    hasVerifyPermission,
+    actorUserId,
+    subjectUserId,
+    assignedReviewerId,
+    isConfidential,
+    targetProjectId,
+    assignedProjectIds,
+    isProjectAssigned,
+  } = params;
+  if (!actorUserId) {
+    return { allowed: false, reason: 'Authentication required.' };
+  }
+  if (subjectUserId && actorUserId === subjectUserId) {
+    return {
+      allowed: false,
+      reason: 'Conflict of interest: You cannot review a concern or complaint naming yourself.',
+    };
+  }
+
+  const normalizedRole = String(roleKey || '').toLowerCase();
+  const isLeadership = normalizedRole === 'management' || normalizedRole === 'executive_director';
+
+  if (isConfidential) {
+    if (isLeadership || (assignedReviewerId && assignedReviewerId === actorUserId)) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason:
+        'Confidential submissions are restricted to Management Leadership or the assigned independent reviewer.',
+    };
+  }
+
+  if (GLOBAL_OVERSIGHT_ROLES.has(normalizedRole)) {
+    return { allowed: true };
+  }
+
+  const roleEligible =
+    normalizedRole === 'technical' ||
+    Boolean(hasReviewPermission) ||
+    Boolean(hasVerifyPermission) ||
+    Boolean(assignedReviewerId && assignedReviewerId === actorUserId);
+
+  if (!roleEligible) {
+    return {
+      allowed: false,
+      reason: 'You do not hold authority to review client submissions.',
+    };
+  }
+
+  if (
+    !isActorProjectAssigned({
+      roleKey: normalizedRole,
+      targetProjectId,
+      assignedProjectIds,
+      isProjectAssigned,
+    })
+  ) {
+    return {
+      allowed: false,
+      reason:
+        'Technical/QC personnel may only review client submissions for currently assigned projects.',
+    };
+  }
+
   return { allowed: true };
 }
 

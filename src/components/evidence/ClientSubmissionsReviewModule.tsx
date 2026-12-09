@@ -16,6 +16,7 @@ import {
   ClientSubmissionStatus,
   ClientSubmittedEvidenceRecord,
   EvidenceWorkflowService,
+  canActorReviewClientSubmission,
 } from '../../services/evidenceWorkflowService';
 import { StatusText } from '../client-portal/ClientPortalShared';
 import { EvidenceMediaViewer } from './EvidenceMediaViewer';
@@ -37,7 +38,7 @@ const REVIEW_STATUS_OPTIONS: { value: Exclude<ClientSubmissionStatus, 'client_su
 export const ClientSubmissionsReviewModule: React.FC<ClientSubmissionsReviewModuleProps> = ({
   fixedProjectId,
 }) => {
-  const { user, currentRoleKey } = useAuth();
+  const { user, currentRoleKey, hasPermission } = useAuth();
   const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
 
   const [loading, setLoading] = useState(true);
@@ -118,6 +119,22 @@ export const ClientSubmissionsReviewModule: React.FC<ClientSubmissionsReviewModu
 
     if (selected.subject_user_id && user?.id && selected.subject_user_id === user.id) {
       setError('Conflict of interest: You cannot review a concern naming yourself.');
+      return;
+    }
+
+    const reviewGuard = canActorReviewClientSubmission({
+      roleKey: currentRoleKey,
+      hasReviewPermission: hasPermission('evidence.review_client_submissions'),
+      hasVerifyPermission: hasPermission('evidence.qc_verify'),
+      actorUserId: user?.id,
+      subjectUserId: selected.subject_user_id,
+      assignedReviewerId: selected.assigned_reviewer_id,
+      isConfidential: selected.is_confidential,
+      targetProjectId: selected.project_id,
+      assignedProjectIds: projects.map((p) => p.id),
+    });
+    if (!reviewGuard.allowed) {
+      setError(reviewGuard.reason || 'You are not authorized to review this client submission.');
       return;
     }
 

@@ -16,10 +16,11 @@ export const ModuleShell: React.FC<ModuleShellProps> = ({
   moduleKey,
   onBackToOverview,
   dashboardData,
-  userEmail = 'olaoluwapoadewuyi@gmail.com',
-  userName = 'Mayowa',
-  userRole = 'Management / CEO',
+  userEmail = '',
+  userName = 'Executive User',
+  userRole = 'Executive Leadership',
 }) => {
+  const avatarInitial = (userName?.trim()?.[0] || 'U').toUpperCase();
   // Find current item and section config
   let sectionTitle = 'OPERATIONS';
   let itemLabel = 'Module';
@@ -40,7 +41,7 @@ export const ModuleShell: React.FC<ModuleShellProps> = ({
     itemLabel = 'Executive Profile';
   }
 
-  // Specific handling for Users administration (showing the 1 real user: Mayowa)
+  // Specific handling for Users administration
   if (moduleKey === 'users') {
     return (
       <div className="space-y-6 pb-12">
@@ -73,7 +74,7 @@ export const ModuleShell: React.FC<ModuleShellProps> = ({
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-2xs p-5 sm:p-6">
           <div className="flex items-center justify-between pb-4 border-b border-slate-100">
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-              Registered Accounts (1 Active)
+              Authenticated Account
             </h2>
           </div>
 
@@ -81,7 +82,7 @@ export const ModuleShell: React.FC<ModuleShellProps> = ({
             <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-[#18b892] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-2xs">
-                  M
+                  {avatarInitial}
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">{userName}</h4>
@@ -126,7 +127,7 @@ export const ModuleShell: React.FC<ModuleShellProps> = ({
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-2xs p-6 max-w-xl">
           <div className="flex items-center gap-4 pb-6 border-b border-slate-100">
             <div className="w-16 h-16 rounded-full bg-[#18b892] text-white flex items-center justify-center font-bold text-2xl shadow-sm">
-              M
+              {avatarInitial}
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">{userName}</h2>

@@ -22,6 +22,7 @@ import {
 } from '../../services/workforcePerformanceService';
 import { formatDateNigerian } from '../../services/dashboardService';
 import { WorkforceNavTabs } from './WorkforceNavTabs';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface OvertimeModuleProps {
   onBackToDashboard?: () => void;
@@ -29,6 +30,7 @@ interface OvertimeModuleProps {
 
 export const OvertimeModule: React.FC<OvertimeModuleProps> = ({ onBackToDashboard }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   const [records, setRecords] = useState<OvertimeItem[]>([]);
   const [metrics, setMetrics] = useState({
@@ -420,7 +422,7 @@ export const OvertimeModule: React.FC<OvertimeModuleProps> = ({ onBackToDashboar
                       <td className="py-3.5 px-4">
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/workforce/${ot.workforce_member_id}`)}
+                          onClick={() => navigate(`${basePath}/workforce/${ot.workforce_member_id}`)}
                           className="font-bold text-slate-900 hover:text-[#18b892] flex items-center gap-1.5 transition-colors cursor-pointer text-left"
                           title="Open Workforce Control Centre"
                         >
@@ -436,7 +438,7 @@ export const OvertimeModule: React.FC<OvertimeModuleProps> = ({ onBackToDashboar
                       <td className="py-3.5 px-3">
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/workforce/${ot.workforce_member_id}`)}
+                          onClick={() => navigate(`${basePath}/workforce/${ot.workforce_member_id}`)}
                           className="font-mono text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded border border-slate-200 transition-colors cursor-pointer"
                         >
                           {worker?.workforce_code || '—'}
@@ -448,7 +450,7 @@ export const OvertimeModule: React.FC<OvertimeModuleProps> = ({ onBackToDashboar
                         {ot.projects ? (
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/projects/${ot.project_id}`)}
+                            onClick={() => navigate(`${basePath}/projects/${ot.project_id}`)}
                             className="font-bold text-[#18b892] hover:underline flex items-center gap-1 cursor-pointer text-left"
                             title="Open Project Control Centre"
                           >

@@ -20,6 +20,7 @@ import {
 import { formatDateNigerian } from '../../services/dashboardService';
 import { WorkforceNavTabs } from './WorkforceNavTabs';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface AttendanceModuleProps {
   onBackToDashboard?: () => void;
@@ -27,6 +28,7 @@ interface AttendanceModuleProps {
 
 export const AttendanceModule: React.FC<AttendanceModuleProps> = ({ onBackToDashboard }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   const [records, setRecords] = useState<AttendanceItem[]>([]);
   const [metrics, setMetrics] = useState({
@@ -401,7 +403,7 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({ onBackToDash
                       <td className="py-3.5 px-4">
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/workforce/${rec.workforce_member_id}`)}
+                          onClick={() => navigate(`${basePath}/workforce/${rec.workforce_member_id}`)}
                           className="font-bold text-slate-900 hover:text-[#18b892] flex items-center gap-1.5 transition-colors cursor-pointer text-left"
                           title="Open Staff Control Centre"
                         >
@@ -417,7 +419,7 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({ onBackToDash
                       <td className="py-3.5 px-3">
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/workforce/${rec.workforce_member_id}`)}
+                          onClick={() => navigate(`${basePath}/workforce/${rec.workforce_member_id}`)}
                           className="font-mono text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded border border-slate-200 transition-colors cursor-pointer"
                         >
                           {worker?.workforce_code || '—'}
@@ -429,7 +431,7 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({ onBackToDash
                         {rec.projects ? (
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/projects/${rec.project_id}`)}
+                            onClick={() => navigate(`${basePath}/projects/${rec.project_id}`)}
                             className="font-bold text-[#18b892] hover:underline flex items-center gap-1 cursor-pointer text-left"
                             title="Open Project Control Centre"
                           >

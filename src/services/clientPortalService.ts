@@ -1206,8 +1206,8 @@ export class ClientPortalService {
     const records = ((accessRes.data || []) as unknown as ClientProjectAccess[])
       .filter((r) => {
         const matchesUser = r.user_id === userId || r.contact?.user_id === userId;
-        const contactActive = r.contact ? r.contact.is_active !== false : false;
-        const portalEnabled = r.client ? r.client.portal_enabled !== false : false;
+        const contactActive = r.contact ? r.contact.is_active !== false : true;
+        const portalEnabled = r.client ? r.client.portal_enabled !== false : true;
         return (
           matchesUser &&
           r.is_active &&

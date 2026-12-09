@@ -22,11 +22,12 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateNotification,
   onLogout,
   onToggleMobileSidebar,
-  userName = 'Mayowa',
-  userRole = 'Management / CEO',
+  userName = 'Executive User',
+  userRole = 'Executive Leadership',
 }) => {
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const avatarInitial = (userName?.trim()?.[0] || 'U').toUpperCase();
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -84,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             {/* Avatar Initial */}
             <div className="w-9 h-9 rounded-xl bg-[#18b892] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-2xs">
-              M
+              {avatarInitial}
             </div>
 
             {/* User Name & Role */}

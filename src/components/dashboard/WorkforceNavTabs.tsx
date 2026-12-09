@@ -27,7 +27,7 @@ export const WorkforceNavTabs: React.FC<WorkforceNavTabsProps> = ({ activeTab })
 
   const isManagement = location.pathname.startsWith('/management');
   const isExecutive = location.pathname.startsWith('/executive');
-  const isAdmin = location.pathname.startsWith('/admin');
+  const isLeadershipWorkspace = isManagement || isExecutive;
 
   const baseDirectoryPath = isManagement
     ? '/management/workforce'
@@ -38,7 +38,7 @@ export const WorkforceNavTabs: React.FC<WorkforceNavTabsProps> = ({ activeTab })
   const baseAttendancePath = isManagement
     ? '/management/workforce/attendance'
     : isExecutive
-    ? '/executive/attendance'
+    ? '/executive/workforce/attendance'
     : '/admin/attendance';
 
   const tabs: Array<{
@@ -56,7 +56,7 @@ export const WorkforceNavTabs: React.FC<WorkforceNavTabsProps> = ({ activeTab })
     {
       key: 'performance',
       label: 'Performance Overview',
-      path: isManagement ? '/management/workforce/performance' : baseDirectoryPath,
+      path: isLeadershipWorkspace ? `${baseDirectoryPath}/performance` : baseDirectoryPath,
       icon: TrendingUp,
     },
     {
@@ -68,19 +68,19 @@ export const WorkforceNavTabs: React.FC<WorkforceNavTabsProps> = ({ activeTab })
     {
       key: 'productivity',
       label: 'Productivity',
-      path: isManagement ? '/management/workforce/productivity' : baseDirectoryPath,
+      path: isLeadershipWorkspace ? `${baseDirectoryPath}/productivity` : baseDirectoryPath,
       icon: Activity,
     },
     {
       key: 'overtime',
       label: 'Overtime',
-      path: isManagement ? '/management/workforce/overtime' : baseDirectoryPath,
+      path: isLeadershipWorkspace ? `${baseDirectoryPath}/overtime` : baseDirectoryPath,
       icon: Clock,
     },
     {
       key: 'conduct',
       label: 'Conduct & Safety',
-      path: isManagement ? '/management/workforce/conduct' : baseDirectoryPath,
+      path: isLeadershipWorkspace ? `${baseDirectoryPath}/conduct` : baseDirectoryPath,
       icon: ShieldAlert,
     },
   ];

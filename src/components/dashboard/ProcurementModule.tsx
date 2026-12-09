@@ -35,6 +35,7 @@ import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { CreatePurchaseOrderModal } from './CreatePurchaseOrderModal';
 import { ApprovePurchaseOrderModal } from './ApprovePurchaseOrderModal';
 import { RejectPurchaseOrderModal } from './RejectPurchaseOrderModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface ProcurementModuleProps {
   onBackToDashboard?: () => void;
@@ -42,6 +43,7 @@ interface ProcurementModuleProps {
 
 export const ProcurementModule: React.FC<ProcurementModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Data states
   const [orders, setOrders] = useState<PurchaseOrderRecord[]>([]);
@@ -153,7 +155,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = () => {
 
   const handleOrderCreated = (newOrder: PurchaseOrderRecord) => {
     fetchData(true);
-    navigate(`/management/materials/procurement/${newOrder.id}`);
+    navigate(`${basePath}/materials/procurement/${newOrder.id}`);
   };
 
   const handleApproved = () => {
@@ -429,7 +431,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = () => {
                   return (
                     <tr
                       key={po.id}
-                      onClick={() => navigate(`/management/materials/procurement/${po.id}`)}
+                      onClick={() => navigate(`${basePath}/materials/procurement/${po.id}`)}
                       className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
                     >
                       {/* Purchase Order Code */}
@@ -451,7 +453,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = () => {
                       >
                         {po.projects ? (
                           <Link
-                            to={`/management/projects/${po.project_id}`}
+                            to={`${basePath}/projects/${po.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             <span className="font-mono text-[11px] text-slate-500 mr-1">
@@ -524,7 +526,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = () => {
                           )}
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/materials/procurement/${po.id}`)}
+                            onClick={() => navigate(`${basePath}/materials/procurement/${po.id}`)}
                             className="p-1.5 text-slate-500 hover:text-[#18b892] hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                             title="Open Procurement Control Centre"
                           >

@@ -33,6 +33,7 @@ import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { NewMaterialRequestModal } from './NewMaterialRequestModal';
 import { ApproveMaterialRequestModal } from './ApproveMaterialRequestModal';
 import { RejectMaterialRequestModal } from './RejectMaterialRequestModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface MaterialRequestsModuleProps {
   onBackToDashboard?: () => void;
@@ -40,6 +41,7 @@ interface MaterialRequestsModuleProps {
 
 export const MaterialRequestsModule: React.FC<MaterialRequestsModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Data states
   const [requests, setRequests] = useState<MaterialRequestRecord[]>([]);
@@ -146,7 +148,7 @@ export const MaterialRequestsModule: React.FC<MaterialRequestsModuleProps> = () 
 
   const handleRequestCreated = (newReq: MaterialRequestRecord) => {
     fetchData(true);
-    navigate(`/management/materials/requests/${newReq.id}`);
+    navigate(`${basePath}/materials/requests/${newReq.id}`);
   };
 
   const handleApproved = (updated: MaterialRequestRecord) => {
@@ -434,7 +436,7 @@ export const MaterialRequestsModule: React.FC<MaterialRequestsModuleProps> = () 
                   return (
                     <tr
                       key={req.id}
-                      onClick={() => navigate(`/management/materials/requests/${req.id}`)}
+                      onClick={() => navigate(`${basePath}/materials/requests/${req.id}`)}
                       className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
                     >
                       {/* Request code */}
@@ -456,7 +458,7 @@ export const MaterialRequestsModule: React.FC<MaterialRequestsModuleProps> = () 
                       >
                         {req.projects ? (
                           <Link
-                            to={`/management/projects/${req.project_id}`}
+                            to={`${basePath}/projects/${req.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             <span className="font-mono text-[11px] text-slate-500 mr-1">
@@ -536,7 +538,7 @@ export const MaterialRequestsModule: React.FC<MaterialRequestsModuleProps> = () 
                           )}
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/materials/requests/${req.id}`)}
+                            onClick={() => navigate(`${basePath}/materials/requests/${req.id}`)}
                             className="p-1.5 text-slate-500 hover:text-[#18b892] hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                             title="View Requisition Control Centre"
                           >

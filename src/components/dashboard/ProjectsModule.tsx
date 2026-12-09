@@ -35,6 +35,8 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({ onBackToDashboar
   const handleOpenProject = (id: string) => {
     if (location.pathname.startsWith('/admin')) {
       navigate(`/admin/projects/${id}`);
+    } else if (location.pathname.startsWith('/executive')) {
+      navigate(`/executive/projects/${id}`);
     } else {
       navigate(`/management/projects/${id}`);
     }

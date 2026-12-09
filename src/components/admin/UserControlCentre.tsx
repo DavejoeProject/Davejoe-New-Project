@@ -1,11 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { AdminService, AdminUserListItem, AdminRoleItem, AuditLogEntry } from '../../services/adminService';
+import {
+  AdminService,
+  AdminUserListItem,
+  AdminRoleItem,
+  AuditLogEntry,
+  SingleUserAuthDiagnosis,
+} from '../../services/adminService';
 import {
   X,
   User,
   Shield,
-  ShieldAlert,
   HardHat,
   Clock,
   Check,
@@ -14,6 +19,7 @@ import {
   Trash2,
   Save,
   CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 
 interface UserControlCentreProps {
@@ -45,10 +51,45 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
   const [profileSaveSuccess, setProfileSaveSuccess] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  // Status State
+  // Status & Auth Sync State
   const [currentStatus, setCurrentStatus] = useState(user.status);
   const [isChangingStatus, setIsChangingStatus] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [authDiagnosis, setAuthDiagnosis] = useState<SingleUserAuthDiagnosis | null>(null);
+  const [isCheckingAuthSync, setIsCheckingAuthSync] = useState(false);
+  const [isRepairingAuthSync, setIsRepairingAuthSync] = useState(false);
+  const [authSyncNotice, setAuthSyncNotice] = useState<string | null>(null);
+  const [authSyncError, setAuthSyncError] = useState<string | null>(null);
+
+  const handleInspectAuthSync = async () => {
+    setIsCheckingAuthSync(true);
+    setAuthSyncError(null);
+    setAuthSyncNotice(null);
+    try {
+      const res = await AdminService.diagnoseUserAuth(user.id);
+      setAuthDiagnosis(res);
+    } catch (err: any) {
+      setAuthSyncError(err?.message || 'Unable to inspect Supabase Auth record.');
+    } finally {
+      setIsCheckingAuthSync(false);
+    }
+  };
+
+  const handleRepairAuthSync = async (sendRecoveryEmail = false) => {
+    setIsRepairingAuthSync(true);
+    setAuthSyncError(null);
+    setAuthSyncNotice(null);
+    try {
+      const res = await AdminService.repairUserAuthSync(user.id, { sendRecoveryEmail });
+      setAuthDiagnosis(res);
+      setAuthSyncNotice(res.message || 'Auth synchronization completed.');
+      onUserUpdated();
+    } catch (err: any) {
+      setAuthSyncError(err?.message || 'Failed to repair Auth synchronization.');
+    } finally {
+      setIsRepairingAuthSync(false);
+    }
+  };
 
   // Role Assignment State
   const [selectedRoleToAssign, setSelectedRoleToAssign] = useState<string>('');
@@ -636,6 +677,94 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                     {currentStatus === 'pending' ? 'Currently Pending' : 'Set to Pending'}
                   </button>
                 </div>
+              </div>
+
+              {/* Supabase Auth Sync & Repair */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">Authentication Identity &amp; Sync Verification</h4>
+                    <p className="text-[11px] text-slate-500">
+                      Verifies GoTrue auth user, login identity link, email confirmation, and ban alignment without altering existing user IDs.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isCheckingAuthSync || isRepairingAuthSync}
+                      onClick={handleInspectAuthSync}
+                      className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isCheckingAuthSync ? 'animate-spin' : ''}`} />
+                      <span>Verify Auth Sync</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRepairingAuthSync || isCheckingAuthSync}
+                      onClick={() => handleRepairAuthSync(false)}
+                      className="px-3 py-1.5 bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                    >
+                      {isRepairingAuthSync ? 'Syncing...' : 'Repair / Sync Auth'}
+                    </button>
+                  </div>
+                </div>
+
+                {authSyncError && (
+                  <div className="p-2.5 bg-red-50 border border-red-200 text-[11px] text-red-700 rounded-lg">
+                    {authSyncError}
+                  </div>
+                )}
+
+                {authSyncNotice && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 rounded-lg font-medium">
+                    {authSyncNotice}
+                  </div>
+                )}
+
+                {authDiagnosis && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="p-2 bg-white rounded-lg border border-slate-200">
+                      <span className="text-slate-400 block">Auth User</span>
+                      <span className={`font-bold ${authDiagnosis.has_auth_user ? 'text-[#18b892]' : 'text-red-600'}`}>
+                        {authDiagnosis.has_auth_user ? 'Present' : 'Missing'}
+                      </span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-slate-200">
+                      <span className="text-slate-400 block">Auth Identity</span>
+                      <span className={`font-bold ${authDiagnosis.has_auth_identity ? 'text-[#18b892]' : 'text-amber-600'}`}>
+                        {authDiagnosis.has_auth_identity ? 'Linked' : 'Missing'}
+                      </span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-slate-200">
+                      <span className="text-slate-400 block">Email Confirmed</span>
+                      <span className={`font-bold ${authDiagnosis.email_confirmed ? 'text-[#18b892]' : 'text-amber-600'}`}>
+                        {authDiagnosis.email_confirmed ? 'Confirmed' : 'Pending'}
+                      </span>
+                    </div>
+                    <div className="p-2 bg-white rounded-lg border border-slate-200">
+                      <span className="text-slate-400 block">Auth Lockout</span>
+                      <span className={`font-bold ${authDiagnosis.is_banned_in_auth ? 'text-red-600' : 'text-[#18b892]'}`}>
+                        {authDiagnosis.is_banned_in_auth ? 'Banned' : 'Clear'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {authDiagnosis?.needs_identity_recovery && !authDiagnosis.recovery_email_sent && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                    <span>
+                      Legacy SQL-provisioned account lacks a GoTrue identity link. Send a password setup/recovery email so the user can establish valid credentials cleanly.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isRepairingAuthSync}
+                      onClick={() => handleRepairAuthSync(true)}
+                      className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-md cursor-pointer disabled:opacity-50"
+                    >
+                      Send Recovery Email
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

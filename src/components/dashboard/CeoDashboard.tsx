@@ -66,15 +66,25 @@ import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
 import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { AppNotification } from '../../services/notificationService';
 import { AccessDenied } from '../AccessDenied';
+import { getManagementBasePath } from '../../lib/routeUtils';
 
 interface CeoDashboardProps {
   initialModule?: DashboardNavKey;
 }
 
 export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'overview' }) => {
-  const { user, profile, logout, hasAnyPermission } = useAuth();
+  const { user, profile, currentRoleKey, logout, hasAnyPermission } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const basePath = getManagementBasePath(location.pathname);
+
+  const normalizeWorkspacePath = (pathname: string): string => {
+    if (pathname === '/executive') return '/management';
+    if (pathname.startsWith('/executive/')) {
+      return `/management${pathname.slice('/executive'.length)}`;
+    }
+    return pathname;
+  };
 
   const canAccessWorkforceDirectory = hasAnyPermission([
     'View Workforce',
@@ -109,140 +119,177 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
   );
 
   const getModuleFromPath = (): DashboardNavKey => {
+    const normalizedPath = normalizeWorkspacePath(location.pathname);
     if (
-      location.pathname === '/management/client-portal' ||
-      location.pathname.startsWith('/management/client-portal/') ||
-      location.pathname === '/management/clients' ||
-      location.pathname.startsWith('/management/clients/')
+      normalizedPath === '/management/client-partners' ||
+      normalizedPath.startsWith('/management/client-partners/')
+    ) {
+      return 'client-partners';
+    }
+    if (
+      normalizedPath === '/management/client-portal' ||
+      normalizedPath.startsWith('/management/client-portal/') ||
+      normalizedPath === '/management/clients' ||
+      normalizedPath.startsWith('/management/clients/')
     ) {
       return 'client-portal';
     }
-    if (location.pathname === '/management/service-requests' || location.pathname.startsWith('/management/service-requests/')) {
+    if (normalizedPath === '/management/service-requests' || normalizedPath.startsWith('/management/service-requests/')) {
       return 'service-requests';
     }
-    if (location.pathname === '/management/inventory' || location.pathname.startsWith('/management/inventory/')) {
+    if (normalizedPath === '/management/inventory' || normalizedPath.startsWith('/management/inventory/')) {
       return 'inventory';
     }
-    if (location.pathname === '/management/planning' || location.pathname.startsWith('/management/planning/')) {
+    if (normalizedPath === '/management/planning' || normalizedPath.startsWith('/management/planning/')) {
       return 'planning';
     }
-    if (location.pathname === '/management/client-release' || location.pathname.startsWith('/management/client-release/')) {
+    if (normalizedPath === '/management/client-release' || normalizedPath.startsWith('/management/client-release/')) {
       return 'client-release';
     }
-    if (location.pathname === '/management/client-submissions' || location.pathname.startsWith('/management/client-submissions/')) {
+    if (normalizedPath === '/management/client-submissions' || normalizedPath.startsWith('/management/client-submissions/')) {
       return 'client-submissions';
     }
-    if (location.pathname === '/management/evidence-register' || location.pathname.startsWith('/management/evidence-register/')) {
+    if (normalizedPath === '/management/evidence-register' || normalizedPath.startsWith('/management/evidence-register/')) {
       return 'evidence-register';
     }
-    if (location.pathname === '/management/qc-verification' || location.pathname.startsWith('/management/qc-verification/')) {
+    if (normalizedPath === '/management/qc-verification' || normalizedPath.startsWith('/management/qc-verification/')) {
       return 'qc-verification';
     }
-    if (location.pathname === '/management/work-packages' || location.pathname.startsWith('/management/work-packages/')) {
+    if (normalizedPath === '/management/work-packages' || normalizedPath.startsWith('/management/work-packages/')) {
       return 'work-packages';
     }
-    if (location.pathname === '/management/projects' || location.pathname.startsWith('/management/projects/')) {
+    if (normalizedPath === '/management/projects' || normalizedPath.startsWith('/management/projects/')) {
       return 'all-projects';
     }
     if (
-      location.pathname === '/management/workforce-directory' ||
-      location.pathname.startsWith('/management/workforce-directory/')
+      normalizedPath === '/management/workforce-directory' ||
+      normalizedPath.startsWith('/management/workforce-directory/')
     ) {
       return 'workforce-directory';
     }
     if (
-      location.pathname === '/management/vendors-partners' ||
-      location.pathname.startsWith('/management/vendors-partners/')
+      normalizedPath === '/management/vendors-partners' ||
+      normalizedPath.startsWith('/management/vendors-partners/')
     ) {
       return 'vendors-partners';
     }
     // Workforce routes
-    if (location.pathname === '/management/workforce/performance') {
+    if (
+      normalizedPath === '/management/workforce/performance' ||
+      normalizedPath === '/management/staff/performance'
+    ) {
       return 'workforce-performance';
     }
-    if (location.pathname === '/management/workforce/attendance') {
+    if (
+      normalizedPath === '/management/workforce/attendance' ||
+      normalizedPath === '/management/staff/attendance' ||
+      normalizedPath === '/management/attendance'
+    ) {
       return 'attendance';
     }
-    if (location.pathname === '/management/workforce/productivity') {
+    if (
+      normalizedPath === '/management/workforce/productivity' ||
+      normalizedPath === '/management/staff/productivity'
+    ) {
       return 'productivity';
     }
-    if (location.pathname === '/management/workforce/overtime') {
+    if (
+      normalizedPath === '/management/workforce/overtime' ||
+      normalizedPath === '/management/staff/overtime'
+    ) {
       return 'overtime';
     }
-    if (location.pathname === '/management/workforce/conduct') {
+    if (
+      normalizedPath === '/management/workforce/conduct' ||
+      normalizedPath === '/management/staff/conduct'
+    ) {
       return 'conduct';
     }
-    if (location.pathname === '/management/workforce' || location.pathname.startsWith('/management/workforce/')) {
+    if (
+      normalizedPath === '/management/workforce' ||
+      normalizedPath.startsWith('/management/workforce/') ||
+      normalizedPath === '/management/staff' ||
+      normalizedPath.startsWith('/management/staff/')
+    ) {
       return 'workforce';
     }
     // Materials routes
-    if (location.pathname === '/management/materials/directory') {
+    if (normalizedPath === '/management/materials/directory') {
       return 'materials-directory';
     }
-    if (location.pathname === '/management/materials/requests' || location.pathname.startsWith('/management/materials/requests/')) {
+    if (normalizedPath === '/management/materials/requests' || normalizedPath.startsWith('/management/materials/requests/')) {
       return 'material-requests';
     }
-    if (location.pathname === '/management/materials/procurement' || location.pathname.startsWith('/management/materials/procurement/')) {
+    if (normalizedPath === '/management/materials/procurement' || normalizedPath.startsWith('/management/materials/procurement/')) {
       return 'procurement';
     }
-    if (location.pathname === '/management/materials/deliveries' || location.pathname.startsWith('/management/materials/deliveries/')) {
+    if (normalizedPath === '/management/materials/deliveries' || normalizedPath.startsWith('/management/materials/deliveries/')) {
       return 'deliveries';
     }
-    if (location.pathname === '/management/materials/stock') {
+    if (normalizedPath === '/management/materials/stock') {
       return 'stock';
     }
-    if (location.pathname === '/management/materials/losses-returns') {
+    if (normalizedPath === '/management/materials/losses-returns') {
       return 'losses-returns';
     }
-    if (location.pathname === '/management/materials/reconciliation') {
+    if (normalizedPath === '/management/materials/reconciliation') {
       return 'reconciliation';
     }
-    if (location.pathname === '/management/materials' || location.pathname.startsWith('/management/materials/')) {
+    if (normalizedPath === '/management/materials' || normalizedPath.startsWith('/management/materials/')) {
       return 'materials';
     }
     // Financial Control routes
-    if (location.pathname === '/management/financial-control/budget') {
+    if (normalizedPath === '/management/financial-control/budget') {
       return 'budget-vs-actual';
     }
-    if (location.pathname === '/management/financial-control/procurement') {
+    if (normalizedPath === '/management/financial-control/procurement') {
       return 'procurement-costs';
     }
     if (
-      location.pathname === '/management/financial-control' ||
-      location.pathname === '/management/financial-control/projects' ||
-      location.pathname.startsWith('/management/financial-control/')
+      normalizedPath === '/management/financial-control' ||
+      normalizedPath === '/management/financial-control/projects' ||
+      normalizedPath.startsWith('/management/financial-control/')
     ) {
       return 'project-costs';
     }
     // Reports routes
-    if (location.pathname === '/management/reports/projects') {
+    if (normalizedPath === '/management/reports/projects') {
       return 'project-reports';
     }
-    if (location.pathname === '/management/reports/workforce') {
+    if (normalizedPath === '/management/reports/workforce') {
       return 'workforce-reports';
     }
-    if (location.pathname === '/management/reports/materials') {
+    if (normalizedPath === '/management/reports/materials') {
       return 'material-reports';
     }
     if (
-      location.pathname === '/management/reports' ||
-      location.pathname === '/management/reports/management' ||
-      location.pathname.startsWith('/management/reports/')
+      normalizedPath === '/management/reports' ||
+      normalizedPath === '/management/reports/management' ||
+      normalizedPath.startsWith('/management/reports/')
     ) {
       return 'management-reports';
     }
     // Executive Governance & Administration routes
-    if (location.pathname === '/management/users') {
+    if (normalizedPath === '/management/users') {
       return 'users';
     }
     if (
-      location.pathname === '/management/roles' ||
-      location.pathname === '/management/roles-permissions'
+      normalizedPath === '/management/roles' ||
+      normalizedPath === '/management/roles-permissions'
     ) {
       return 'roles-permissions';
     }
-    if (location.pathname === '/management/settings') {
+    if (normalizedPath === '/management/settings') {
       return 'settings';
+    }
+    if (normalizedPath === '/management/tasks') {
+      return 'tasks';
+    }
+    if (normalizedPath === '/management/remnants') {
+      return 'remnants';
+    }
+    if (normalizedPath === '/management/tools') {
+      return 'tools';
     }
     return initialModule;
   };
@@ -266,104 +313,136 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
   const [data, setData] = useState<DashboardData>(EMPTY_DASHBOARD_DATA);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Sync route on location change
+  // Sync route on location change (works seamlessly across both /management/* and /executive/*)
   useEffect(() => {
+    const normalizedPath = normalizeWorkspacePath(location.pathname);
     if (
-      location.pathname === '/management/client-partners' ||
-      location.pathname.startsWith('/management/client-partners/')
+      normalizedPath === '/management/client-partners' ||
+      normalizedPath.startsWith('/management/client-partners/')
     ) {
       setCurrentModule('client-partners');
     } else if (
-      location.pathname === '/management/client-portal' ||
-      location.pathname.startsWith('/management/client-portal/') ||
-      location.pathname === '/management/clients' ||
-      location.pathname.startsWith('/management/clients/')
+      normalizedPath === '/management/client-portal' ||
+      normalizedPath.startsWith('/management/client-portal/') ||
+      normalizedPath === '/management/clients' ||
+      normalizedPath.startsWith('/management/clients/')
     ) {
       setCurrentModule('client-portal');
-    } else if (location.pathname === '/management/client-release' || location.pathname.startsWith('/management/client-release/')) {
+    } else if (normalizedPath === '/management/service-requests' || normalizedPath.startsWith('/management/service-requests/')) {
+      setCurrentModule('service-requests');
+    } else if (normalizedPath === '/management/inventory' || normalizedPath.startsWith('/management/inventory/')) {
+      setCurrentModule('inventory');
+    } else if (normalizedPath === '/management/client-release' || normalizedPath.startsWith('/management/client-release/')) {
       setCurrentModule('client-release');
-    } else if (location.pathname === '/management/client-submissions' || location.pathname.startsWith('/management/client-submissions/')) {
+    } else if (normalizedPath === '/management/client-submissions' || normalizedPath.startsWith('/management/client-submissions/')) {
       setCurrentModule('client-submissions');
-    } else if (location.pathname === '/management/evidence-register' || location.pathname.startsWith('/management/evidence-register/')) {
+    } else if (normalizedPath === '/management/evidence-register' || normalizedPath.startsWith('/management/evidence-register/')) {
       setCurrentModule('evidence-register');
-    } else if (location.pathname === '/management/qc-verification' || location.pathname.startsWith('/management/qc-verification/')) {
+    } else if (normalizedPath === '/management/qc-verification' || normalizedPath.startsWith('/management/qc-verification/')) {
       setCurrentModule('qc-verification');
-    } else if (location.pathname === '/management/planning' || location.pathname.startsWith('/management/planning/')) {
+    } else if (normalizedPath === '/management/planning' || normalizedPath.startsWith('/management/planning/')) {
       setCurrentModule('planning');
-    } else if (location.pathname === '/management/work-packages' || location.pathname.startsWith('/management/work-packages/')) {
+    } else if (normalizedPath === '/management/work-packages' || normalizedPath.startsWith('/management/work-packages/')) {
       setCurrentModule('work-packages');
-    } else if (location.pathname === '/management/projects' || location.pathname.startsWith('/management/projects/')) {
+    } else if (normalizedPath === '/management/projects' || normalizedPath.startsWith('/management/projects/')) {
       setCurrentModule('all-projects');
     } else if (
-      location.pathname === '/management/workforce-directory' ||
-      location.pathname.startsWith('/management/workforce-directory/')
+      normalizedPath === '/management/workforce-directory' ||
+      normalizedPath.startsWith('/management/workforce-directory/')
     ) {
       setCurrentModule('workforce-directory');
     } else if (
-      location.pathname === '/management/vendors-partners' ||
-      location.pathname.startsWith('/management/vendors-partners/')
+      normalizedPath === '/management/vendors-partners' ||
+      normalizedPath.startsWith('/management/vendors-partners/')
     ) {
       setCurrentModule('vendors-partners');
-    } else if (location.pathname === '/management/workforce/performance') {
+    } else if (
+      normalizedPath === '/management/workforce/performance' ||
+      normalizedPath === '/management/staff/performance'
+    ) {
       setCurrentModule('workforce-performance');
-    } else if (location.pathname === '/management/workforce/attendance') {
+    } else if (
+      normalizedPath === '/management/workforce/attendance' ||
+      normalizedPath === '/management/staff/attendance' ||
+      normalizedPath === '/management/attendance'
+    ) {
       setCurrentModule('attendance');
-    } else if (location.pathname === '/management/workforce/productivity') {
+    } else if (
+      normalizedPath === '/management/workforce/productivity' ||
+      normalizedPath === '/management/staff/productivity'
+    ) {
       setCurrentModule('productivity');
-    } else if (location.pathname === '/management/workforce/overtime') {
+    } else if (
+      normalizedPath === '/management/workforce/overtime' ||
+      normalizedPath === '/management/staff/overtime'
+    ) {
       setCurrentModule('overtime');
-    } else if (location.pathname === '/management/workforce/conduct') {
+    } else if (
+      normalizedPath === '/management/workforce/conduct' ||
+      normalizedPath === '/management/staff/conduct'
+    ) {
       setCurrentModule('conduct');
-    } else if (location.pathname === '/management/workforce' || location.pathname.startsWith('/management/workforce/')) {
+    } else if (
+      normalizedPath === '/management/workforce' ||
+      normalizedPath.startsWith('/management/workforce/') ||
+      normalizedPath === '/management/staff' ||
+      normalizedPath.startsWith('/management/staff/')
+    ) {
       setCurrentModule('workforce');
-    } else if (location.pathname === '/management/materials/directory') {
+    } else if (normalizedPath === '/management/materials/directory') {
       setCurrentModule('materials-directory');
-    } else if (location.pathname === '/management/materials/requests' || location.pathname.startsWith('/management/materials/requests/')) {
+    } else if (normalizedPath === '/management/materials/requests' || normalizedPath.startsWith('/management/materials/requests/')) {
       setCurrentModule('material-requests');
-    } else if (location.pathname === '/management/materials/procurement' || location.pathname.startsWith('/management/materials/procurement/')) {
+    } else if (normalizedPath === '/management/materials/procurement' || normalizedPath.startsWith('/management/materials/procurement/')) {
       setCurrentModule('procurement');
-    } else if (location.pathname === '/management/materials/deliveries' || location.pathname.startsWith('/management/materials/deliveries/')) {
+    } else if (normalizedPath === '/management/materials/deliveries' || normalizedPath.startsWith('/management/materials/deliveries/')) {
       setCurrentModule('deliveries');
-    } else if (location.pathname === '/management/materials/stock') {
+    } else if (normalizedPath === '/management/materials/stock') {
       setCurrentModule('stock');
-    } else if (location.pathname === '/management/materials/losses-returns') {
+    } else if (normalizedPath === '/management/materials/losses-returns') {
       setCurrentModule('losses-returns');
-    } else if (location.pathname === '/management/materials/reconciliation') {
+    } else if (normalizedPath === '/management/materials/reconciliation') {
       setCurrentModule('reconciliation');
-    } else if (location.pathname === '/management/materials' || location.pathname.startsWith('/management/materials/')) {
+    } else if (normalizedPath === '/management/materials' || normalizedPath.startsWith('/management/materials/')) {
       setCurrentModule('materials');
-    } else if (location.pathname === '/management/financial-control/budget') {
+    } else if (normalizedPath === '/management/financial-control/budget') {
       setCurrentModule('budget-vs-actual');
-    } else if (location.pathname === '/management/financial-control/procurement') {
+    } else if (normalizedPath === '/management/financial-control/procurement') {
       setCurrentModule('procurement-costs');
     } else if (
-      location.pathname === '/management/financial-control' ||
-      location.pathname === '/management/financial-control/projects' ||
-      location.pathname.startsWith('/management/financial-control/')
+      normalizedPath === '/management/financial-control' ||
+      normalizedPath === '/management/financial-control/projects' ||
+      normalizedPath.startsWith('/management/financial-control/')
     ) {
       setCurrentModule('project-costs');
-    } else if (location.pathname === '/management/reports/projects') {
+    } else if (normalizedPath === '/management/reports/projects') {
       setCurrentModule('project-reports');
-    } else if (location.pathname === '/management/reports/workforce') {
+    } else if (normalizedPath === '/management/reports/workforce') {
       setCurrentModule('workforce-reports');
-    } else if (location.pathname === '/management/reports/materials') {
+    } else if (normalizedPath === '/management/reports/materials') {
       setCurrentModule('material-reports');
     } else if (
-      location.pathname === '/management/reports' ||
-      location.pathname === '/management/reports/management' ||
-      location.pathname.startsWith('/management/reports/')
+      normalizedPath === '/management/reports' ||
+      normalizedPath === '/management/reports/management' ||
+      normalizedPath.startsWith('/management/reports/')
     ) {
       setCurrentModule('management-reports');
-    } else if (location.pathname === '/management/users') {
+    } else if (normalizedPath === '/management/users') {
       setCurrentModule('users');
     } else if (
-      location.pathname === '/management/roles' ||
-      location.pathname === '/management/roles-permissions'
+      normalizedPath === '/management/roles' ||
+      normalizedPath === '/management/roles-permissions'
     ) {
       setCurrentModule('roles-permissions');
-    } else if (location.pathname === '/management/settings') {
+    } else if (normalizedPath === '/management/settings') {
       setCurrentModule('settings');
-    } else if (location.pathname === '/management' || location.pathname === '/management/') {
+    } else if (normalizedPath === '/management/tasks') {
+      setCurrentModule('tasks');
+    } else if (normalizedPath === '/management/remnants') {
+      setCurrentModule('remnants');
+    } else if (normalizedPath === '/management/tools') {
+      setCurrentModule('tools');
+    } else if (normalizedPath === '/management' || normalizedPath === '/management/') {
       setCurrentModule(initialModule || 'overview');
     }
   }, [location.pathname, initialModule]);
@@ -377,158 +456,53 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
 
   const handleSelectModule = (mod: DashboardNavKey) => {
     setCurrentModule(mod);
-    if (mod === 'client-partners') {
-      if (location.pathname !== '/management/client-partners') {
-        navigate('/management/client-partners');
-      }
-    } else if (mod === 'client-portal') {
-      if (location.pathname !== '/management/client-portal') {
-        navigate('/management/client-portal');
-      }
-    } else if (mod === 'service-requests') {
-      if (location.pathname !== '/management/service-requests') {
-        navigate('/management/service-requests');
-      }
-    } else if (mod === 'inventory') {
-      if (location.pathname !== '/management/inventory') {
-        navigate('/management/inventory');
-      }
-    } else if (mod === 'planning') {
-      if (location.pathname !== '/management/planning') {
-        navigate('/management/planning');
-      }
-    } else if (mod === 'client-release') {
-      if (location.pathname !== '/management/client-release') {
-        navigate('/management/client-release');
-      }
-    } else if (mod === 'client-submissions') {
-      if (location.pathname !== '/management/client-submissions') {
-        navigate('/management/client-submissions');
-      }
-    } else if (mod === 'evidence-register') {
-      if (location.pathname !== '/management/evidence-register') {
-        navigate('/management/evidence-register');
-      }
-    } else if (mod === 'qc-verification') {
-      if (location.pathname !== '/management/qc-verification') {
-        navigate('/management/qc-verification');
-      }
-    } else if (mod === 'work-packages') {
-      if (location.pathname !== '/management/work-packages') {
-        navigate('/management/work-packages');
-      }
-    } else if (mod === 'all-projects') {
-      if (location.pathname !== '/management/projects') {
-        navigate('/management/projects');
-      }
-    } else if (mod === 'workforce') {
-      if (location.pathname !== '/management/workforce') {
-        navigate('/management/workforce');
-      }
-    } else if (mod === 'workforce-directory') {
-      if (location.pathname !== '/management/workforce-directory') {
-        navigate('/management/workforce-directory');
-      }
-    } else if (mod === 'vendors-partners') {
-      if (location.pathname !== '/management/vendors-partners') {
-        navigate('/management/vendors-partners');
-      }
-    } else if (mod === 'workforce-performance') {
-      if (location.pathname !== '/management/workforce/performance') {
-        navigate('/management/workforce/performance');
-      }
-    } else if (mod === 'attendance') {
-      if (location.pathname !== '/management/workforce/attendance') {
-        navigate('/management/workforce/attendance');
-      }
-    } else if (mod === 'productivity') {
-      if (location.pathname !== '/management/workforce/productivity') {
-        navigate('/management/workforce/productivity');
-      }
-    } else if (mod === 'overtime') {
-      if (location.pathname !== '/management/workforce/overtime') {
-        navigate('/management/workforce/overtime');
-      }
-    } else if (mod === 'conduct') {
-      if (location.pathname !== '/management/workforce/conduct') {
-        navigate('/management/workforce/conduct');
-      }
-    } else if (mod === 'materials') {
-      if (location.pathname !== '/management/materials') {
-        navigate('/management/materials');
-      }
-    } else if (mod === 'materials-directory') {
-      if (location.pathname !== '/management/materials/directory') {
-        navigate('/management/materials/directory');
-      }
-    } else if (mod === 'material-requests') {
-      if (location.pathname !== '/management/materials/requests') {
-        navigate('/management/materials/requests');
-      }
-    } else if (mod === 'procurement') {
-      if (location.pathname !== '/management/materials/procurement') {
-        navigate('/management/materials/procurement');
-      }
-    } else if (mod === 'deliveries') {
-      if (location.pathname !== '/management/materials/deliveries') {
-        navigate('/management/materials/deliveries');
-      }
-    } else if (mod === 'stock') {
-      if (location.pathname !== '/management/materials/stock') {
-        navigate('/management/materials/stock');
-      }
-    } else if (mod === 'losses-returns') {
-      if (location.pathname !== '/management/materials/losses-returns') {
-        navigate('/management/materials/losses-returns');
-      }
-    } else if (mod === 'reconciliation') {
-      if (location.pathname !== '/management/materials/reconciliation') {
-        navigate('/management/materials/reconciliation');
-      }
-    } else if (mod === 'project-costs') {
-      if (location.pathname !== '/management/financial-control/projects') {
-        navigate('/management/financial-control/projects');
-      }
-    } else if (mod === 'budget-vs-actual') {
-      if (location.pathname !== '/management/financial-control/budget') {
-        navigate('/management/financial-control/budget');
-      }
-    } else if (mod === 'procurement-costs') {
-      if (location.pathname !== '/management/financial-control/procurement') {
-        navigate('/management/financial-control/procurement');
-      }
-    } else if (mod === 'management-reports') {
-      if (location.pathname !== '/management/reports/management') {
-        navigate('/management/reports/management');
-      }
-    } else if (mod === 'project-reports') {
-      if (location.pathname !== '/management/reports/projects') {
-        navigate('/management/reports/projects');
-      }
-    } else if (mod === 'workforce-reports') {
-      if (location.pathname !== '/management/reports/workforce') {
-        navigate('/management/reports/workforce');
-      }
-    } else if (mod === 'material-reports') {
-      if (location.pathname !== '/management/reports/materials') {
-        navigate('/management/reports/materials');
-      }
-    } else if (mod === 'users') {
-      if (location.pathname !== '/management/users') {
-        navigate('/management/users');
-      }
-    } else if (mod === 'roles-permissions') {
-      if (location.pathname !== '/management/roles-permissions') {
-        navigate('/management/roles-permissions');
-      }
-    } else if (mod === 'settings') {
-      if (location.pathname !== '/management/settings') {
-        navigate('/management/settings');
-      }
-    } else if (mod === 'overview') {
-      if (location.pathname !== '/management') {
-        navigate('/management');
-      }
+    const routeByModule: Partial<Record<DashboardNavKey, string>> = {
+      'client-partners': `${basePath}/client-partners`,
+      'client-portal': `${basePath}/client-portal`,
+      'service-requests': `${basePath}/service-requests`,
+      inventory: `${basePath}/inventory`,
+      planning: `${basePath}/planning`,
+      'client-release': `${basePath}/client-release`,
+      'client-submissions': `${basePath}/client-submissions`,
+      'evidence-register': `${basePath}/evidence-register`,
+      'qc-verification': `${basePath}/qc-verification`,
+      'work-packages': `${basePath}/work-packages`,
+      'all-projects': `${basePath}/projects`,
+      workforce: `${basePath}/workforce`,
+      'workforce-directory': `${basePath}/workforce-directory`,
+      'vendors-partners': `${basePath}/vendors-partners`,
+      'workforce-performance': `${basePath}/workforce/performance`,
+      attendance: `${basePath}/workforce/attendance`,
+      productivity: `${basePath}/workforce/productivity`,
+      overtime: `${basePath}/workforce/overtime`,
+      conduct: `${basePath}/workforce/conduct`,
+      materials: `${basePath}/materials`,
+      'materials-directory': `${basePath}/materials/directory`,
+      'material-requests': `${basePath}/materials/requests`,
+      procurement: `${basePath}/materials/procurement`,
+      deliveries: `${basePath}/materials/deliveries`,
+      stock: `${basePath}/materials/stock`,
+      'losses-returns': `${basePath}/materials/losses-returns`,
+      reconciliation: `${basePath}/materials/reconciliation`,
+      'project-costs': `${basePath}/financial-control/projects`,
+      'budget-vs-actual': `${basePath}/financial-control/budget`,
+      'procurement-costs': `${basePath}/financial-control/procurement`,
+      'management-reports': `${basePath}/reports/management`,
+      'project-reports': `${basePath}/reports/projects`,
+      'workforce-reports': `${basePath}/reports/workforce`,
+      'material-reports': `${basePath}/reports/materials`,
+      users: `${basePath}/users`,
+      'roles-permissions': `${basePath}/roles-permissions`,
+      settings: `${basePath}/settings`,
+      tasks: `${basePath}/tasks`,
+      remnants: `${basePath}/remnants`,
+      tools: `${basePath}/tools`,
+      overview: basePath,
+    };
+
+    const targetRoute = routeByModule[mod];
+    if (targetRoute && location.pathname !== targetRoute) {
+      navigate(targetRoute);
     }
   };
 
@@ -586,8 +560,8 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     const mod = notification.source_module;
     if (mod === 'work_packages') {
       const target = notification.project_id
-        ? `/management/work-packages?projectId=${notification.project_id}`
-        : '/management/work-packages';
+        ? `${basePath}/work-packages?projectId=${notification.project_id}`
+        : `${basePath}/work-packages`;
       setCurrentModule('work-packages');
       navigate(target);
       return true;
@@ -646,7 +620,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       return true;
     }
     if (notification.project_id) {
-      navigate(`/management/projects/${notification.project_id}`);
+      navigate(`${basePath}/projects/${notification.project_id}`);
       return true;
     }
     return false;
@@ -654,12 +628,16 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
 
   const userName =
     profile?.display_name ||
-    profile?.first_name ||
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
     user?.user_metadata?.full_name ||
-    'Mayowa';
+    user?.email?.split('@')[0] ||
+    'Executive User';
 
-  const userRole = 'Management / CEO';
-  const userEmail = user?.email || profile?.email || 'olaoluwapoadewuyi@gmail.com';
+  const isExecutiveDirector = currentRoleKey === 'executive_director';
+  const userRole = isExecutiveDirector
+    ? 'Executive Director — Business Operations & Strategy'
+    : 'Management / CEO';
+  const userEmail = user?.email || profile?.email || '';
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#F8FAFB] text-slate-900 font-sans select-auto">
@@ -735,12 +713,12 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
               {projectId ? (
                 <ProjectControlCentre
                   projectId={projectId}
-                  onBackToProjects={() => navigate('/management/projects')}
+                  onBackToProjects={() => navigate(`${basePath}/projects`)}
                 />
               ) : isIndividualWorker && workforceId ? (
                 <WorkforceControlCentre
                   workforceId={workforceId}
-                  onBackToWorkforce={() => navigate('/management/workforce')}
+                  onBackToWorkforce={() => navigate(`${basePath}/workforce`)}
                 />
               ) : currentModule === 'overview' ? (
                 <DashboardOverview
@@ -848,7 +826,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                   <MaterialRequestControlCentre
                     requestId={requestId}
                     onBack={() => {
-                      navigate('/management/materials/requests');
+                      navigate(`${basePath}/materials/requests`);
                       handleSelectModule('material-requests');
                     }}
                   />
@@ -862,7 +840,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                   <PurchaseOrderControlCentre
                     purchaseOrderId={purchaseOrderId}
                     onBack={() => {
-                      navigate('/management/materials/procurement');
+                      navigate(`${basePath}/materials/procurement`);
                       handleSelectModule('procurement');
                     }}
                   />
@@ -876,7 +854,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                   <DeliveryControlCentre
                     deliveryId={deliveryId}
                     onBack={() => {
-                      navigate('/management/materials/deliveries');
+                      navigate(`${basePath}/materials/deliveries`);
                       handleSelectModule('deliveries');
                     }}
                   />
@@ -972,7 +950,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
         projects={data.projects}
         onSelectProject={(proj: ProjectItem) => {
           setSelectedProject(proj);
-          navigate(`/management/projects/${proj.id}`);
+          navigate(`${basePath}/projects/${proj.id}`);
         }}
         onSelectModule={handleSelectModule}
       />

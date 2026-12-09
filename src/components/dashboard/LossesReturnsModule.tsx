@@ -25,6 +25,7 @@ import { formatNigerianDate } from '../../services/materialsService';
 import { MaterialsNavTabs } from './MaterialsNavTabs';
 import { RecordLossModal } from './RecordLossModal';
 import { RecordReturnModal } from './RecordReturnModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface LossesReturnsModuleProps {
   onBackToDashboard?: () => void;
@@ -32,6 +33,7 @@ interface LossesReturnsModuleProps {
 
 export const LossesReturnsModule: React.FC<LossesReturnsModuleProps> = () => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Active section tab: 'losses' vs 'returns'
   const [activeSection, setActiveSection] = useState<'losses' | 'returns'>('losses');
@@ -369,7 +371,7 @@ export const LossesReturnsModule: React.FC<LossesReturnsModuleProps> = () => {
                       <td className="py-3.5 px-3">
                         {l.projects ? (
                           <Link
-                            to={`/management/projects/${l.project_id}`}
+                            to={`${basePath}/projects/${l.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             {l.projects.name}
@@ -463,7 +465,7 @@ export const LossesReturnsModule: React.FC<LossesReturnsModuleProps> = () => {
                       <td className="py-3.5 px-3">
                         {r.projects ? (
                           <Link
-                            to={`/management/projects/${r.project_id}`}
+                            to={`${basePath}/projects/${r.project_id}`}
                             className="font-medium text-slate-800 hover:text-[#18b892] hover:underline"
                           >
                             {r.projects.name}

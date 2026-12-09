@@ -22,6 +22,7 @@ import {
   ConductItem,
 } from '../../services/workforcePerformanceService';
 import { WorkforceNavTabs } from './WorkforceNavTabs';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface WorkforcePerformanceModuleProps {
   onBackToDashboard?: () => void;
@@ -31,6 +32,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
   onBackToDashboard,
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   const [summaryData, setSummaryData] = useState<{
     metrics: {
@@ -270,7 +272,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                   </h3>
                   <button
                     type="button"
-                    onClick={() => navigate('/management/workforce/overtime')}
+                    onClick={() => navigate(`${basePath}/workforce/overtime`)}
                     className="text-[11px] font-bold text-[#18b892] hover:underline cursor-pointer"
                   >
                     View All
@@ -292,7 +294,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                         </div>
                         <button
                           type="button"
-                          onClick={() => navigate('/management/workforce/overtime')}
+                          onClick={() => navigate(`${basePath}/workforce/overtime`)}
                           className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
                         >
                           Review
@@ -312,7 +314,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                   </h3>
                   <button
                     type="button"
-                    onClick={() => navigate('/management/workforce/conduct')}
+                    onClick={() => navigate(`${basePath}/workforce/conduct`)}
                     className="text-[11px] font-bold text-[#18b892] hover:underline cursor-pointer"
                   >
                     View All
@@ -350,7 +352,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                   </h3>
                   <button
                     type="button"
-                    onClick={() => navigate('/management/workforce')}
+                    onClick={() => navigate(`${basePath}/workforce`)}
                     className="text-[11px] font-bold text-[#18b892] hover:underline cursor-pointer"
                   >
                     Staff Directory
@@ -370,7 +372,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                         </div>
                         <button
                           type="button"
-                          onClick={() => navigate(`/management/workforce/${w.id}`)}
+                          onClick={() => navigate(`${basePath}/workforce/${w.id}`)}
                           className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#E6F4EA] text-[#18b892] border border-[#18b892]/20 hover:bg-[#d2edd9] cursor-pointer"
                         >
                           Control Centre
@@ -417,7 +419,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                         <td className="py-3.5 px-4">
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/projects/${p.projectId}`)}
+                            onClick={() => navigate(`${basePath}/projects/${p.projectId}`)}
                             className="font-bold text-[#18b892] hover:underline flex items-center gap-1 cursor-pointer"
                           >
                             <span>{p.projectName}</span>
@@ -478,7 +480,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
               </div>
               <button
                 type="button"
-                onClick={() => navigate('/management/workforce')}
+                onClick={() => navigate(`${basePath}/workforce`)}
                 className="text-xs font-bold text-[#18b892] hover:underline cursor-pointer"
               >
                 Staff Directory →
@@ -510,7 +512,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                         <td className="py-3.5 px-4">
                           <button
                             type="button"
-                            onClick={() => navigate(`/management/workforce/${w.workforceId}`)}
+                            onClick={() => navigate(`${basePath}/workforce/${w.workforceId}`)}
                             className="font-bold text-slate-900 hover:text-[#18b892] flex items-center gap-1.5 transition-colors cursor-pointer text-left"
                             title="Open Staff Control Centre"
                           >
@@ -528,7 +530,7 @@ export const WorkforcePerformanceModule: React.FC<WorkforcePerformanceModuleProp
                           {w.currentProject && w.currentProjectId ? (
                             <button
                               type="button"
-                              onClick={() => navigate(`/management/projects/${w.currentProjectId}`)}
+                              onClick={() => navigate(`${basePath}/projects/${w.currentProjectId}`)}
                               className="font-bold text-[#18b892] hover:underline flex items-center gap-1 cursor-pointer"
                             >
                               <span>{w.currentProject}</span>

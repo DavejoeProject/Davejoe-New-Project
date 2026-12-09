@@ -35,8 +35,8 @@ interface DashboardOverviewProps {
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onSelectModule,
-  userName = 'Mayowa',
-  userRole = 'Management / CEO',
+  userName = 'Executive User',
+  userRole = 'Executive Leadership',
 }) => {
   const [overviewState, setOverviewState] = useState<ManagementOverviewState | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);

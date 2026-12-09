@@ -159,8 +159,10 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
       evidenceStatus: selectedEvidence.workflow_status,
       actorUserId: user?.id,
       submittedByUserId: selectedEvidence.submitted_by,
+      targetProjectId: selectedEvidence.project_id,
+      assignedProjectIds: projects.map((p) => p.id),
     });
-  }, [selectedEvidence, currentRoleKey, hasPermission, user?.id]);
+  }, [selectedEvidence, currentRoleKey, hasPermission, user?.id, projects]);
 
   const latestQcRecord = useMemo(() => {
     if (!selectedEvidence) return null;

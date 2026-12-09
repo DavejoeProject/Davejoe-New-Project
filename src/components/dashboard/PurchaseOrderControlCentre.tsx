@@ -35,6 +35,7 @@ import {
 } from '../../services/materialsService';
 import { ApprovePurchaseOrderModal } from './ApprovePurchaseOrderModal';
 import { RejectPurchaseOrderModal } from './RejectPurchaseOrderModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface PurchaseOrderControlCentreProps {
   purchaseOrderId?: string;
@@ -55,6 +56,7 @@ export const PurchaseOrderControlCentre: React.FC<PurchaseOrderControlCentreProp
   onBack,
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
   const params = useParams<{ purchaseOrderId?: string }>();
   const activeOrderId = propOrderId || params.purchaseOrderId;
 
@@ -119,7 +121,7 @@ export const PurchaseOrderControlCentre: React.FC<PurchaseOrderControlCentreProp
     if (onBack) {
       onBack();
     } else {
-      navigate('/management/materials/procurement');
+      navigate(`${basePath}/materials/procurement`);
     }
   };
 
@@ -274,7 +276,7 @@ export const PurchaseOrderControlCentre: React.FC<PurchaseOrderControlCentreProp
                 <strong className="text-slate-700">Project:</strong>{' '}
                 {order.projects ? (
                   <Link
-                    to={`/management/projects/${order.project_id}`}
+                    to={`${basePath}/projects/${order.project_id}`}
                     className="text-[#18b892] hover:underline inline-flex items-center gap-0.5 font-medium"
                   >
                     <span>{order.projects.project_code} • {order.projects.name}</span>
@@ -506,7 +508,7 @@ export const PurchaseOrderControlCentre: React.FC<PurchaseOrderControlCentreProp
                         <div className="font-bold text-slate-900">
                           {item.material ? (
                             <Link
-                              to="/management/materials/directory"
+                              to={`${basePath}/materials/directory`}
                               className="hover:text-[#18b892] hover:underline"
                             >
                               {item.material.name}
@@ -655,7 +657,7 @@ export const PurchaseOrderControlCentre: React.FC<PurchaseOrderControlCentreProp
                   </p>
                 </div>
                 <Link
-                  to={`/management/materials/requests/${order.material_requests.id}`}
+                  to={`${basePath}/materials/requests/${order.material_requests.id}`}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#18b892] text-white rounded-lg text-xs font-semibold hover:bg-[#016f4e] transition-colors"
                 >
                   <span>Open Request Control Centre</span>

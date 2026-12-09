@@ -321,7 +321,8 @@ export async function traceAuthDatabaseFetch(explicitUserId?: string): Promise<A
   result.resolvedSlugs = uniqueSlugs;
   result.resolvedNames = uniqueNames;
 
-  result.hasManagementSlug = uniqueSlugs.includes('management');
+  result.hasManagementSlug =
+    uniqueSlugs.includes('management') || uniqueSlugs.includes('executive_director');
 
   const hasExpiredToken = [
     result.profiles.status,
@@ -338,9 +339,10 @@ export async function traceAuthDatabaseFetch(explicitUserId?: string): Promise<A
       'color: inherit;'
     );
   } else if (result.hasManagementSlug) {
-    result.diagnosis = `CONFIRMED: Role slug 'management' is correctly retrieved for user ID ${targetUserId}. Authorizes CEO/Management dashboard.`;
+    const matchedLeadershipSlug = uniqueSlugs.includes('management') ? 'management' : 'executive_director';
+    result.diagnosis = `CONFIRMED: Leadership role slug '${matchedLeadershipSlug}' is correctly retrieved for user ID ${targetUserId}.`;
     console.log(
-      '%c✓ DIAGNOSTIC VERDICT: SUCCESS%c\nRole slug %c"management"%c was successfully resolved from the database!\nAssigned Slugs: ' +
+      '%c✓ DIAGNOSTIC VERDICT: SUCCESS%c\nLeadership role slug %c"' + matchedLeadershipSlug + '"%c was successfully resolved from the database!\nAssigned Slugs: ' +
         JSON.stringify(uniqueSlugs) +
         '\nAssigned Names: ' +
         JSON.stringify(uniqueNames),
@@ -350,9 +352,9 @@ export async function traceAuthDatabaseFetch(explicitUserId?: string): Promise<A
       'color: inherit;'
     );
   } else if (uniqueSlugs.length > 0) {
-    result.diagnosis = `User has non-management database role(s): [${uniqueSlugs.join(', ')}]. Access to /management should be denied.`;
+    result.diagnosis = `User has operational database role(s): [${uniqueSlugs.join(', ')}].`;
     console.log(
-      '%cℹ️ DIAGNOSTIC VERDICT: NON-MANAGEMENT ROLE%c\nResolved Slugs: ' + JSON.stringify(uniqueSlugs),
+      '%cℹ️ DIAGNOSTIC VERDICT: OPERATIONAL ROLE%c\nResolved Slugs: ' + JSON.stringify(uniqueSlugs),
       'background: #EFF6FF; color: #1D4ED8; font-weight: bold; padding: 4px 8px; border-radius: 4px;',
       'color: inherit;'
     );

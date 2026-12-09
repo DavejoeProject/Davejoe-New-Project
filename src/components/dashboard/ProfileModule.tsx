@@ -9,12 +9,26 @@ interface ProfileModuleProps {
 }
 
 export const ProfileModule: React.FC<ProfileModuleProps> = ({ onBackToDashboard, onLogout }) => {
-  const { user, profile, permissions } = useAuth();
+  const { user, profile, currentRoleKey } = useAuth();
 
-  const displayName = profile?.display_name || 'Mayowa';
-  const fullName = [profile?.first_name || 'Mayowa', profile?.last_name || 'Adewuyi'].join(' ');
-  const email = user?.email || 'mayowa@davejoeinteriors.com';
-  const jobTitle = profile?.job_title || 'Chief Executive Officer (CEO)';
+  const isExecutiveDirector = currentRoleKey === 'executive_director';
+  const roleLabel = isExecutiveDirector
+    ? 'Executive Director — Business Operations & Strategy'
+    : 'Management / CEO';
+  const fullName =
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+    profile?.display_name ||
+    user?.user_metadata?.full_name ||
+    user?.email ||
+    'Executive User';
+  const displayName =
+    profile?.display_name ||
+    fullName;
+  const email = user?.email || profile?.email || '—';
+  const jobTitle =
+    profile?.job_title ||
+    (isExecutiveDirector ? 'Executive Director — Business Operations & Strategy' : 'Chief Executive Officer (CEO)');
+  const avatarInitial = (displayName?.trim()?.[0] || 'U').toUpperCase();
 
   return (
     <div className="space-y-6 pb-12 max-w-4xl">
@@ -37,16 +51,22 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ onBackToDashboard,
 
       <div className="bg-white rounded-xl border border-slate-200/80 p-6 sm:p-7 shadow-2xs">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-6 border-b border-slate-100">
-          <div className="w-20 h-20 rounded-full overflow-hidden bg-slate-100 border-2 border-[#18b892]/30 shrink-0">
-            <img src={ASSETS.mayowaAvatar} alt={displayName} className="w-full h-full object-cover" />
-          </div>
+          {profile?.avatar_url ? (
+            <div className="w-20 h-20 rounded-full overflow-hidden bg-slate-100 border-2 border-[#18b892]/30 shrink-0">
+              <img src={profile.avatar_url} alt={displayName} className="w-full h-full object-cover" />
+            </div>
+          ) : (
+            <div className="w-20 h-20 rounded-full bg-[#18b892] text-white flex items-center justify-center font-bold text-2xl shrink-0 border-2 border-[#18b892]/30">
+              {avatarInitial}
+            </div>
+          )}
 
           <div>
             <h2 className="text-xl font-bold text-slate-900">{displayName}</h2>
             <p className="text-xs sm:text-sm text-slate-500 font-medium">{jobTitle}</p>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#E6F4EA] text-[#18b892] border border-[#18b892]/20">
-                Management / CEO
+                {roleLabel}
               </span>
               <span className="text-xs text-slate-400 font-mono">UID: {user?.id?.slice(0, 10)}...</span>
             </div>
@@ -66,7 +86,9 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ onBackToDashboard,
 
           <div className="p-3 bg-slate-50 rounded-lg">
             <span className="text-slate-400 block mb-1 text-xs">Assigned Responsibility</span>
-            <span className="font-semibold text-slate-900">Executive Management & Overall Operations</span>
+            <span className="font-semibold text-slate-900">
+              {isExecutiveDirector ? 'Business Operations, Strategy & Executive Oversight' : 'Executive Management & Overall Operations'}
+            </span>
           </div>
 
           <div className="p-3 bg-slate-50 rounded-lg">
@@ -84,7 +106,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ onBackToDashboard,
 
           <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-lg text-xs text-emerald-800">
             <strong className="block mb-0.5">Global Executive Wildcard (*)</strong>
-            Management role carries full administrative, financial, procurement, and QC oversight across all database tables.
+            {isExecutiveDirector ? 'Executive Director' : 'Management'} role carries full administrative, financial, procurement, and QC oversight across all database tables.
           </div>
         </div>
 

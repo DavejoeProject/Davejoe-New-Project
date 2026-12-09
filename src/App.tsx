@@ -187,12 +187,482 @@ export default function App() {
             }
           />
 
-          {/* Protected Executive Director Command Centre: database role 'executive_director' */}
+          {/* Protected Executive Director Command Centre: database role 'executive_director' (parity with /management) */}
           <Route
             path="/executive"
             element={
               <ExecutiveRouteGuard>
-                <ExecutiveDashboard />
+                <ExecutiveDashboard initialModule="overview" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/users"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="users" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/roles-permissions"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="roles-permissions" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/planning"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="planning" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/planning/:projectionId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="planning" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/projects"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="all-projects" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/projects/:projectId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="all-projects" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/work-packages"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="work-packages" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce-directory"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce-directory" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/vendors-partners"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="vendors-partners" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/client-partners"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-partners" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/client-partners/*"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-partners" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/client-portal"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-portal" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/clients"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-portal" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/evidence-register"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="evidence-register" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/qc-verification"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="qc-verification" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/client-release"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-release" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/client-submissions"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="client-submissions" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/performance"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce-performance" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/attendance"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="attendance" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/productivity"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="productivity" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/overtime"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="overtime" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/conduct"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="conduct" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/workforce/:workforceId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/performance"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce-performance" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/attendance"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="attendance" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/productivity"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="productivity" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/overtime"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="overtime" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/conduct"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="conduct" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/staff/:staffId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/attendance"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="attendance" />
+              </ExecutiveRouteGuard>
+            }
+          />
+
+          {/* Executive Materials Module Routes */}
+          <Route
+            path="/executive/materials"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="materials" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/directory"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="materials-directory" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/requests"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="material-requests" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/requests/:requestId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="material-requests" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/procurement"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="procurement" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/procurement/:purchaseOrderId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="procurement" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/deliveries"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="deliveries" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/deliveries/:deliveryId"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="deliveries" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/stock"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="stock" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/losses-returns"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="losses-returns" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/materials/reconciliation"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="reconciliation" />
+              </ExecutiveRouteGuard>
+            }
+          />
+
+          {/* Executive Financial Control Routes */}
+          <Route
+            path="/executive/financial-control"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="project-costs" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/financial-control/projects"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="project-costs" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/financial-control/budget"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="budget-vs-actual" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/financial-control/procurement"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="procurement-costs" />
+              </ExecutiveRouteGuard>
+            }
+          />
+
+          {/* Executive Reports & Operations Routes */}
+          <Route
+            path="/executive/reports"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="management-reports" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/reports/management"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="management-reports" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/reports/projects"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="project-reports" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/reports/workforce"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="workforce-reports" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/reports/materials"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="material-reports" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/service-requests"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="service-requests" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/inventory"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="inventory" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/remnants"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="remnants" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/tools"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="tools" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/tasks"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="tasks" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/settings"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="settings" />
               </ExecutiveRouteGuard>
             }
           />
@@ -200,7 +670,7 @@ export default function App() {
             path="/executive/*"
             element={
               <ExecutiveRouteGuard>
-                <ExecutiveDashboard />
+                <ExecutiveDashboard initialModule="overview" />
               </ExecutiveRouteGuard>
             }
           />

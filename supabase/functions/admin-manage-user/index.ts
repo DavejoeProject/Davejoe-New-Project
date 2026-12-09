@@ -125,7 +125,22 @@ Deno.serve(async (req: Request) => {
 
   const isManagement = slugs.includes("management");
   const isExecutiveDirector = slugs.includes("executive_director");
+  const isAdmin = slugs.includes("admin");
+  const isLeadership = isManagement || isExecutiveDirector;
 
+  const isLeadershipRoleSlug = (slug: string) =>
+    slug === "management" || slug === "executive_director";
+
+  const targetHoldsLeadershipRole = async (targetUserId: string): Promise<boolean> => {
+    const { data: targetRoles } = await adminClient
+      .from("user_roles")
+      .select("roles(slug)")
+      .eq("user_id", targetUserId);
+    return (targetRoles ?? []).some((row: any) => {
+      const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
+      return isLeadershipRoleSlug(String(role?.slug ?? "").toLowerCase().trim());
+    });
+  };
 
   let body: Record<string, unknown>;
 
@@ -147,6 +162,8 @@ const allowedActions = [
   "remove_role",
   "assign_role_permission",
   "remove_role_permission",
+  "diagnose_user",
+  "repair_user",
 ];
 
 if (!allowedActions.includes(action)) {
@@ -159,7 +176,7 @@ const isSelfNameUpdate =
   body.user_id.trim() === requester.id &&
   typeof body.job_title !== "string";
 
-if (!isManagement && !isExecutiveDirector && !isSelfNameUpdate) {
+if (!isLeadership && !isAdmin && !isSelfNameUpdate) {
   return response(
     { error: "You are not authorized to perform this administrative action." },
     403,
@@ -226,8 +243,14 @@ if (userId === requester.id && jobTitle !== undefined) {
   );
 }
 
-// Both Management / CEO and Executive Director have equal administrative authority to update staff profiles.
-// Ordinary staff are blocked by the top-level authorization check.
+if (!isLeadership && userId !== requester.id) {
+  if (await targetHoldsLeadershipRole(userId)) {
+    return response(
+      { error: "Admins cannot modify Management or Executive Director profiles." },
+      403,
+    );
+  }
+}
 
   const updates: Record<string, string> = {};
 
@@ -306,8 +329,12 @@ if (action === "update_status") {
     return response({ error: "Target staff account not found." }, 404);
   }
 
-  // Both Management / CEO and Executive Director have equal administrative authority to update staff statuses.
-  // Self-suspension is strictly prohibited above; ordinary staff are blocked by top-level check.
+  if (!isLeadership && await targetHoldsLeadershipRole(userId)) {
+    return response(
+      { error: "Admins cannot modify Management or Executive Director account statuses." },
+      403,
+    );
+  }
 
   const { error: updateError } = await adminClient
     .from("profiles")
@@ -321,9 +348,10 @@ if (action === "update_status") {
   // Synchronize Supabase Auth Account restrictions via Auth Admin API
   try {
     if (newStatus === "active") {
-      // Lift any temporary or permanent bans so the user can authenticate
+      // Lift any temporary or permanent bans and ensure email is confirmed so the user can authenticate
       await adminClient.auth.admin.updateUserById(userId, {
         ban_duration: "none",
+        email_confirm: true,
         app_metadata: { status: "active" },
       });
     } else if (newStatus === "suspended") {
@@ -340,6 +368,7 @@ if (action === "update_status") {
       });
     } else if (newStatus === "pending") {
       await adminClient.auth.admin.updateUserById(userId, {
+        ban_duration: "none",
         app_metadata: { status: "pending" },
       });
     }
@@ -395,8 +424,20 @@ if (userId === requester.id) {
   );
 }
 
-  // Both Management / CEO and Executive Director have equal authority to assign or remove staff and leadership roles.
-  // Self-assignment/removal is prohibited above; ordinary staff are blocked by top-level check.
+  if (!isLeadership) {
+    if (isLeadershipRoleSlug(roleSlug.toLowerCase())) {
+      return response(
+        { error: "Admins cannot assign or remove Management or Executive Director roles." },
+        403,
+      );
+    }
+    if (await targetHoldsLeadershipRole(userId)) {
+      return response(
+        { error: "Admins cannot modify role assignments on Management or Executive Director accounts." },
+        403,
+      );
+    }
+  }
   const { data: targetRole, error: targetRoleError } = await adminClient
     .from("roles")
     .select("id, slug")
@@ -523,8 +564,7 @@ if (
   action === "assign_role_permission" ||
   action === "remove_role_permission"
 ) {
-  // Role-permission management is restricted to Management/CEO.
-  // Executive Director is explicitly excluded.
+  // Role-permission management is restricted to Management/CEO and Executive Director.
   if (!isManagement && !isExecutiveDirector) {
   return response(
     { error: "You are not authorized to manage role permissions." },
@@ -685,6 +725,165 @@ if (
 }
 
 
+if (action === "diagnose_user" || action === "repair_user") {
+  const userId =
+    typeof body.user_id === "string" ? body.user_id.trim() : "";
+  const sendRecoveryEmail = body.send_recovery_email === true;
+
+  if (!userId) {
+    return response({ error: "Target user ID is required." }, 400);
+  }
+
+  if (!isLeadership && await targetHoldsLeadershipRole(userId)) {
+    return response(
+      { error: "Admins cannot inspect or repair Management or Executive Director accounts." },
+      403,
+    );
+  }
+
+  const [{ data: authGetResult, error: authGetError }, { data: profileRow, error: profErr }, { data: roleRows }] =
+    await Promise.all([
+      adminClient.auth.admin.getUserById(userId),
+      adminClient.from("profiles").select("id, email, first_name, last_name, display_name, status").eq("id", userId).maybeSingle(),
+      adminClient.from("user_roles").select("roles(slug, name)").eq("user_id", userId),
+    ]);
+
+  if (profErr) {
+    return response({ error: "Failed to read target profile record." }, 500);
+  }
+
+  const authUser = authGetResult?.user ?? null;
+  if (authGetError || !authUser) {
+    return response({
+      success: false,
+      user_id: userId,
+      has_auth_user: false,
+      has_auth_identity: false,
+      email_confirmed: false,
+      is_banned_in_auth: false,
+      has_profile: Boolean(profileRow),
+      profile_status: profileRow?.status ?? null,
+      assigned_roles: (roleRows ?? []).map((r: any) => (Array.isArray(r.roles) ? r.roles[0]?.slug : r.roles?.slug)).filter(Boolean),
+      repaired: false,
+      needs_reprovisioning: true,
+      message: "Supabase Auth record was not found for this user ID. Account must be provisioned via Auth Admin API.",
+    }, 404);
+  }
+
+  const emailConfirmed = Boolean(authUser.email_confirmed_at || (authUser as any).confirmed_at);
+  const isBannedInAuth = Boolean(authUser.banned_until && new Date(authUser.banned_until) > new Date());
+  const identities = Array.isArray(authUser.identities) ? authUser.identities : [];
+  const hasEmailIdentity = identities.some((i: any) => i?.provider === "email") || identities.length > 0;
+  const assignedSlugsForTarget = (roleRows ?? [])
+    .map((r: any) => (Array.isArray(r.roles) ? r.roles[0]?.slug : r.roles?.slug))
+    .filter(Boolean);
+
+  if (action === "diagnose_user") {
+    return response({
+      success: true,
+      user_id: userId,
+      email: authUser.email ?? profileRow?.email ?? null,
+      has_auth_user: true,
+      has_auth_identity: hasEmailIdentity,
+      email_confirmed: emailConfirmed,
+      is_banned_in_auth: isBannedInAuth,
+      has_profile: Boolean(profileRow),
+      profile_status: profileRow?.status ?? null,
+      assigned_roles: assignedSlugsForTarget,
+      needs_identity_recovery: !hasEmailIdentity,
+    });
+  }
+
+  // action === "repair_user": Safe, non-destructive Auth Admin sync (preserves UUID and never modifies passwords in SQL)
+  const actionsTaken: string[] = [];
+  const targetStatus = profileRow?.status ?? "active";
+  const authUpdatePayload: Record<string, unknown> = {
+    app_metadata: {
+      ...(authUser.app_metadata ?? {}),
+      status: targetStatus,
+    },
+  };
+
+  if (!emailConfirmed) {
+    authUpdatePayload.email_confirm = true;
+    actionsTaken.push("confirmed_email");
+  }
+  if (targetStatus === "active" && isBannedInAuth) {
+    authUpdatePayload.ban_duration = "none";
+    actionsTaken.push("cleared_auth_ban");
+  }
+
+  const { error: updateAuthErr } = await adminClient.auth.admin.updateUserById(userId, authUpdatePayload as any);
+  if (updateAuthErr) {
+    return response({ error: updateAuthErr.message || "Failed to synchronize Supabase Auth metadata." }, 500);
+  }
+
+  if (!profileRow && authUser.email) {
+    const meta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+    const displayName =
+      (typeof meta.display_name === "string" && meta.display_name) ||
+      authUser.email.split("@")[0];
+    const { error: restoreProfErr } = await adminClient.from("profiles").upsert({
+      id: userId,
+      email: authUser.email.toLowerCase(),
+      first_name: typeof meta.first_name === "string" ? meta.first_name : displayName,
+      last_name: typeof meta.last_name === "string" ? meta.last_name : null,
+      display_name: displayName,
+      status: "active",
+    }, { onConflict: "id" });
+
+    if (!restoreProfErr) {
+      actionsTaken.push("restored_missing_profile");
+    }
+  }
+
+  let recoveryEmailSent = false;
+  if (!hasEmailIdentity && sendRecoveryEmail && authUser.email) {
+    const { error: resetErr } = await authClient.auth.resetPasswordForEmail(authUser.email);
+    if (!resetErr) {
+      recoveryEmailSent = true;
+      actionsTaken.push("sent_password_recovery_email");
+    }
+  }
+
+  try {
+    await adminClient.from("audit_logs").insert({
+      actor_id: requester.id,
+      action: "admin.user_auth_repaired",
+      module: "administration",
+      table_name: "profiles",
+      record_id: userId,
+      new_values: {
+        actions_taken: actionsTaken,
+        email_confirmed_after: true,
+        has_auth_identity: hasEmailIdentity,
+        recovery_email_sent: recoveryEmailSent,
+      },
+    });
+  } catch {
+    // Non-fatal audit insert
+  }
+
+  return response({
+    success: true,
+    user_id: userId,
+    repaired: true,
+    actions_taken: actionsTaken,
+    has_auth_user: true,
+    has_auth_identity: hasEmailIdentity,
+    email_confirmed: true,
+    needs_identity_recovery: !hasEmailIdentity,
+    recovery_email_sent: recoveryEmailSent,
+    message: !hasEmailIdentity
+      ? (recoveryEmailSent
+          ? "Auth account synced and password recovery email sent to establish login identity."
+          : "Auth metadata synced, but this legacy account has no Auth login identity row. Trigger a password reset/recovery email or update credentials via Auth Admin.")
+      : actionsTaken.length > 0
+      ? `Auth account synchronization complete (${actionsTaken.join(", ")}).`
+      : "Auth account, email confirmation, profile, and role links are healthy.",
+  });
+}
+
 if (action !== "create_user" && action !== "invite_user") {
   return response(
     { error: `Action "${action}" is recognized but is not implemented yet.` },
@@ -765,6 +964,13 @@ if (action !== "create_user" && action !== "invite_user") {
     return response({ error: `An account with email "${email}" already exists.` }, 400);
   }
 
+  if (!isLeadership && requestedRoleSlugs.some((slug) => isLeadershipRoleSlug(slug))) {
+    return response(
+      { error: "Admins cannot provision accounts with Management or Executive Director roles." },
+      403,
+    );
+  }
+
   // Resolve requested roles from the database
   const { data: matchedRoles, error: rolesQueryError } = await adminClient
     .from("roles")
@@ -779,8 +985,11 @@ if (action !== "create_user" && action !== "invite_user") {
     return response({ error: "None of the specified roles exist in the system." }, 400);
   }
 
-  // Both Management / CEO and Executive Director have equal authority to assign any roles
-  // Ordinary staff are blocked by top-level check.
+  const allowedInitialStatuses = ["active", "pending", "inactive", "suspended"];
+  const requestedStatus =
+    typeof body.status === "string" && allowedInitialStatuses.includes(body.status.trim().toLowerCase())
+      ? body.status.trim().toLowerCase()
+      : (action === "create_user" ? "active" : "pending");
 
   const displayName = [firstName, lastName].filter(Boolean).join(" ") || email.split("@")[0];
   let newUserId: string;
@@ -796,6 +1005,12 @@ if (action !== "create_user" && action !== "invite_user") {
         email,
         password: rawPassword,
         email_confirm: true,
+        ...(requestedStatus === "suspended" || requestedStatus === "inactive"
+          ? { ban_duration: "876600h" }
+          : {}),
+        app_metadata: {
+          status: requestedStatus,
+        },
         user_metadata: {
           first_name: firstName,
           last_name: lastName || null,
@@ -805,9 +1020,13 @@ if (action !== "create_user" && action !== "invite_user") {
       });
 
     if (createError || !createData?.user) {
+      const msg = createError?.message ?? "Could not create user account in authentication service.";
+      const isConflict = msg.toLowerCase().includes("already") || msg.toLowerCase().includes("registered");
       return response({
-        error: createError?.message ?? "Could not create user account in authentication service.",
-      }, 400);
+        error: isConflict
+          ? `Email "${email}" already exists in Supabase Auth records. If missing from User Management, inspect or repair the Auth record.`
+          : msg,
+      }, isConflict ? 409 : 400);
     }
     newUserId = createData.user.id;
   } else {
@@ -841,7 +1060,7 @@ if (action !== "create_user" && action !== "invite_user") {
       phone: phone || null,
       job_title: jobTitle || null,
       employee_code: employeeCode || null,
-      status: action === "create_user" ? "active" : "pending",
+      status: requestedStatus,
     }, { onConflict: "id" });
 
   if (insertProfileError) {

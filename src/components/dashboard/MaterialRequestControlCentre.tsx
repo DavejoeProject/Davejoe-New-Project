@@ -29,6 +29,7 @@ import {
 } from '../../services/materialsService';
 import { ApproveMaterialRequestModal } from './ApproveMaterialRequestModal';
 import { RejectMaterialRequestModal } from './RejectMaterialRequestModal';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 interface MaterialRequestControlCentreProps {
   requestId?: string;
@@ -40,6 +41,7 @@ export const MaterialRequestControlCentre: React.FC<MaterialRequestControlCentre
   onBack,
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
   const params = useParams<{ requestId?: string }>();
   const activeRequestId = propRequestId || params.requestId;
 
@@ -96,7 +98,7 @@ export const MaterialRequestControlCentre: React.FC<MaterialRequestControlCentre
     if (onBack) {
       onBack();
     } else {
-      navigate('/management/materials/requests');
+      navigate(`${basePath}/materials/requests`);
     }
   };
 
@@ -222,7 +224,7 @@ export const MaterialRequestControlCentre: React.FC<MaterialRequestControlCentre
               <span>Project:</span>
               {request.projects ? (
                 <Link
-                  to={`/management/projects/${request.project_id}`}
+                  to={`${basePath}/projects/${request.project_id}`}
                   className="font-semibold text-slate-800 hover:text-[#18b892] hover:underline inline-flex items-center gap-1"
                 >
                   <Building className="w-3.5 h-3.5 text-slate-400" />
@@ -450,7 +452,7 @@ export const MaterialRequestControlCentre: React.FC<MaterialRequestControlCentre
                       <div className="font-bold text-slate-900">
                         {item.material ? (
                           <Link
-                            to="/management/materials/directory"
+                            to={`${basePath}/materials/directory`}
                             className="hover:text-[#18b892] hover:underline"
                           >
                             {item.material.name}

@@ -65,7 +65,7 @@ export const AccessDenied: React.FC<AccessDeniedProps> = ({
   }
 
   // If user actually has an authorized active role, forward them directly to their valid dashboard!
-  if (user && currentRoleKey && ['admin', 'management', 'supervisor', 'artisan'].includes(currentRoleKey)) {
+  if (user && currentRoleKey && getRouteForRole(currentRoleKey) !== '/login') {
     const route = getRouteForRole(currentRoleKey);
     return <Navigate to={route} replace />;
   }

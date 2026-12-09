@@ -24,6 +24,7 @@ import {
 } from '../../services/financialControlService';
 import { formatNaira, formatNigerianDate } from '../../services/materialsService';
 import { PROJECT_STATUS_CONFIG, ProjectStatus } from '../../services/projectService';
+import { useManagementBasePath } from '../../lib/routeUtils';
 
 export type FinancialTab = 'projects' | 'budget_vs_actual' | 'procurement';
 
@@ -36,6 +37,7 @@ export const FinancialControlModule: React.FC<FinancialControlModuleProps> = ({
   initialTab = 'projects',
 }) => {
   const navigate = useNavigate();
+  const { basePath } = useManagementBasePath();
 
   // Active sub-tab
   const [activeTab, setActiveTab] = useState<FinancialTab>(initialTab);
@@ -415,7 +417,7 @@ export const FinancialControlModule: React.FC<FinancialControlModuleProps> = ({
                                 <Eye className="w-4 h-4" />
                               </button>
                               <Link
-                                to={`/management/projects/${p.projectId}`}
+                                to={`${basePath}/projects/${p.projectId}`}
                                 className="p-1.5 text-slate-500 hover:text-[#18b892] hover:bg-slate-100 rounded-lg transition-colors inline-block"
                                 title="Open Project Control Centre"
                               >
@@ -667,7 +669,7 @@ export const FinancialControlModule: React.FC<FinancialControlModuleProps> = ({
                 </span>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Link
-                    to={`/management/projects/${selectedProject.projectId}`}
+                    to={`${basePath}/projects/${selectedProject.projectId}`}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#18b892] text-white rounded-lg text-xs font-semibold hover:bg-[#016f4e] transition-colors"
                   >
                     <span>Open Project Control Centre</span>
@@ -675,7 +677,7 @@ export const FinancialControlModule: React.FC<FinancialControlModuleProps> = ({
                   </Link>
 
                   <Link
-                    to="/management/materials/procurement"
+                    to={`${basePath}/materials/procurement`}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-200 transition-colors"
                   >
                     <span>View Procurement Orders</span>
