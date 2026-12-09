@@ -40,10 +40,14 @@ import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
 import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
 import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
 import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
+import { MobilisationGovernancePanel } from './MobilisationGovernancePanel';
+import { ClientFinancialManagementModule } from '../accounts/ClientFinancialManagementModule';
 
 export type OpsTab =
   | 'accounts'
   | 'corporate-portfolio'
+  | 'mobilisation'
+  | 'client-financials'
   | 'work-packages'
   | 'evidence-register'
   | 'qc-verification'
@@ -101,6 +105,22 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
     'work_packages.approve',
     'Approve Work Packages',
   ]);
+  const canViewMobilisationGate = hasAnyPermission([
+    'projects.approve',
+    'projects.view',
+    'client_portal.view',
+    'client_portal.manage',
+    'finance.view',
+    'accounts.view',
+  ]);
+  const canViewClientFinancials = hasAnyPermission([
+    'accounts.view',
+    'finance.view',
+    'accounts.transact',
+    'finance.create',
+    'accounts.approve',
+    'finance.approve',
+  ]);
 
   const actorName = useMemo(() => {
     return (
@@ -139,6 +159,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
     }
     if (mode === 'project') {
       return [
+        ...(canViewMobilisationGate ? [{ id: 'mobilisation' as OpsTab, label: 'Mobilisation Gate', icon: ShieldCheck }] : []),
+        ...(canViewClientFinancials ? [{ id: 'client-financials' as OpsTab, label: 'Client Invoices & Payments', icon: FileText }] : []),
         { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
         { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
         ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
@@ -164,6 +186,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
             { id: 'corporate-portfolio' as OpsTab, label: 'Corporate Portfolios & Authority', icon: Briefcase },
           ]
         : []),
+      ...(canViewMobilisationGate ? [{ id: 'mobilisation' as OpsTab, label: 'Mobilisation Gate', icon: ShieldCheck }] : []),
+      ...(canViewClientFinancials ? [{ id: 'client-financials' as OpsTab, label: 'Client Invoices & Payments', icon: FileText }] : []),
       { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
       ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
       ...(canReleaseEvidence ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
@@ -181,7 +205,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
       { id: 'tickets', label: 'Requests & Complaints', icon: MessageSquareWarning },
       { id: 'weekly', label: 'Weekly Summaries', icon: CalendarCheck },
     ];
-  }, [mode, isPortalManager, canReleaseEvidence, canVerifyQC, canReviewSubmissions]);
+  }, [mode, isPortalManager, canReleaseEvidence, canVerifyQC, canReviewSubmissions, canViewMobilisationGate, canViewClientFinancials]);
 
   const [activeTab, setActiveTab] = useState<OpsTab>(() => {
     if (initialTab && availableTabs.some((t) => t.id === initialTab)) return initialTab;
@@ -417,6 +441,19 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         <ClientReleaseQueueModule fixedProjectId={fixedProjectId} />
       ) : activeTab === 'client-submissions' && canReviewSubmissions && mode !== 'supervisor' ? (
         <ClientSubmissionsReviewModule fixedProjectId={fixedProjectId} />
+      ) : activeTab === 'mobilisation' && canViewMobilisationGate && mode !== 'qc' && mode !== 'supervisor' && (fixedProjectId || selectedProjectId) ? (
+        <MobilisationGovernancePanel
+          projectId={fixedProjectId || selectedProjectId}
+          onRefreshProject={loadProjectBundle}
+          onNavigateToFinancials={
+            canViewClientFinancials ? () => setActiveTab('client-financials') : undefined
+          }
+        />
+      ) : activeTab === 'client-financials' && canViewClientFinancials && mode !== 'qc' && mode !== 'supervisor' && (fixedProjectId || selectedProjectId) ? (
+        <ClientFinancialManagementModule
+          fixedProjectId={fixedProjectId || selectedProjectId}
+          onDataChanged={loadProjectBundle}
+        />
       ) : activeTab === 'work-packages' && (fixedProjectId || selectedProjectId) ? (
         <WorkPackagesControlPanel
           projectId={fixedProjectId || selectedProjectId}
@@ -439,6 +476,9 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
           actorName={actorName}
           isLeadership={isLeadership}
           onRefresh={loadProjectBundle}
+          onOpenMobilisationGate={
+            canViewMobilisationGate ? () => setActiveTab('mobilisation') : undefined
+          }
           onSuccess={showSuccess}
           onError={setError}
         />

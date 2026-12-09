@@ -254,7 +254,17 @@ export const ClientPortalDashboard: React.FC = () => {
           activeAccess?.client_id || data.project.client_id,
           activeAccess || null,
           data.project.project_delivery_model
-        ).catch(() => EMPTY_EXTENDED_BUNDLE);
+        ).catch((extErr) => ({
+          ...EMPTY_EXTENDED_BUNDLE,
+          governanceError: sanitizeClientPortalError(
+            extErr,
+            'Unable to verify server mobilisation governance state.'
+          ),
+          financialError: sanitizeClientPortalError(
+            extErr,
+            'Unable to load project financial records.'
+          ),
+        }));
 
         setBundle(data);
         setExtendedBundle(ext);
@@ -472,7 +482,15 @@ export const ClientPortalDashboard: React.FC = () => {
       const cap = dashboardProfile.capabilities;
       if (mod === 'work_packages') setActiveSection('work_packages');
       else if (mod === 'quotations' && cap.canViewCommercial) setActiveSection('quotations');
-      else if (mod === 'specifications') setActiveSection('brief');
+      else if (
+        mod === 'finance' ||
+        notification.related_table === 'client_invoices' ||
+        notification.related_table === 'client_payment_submissions'
+      ) {
+        setActiveSection(cap.canViewFinancials ? 'finance' : 'journey');
+      } else if (notification.related_table === 'projects') {
+        setActiveSection('journey');
+      } else if (mod === 'specifications') setActiveSection('brief');
       else if (
         mod === 'client_portal' &&
         notification.related_table === 'evidence_client_releases'

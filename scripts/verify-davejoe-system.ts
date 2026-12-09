@@ -139,6 +139,14 @@ const authServicePath = path.join(rootDir, 'src/services/authService.ts');
 const authContextPath = path.join(rootDir, 'src/context/AuthContext.tsx');
 const rolesViewPath = path.join(rootDir, 'src/components/admin/RolesPermissionsView.tsx');
 const workPackagesPath = path.join(rootDir, 'src/components/client-portal/WorkPackagesWorkspaceModule.tsx');
+const release1MigrationPath = path.join(
+  rootDir,
+  'supabase/migrations/20261209000002_release1_mobilisation_and_financial_control.sql'
+);
+const portalTypesPath = path.join(rootDir, 'src/components/client-portal/portal/portalTypes.ts');
+const workflowServicePath = path.join(rootDir, 'src/services/clientPortalWorkflowService.ts');
+const accountsDashPath = path.join(rootDir, 'src/components/accounts/AccountsDashboard.tsx');
+const opsModulePath = path.join(rootDir, 'src/components/client-portal/ClientPortalOperationsModule.tsx');
 
 const migrationSql = fs.readFileSync(migrationPath, 'utf8');
 const edgeFnTs = fs.readFileSync(edgeFnPath, 'utf8');
@@ -146,6 +154,11 @@ const authServiceTs = fs.readFileSync(authServicePath, 'utf8');
 const authContextTs = fs.readFileSync(authContextPath, 'utf8');
 const rolesViewTs = fs.readFileSync(rolesViewPath, 'utf8');
 const workPackagesTs = fs.readFileSync(workPackagesPath, 'utf8');
+const release1Sql = fs.readFileSync(release1MigrationPath, 'utf8');
+const portalTypesTs = fs.readFileSync(portalTypesPath, 'utf8');
+const workflowServiceTs = fs.readFileSync(workflowServicePath, 'utf8');
+const accountsDashTs = fs.readFileSync(accountsDashPath, 'utf8');
+const opsModuleTs = fs.readFileSync(opsModulePath, 'utf8');
 
 const tokenColumns = [
   'confirmation_token',
@@ -238,6 +251,42 @@ const checks: { name: string; pass: boolean }[] = [
     pass:
       workPackagesTs.includes('address, city, state, country') &&
       !workPackagesTs.includes(".select('id, name, project_code, status, location')"),
+  },
+  {
+    name: 'Release 1 migration sets SECURITY DEFINER + pinned search_path, strict RBAC helpers, SoD, and projects governance trigger',
+    pass:
+      release1Sql.includes('SECURITY DEFINER') &&
+      release1Sql.includes('SET search_path = public, pg_temp') &&
+      release1Sql.includes('trg_guard_project_mobilisation_governance') &&
+      release1Sql.includes('OLD.submitted_by_user_id = v_uid') &&
+      release1Sql.includes("status = 'issued'") &&
+      release1Sql.includes("'client_invoices'") &&
+      release1Sql.includes("'client_payment_submissions'"),
+  },
+  {
+    name: 'computeMobilisationView never infers approved mobilisation from progressUpdates or areaCompletions',
+    pass:
+      !portalTypesTs.includes('bundle.progressUpdates.length > 0 || bundle.areaCompletions.length > 0') &&
+      portalTypesTs.includes("'unknown'") &&
+      portalTypesTs.includes('governance_unverified: true'),
+  },
+  {
+    name: 'ClientPortalWorkflowService propagates governance/financial errors and wraps Release 1 RPCs',
+    pass:
+      workflowServiceTs.includes('governanceError:') &&
+      workflowServiceTs.includes('financialError:') &&
+      workflowServiceTs.includes("rpc('approve_project_mobilisation'") &&
+      workflowServiceTs.includes("rpc('review_client_payment_submission'") &&
+      workflowServiceTs.includes("rpc('save_client_invoice'") &&
+      workflowServiceTs.includes("rpc('issue_client_invoice'"),
+  },
+  {
+    name: 'AccountsDashboard and ClientPortalOperationsModule wire Release 1 financial & mobilisation modules',
+    pass:
+      accountsDashTs.includes('ClientFinancialManagementModule') &&
+      accountsDashTs.includes("'client-financials'") &&
+      opsModuleTs.includes('MobilisationGovernancePanel') &&
+      opsModuleTs.includes('ClientFinancialManagementModule'),
   },
 ];
 

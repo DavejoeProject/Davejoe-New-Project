@@ -21,9 +21,10 @@ export const ClientPortalCommercialPanel: React.FC<{
   actorName: string;
   isLeadership: boolean;
   onRefresh: () => Promise<void>;
+  onOpenMobilisationGate?: () => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
-}> = ({ bundle, accounts, activeSubTab, currentUserId, actorName, isLeadership, onRefresh, onSuccess, onError }) => {
+}> = ({ bundle, accounts, activeSubTab, currentUserId, actorName, isLeadership, onRefresh, onOpenMobilisationGate, onSuccess, onError }) => {
   const [saving, setSaving] = useState(false);
 
   // Project portal settings
@@ -644,8 +645,34 @@ export const ClientPortalCommercialPanel: React.FC<{
   }
 
   if (activeSubTab === 'quotations') {
+    const acceptedQuotes = bundle.quotations.filter((q) => q.status === 'accepted');
     return (
       <div className="space-y-6">
+        <div className="bg-white rounded-xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#18b892] block">
+              COMMERCIAL &amp; MOBILISATION HANDOFF
+            </span>
+            <p className="font-semibold text-slate-900 mt-0.5">
+              {acceptedQuotes.length > 0
+                ? `${acceptedQuotes.length} accepted agreement(s) (${formatCurrency(
+                    acceptedQuotes.reduce((s, q) => s + Number(q.total_amount || 0), 0),
+                    acceptedQuotes[0]?.currency || 'NGN'
+                  )}) — Mobilisation Status: ${(bundle.project.mobilisation_status || 'awaiting_mobilisation').replace(/_/g, ' ')}`
+                : 'No quotation accepted yet. Once the client accepts an issued quotation, Accounts issues the mobilisation deposit invoice for Mobilisation Gate approval.'}
+            </p>
+          </div>
+          {onOpenMobilisationGate && (
+            <button
+              type="button"
+              onClick={onOpenMobilisationGate}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-800 cursor-pointer"
+            >
+              Open Mobilisation Gate &rarr;
+            </button>
+          )}
+        </div>
+
         <form onSubmit={handleCreateQuotation} className="bg-white rounded-xl border border-slate-200/90 p-5 space-y-4">
           <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <FileText className="w-4 h-4 text-[#18b892]" /> Issue Quotation or Contract Document

@@ -137,12 +137,13 @@ export function computeProjectFinances(
   const totalCommitted = contractTotal + approvedVariations;
   const currency = bundle.financialSummary.currency || 'NGN';
 
-  const invoicedTotal = extended.invoices.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+  const issuedInvoices = extended.invoices.filter((i) => !i.status || i.status === 'issued');
+  const invoicedTotal = issuedInvoices.reduce((sum, i) => sum + Number(i.amount || 0), 0);
   const verifiedPaidTotal = extended.payments
     .filter((p) => p.status === 'verified')
     .reduce((sum, p) => sum + Number(p.amount || 0), 0);
   const pendingVerificationTotal = extended.payments
-    .filter((p) => p.status === 'pending_verification')
+    .filter((p) => p.status === 'pending_verification' || p.status === 'clarification_requested')
     .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
   const outstandingInvoices = Math.max(0, invoicedTotal - verifiedPaidTotal);
@@ -176,6 +177,7 @@ export function computeMobilisationView(
   if (extended.governance) {
     return extended.governance;
   }
+
   const hasAcceptedQuote = bundle.quotations.some((q) => q.status === 'accepted');
   const corp = isCommercialDeliveryModel(bundle.project.project_delivery_model);
   const rate = corp ? 0.5 : 0.6;
@@ -186,24 +188,36 @@ export function computeMobilisationView(
           0) * rate
       )
     : null;
-  const verifiedPaid = extended.payments
-    .filter((p) => p.status === 'verified')
-    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-  const hasActivity =
-    bundle.progressUpdates.length > 0 || bundle.areaCompletions.length > 0;
-  const status: ProjectGovernanceState['mobilisation_status'] = hasActivity
-    ? 'approved'
+
+  const status: ProjectGovernanceState['mobilisation_status'] = extended.governanceError
+    ? 'unknown'
     : hasAcceptedQuote
-      ? requiredAmount !== null && verifiedPaid >= requiredAmount && requiredAmount > 0
-        ? 'approved'
-        : 'awaiting_mobilisation'
+      ? 'awaiting_mobilisation'
       : 'awaiting_agreement';
+
+  const outstandingConditions: string[] = [];
+  if (extended.governanceError) {
+    outstandingConditions.push(
+      'Unable to verify server mobilisation governance record — status requires verification.'
+    );
+  } else {
+    if (!hasAcceptedQuote) {
+      outstandingConditions.push('Quotation or contract agreement awaits formal acceptance.');
+    }
+    outstandingConditions.push(
+      'Mobilisation requires verified Accounts payment clearance and Management approval.'
+    );
+  }
 
   return {
     project_id: bundle.project.id,
     mobilisation_status: status,
     mobilisation_deposit_rate: rate,
     mobilisation_required_amount: requiredAmount,
+    eligible_for_approval: false,
+    outstanding_conditions: outstandingConditions,
+    has_accepted_agreement: hasAcceptedQuote,
+    governance_unverified: true,
     handover_pack_status: bundle.areaCompletions.some((a) => a.formal_handover_occurred)
       ? 'signed'
       : 'preparing',
@@ -372,18 +386,34 @@ export function buildAttentionQueue(
 
   if (cap.canViewFinancials) {
     const fin = computeProjectFinances(bundle, extended);
-    extended.invoices.forEach((inv) => {
-      const rem = fin.invoiceRemaining(inv.id, inv.amount);
-      if (rem > 0) {
+    extended.invoices
+      .filter((inv) => !inv.status || inv.status === 'issued')
+      .forEach((inv) => {
+        const rem = fin.invoiceRemaining(inv.id, inv.amount);
+        if (rem > 0) {
+          items.push({
+            id: `inv-${inv.id}`,
+            section: 'finance',
+            title: `Invoice balance: ${inv.invoice_ref} (${inv.title})`,
+            detail: `Outstanding ${formatCurrency(rem, inv.currency)}`,
+            tone: 'amber',
+          });
+        }
+      });
+    extended.payments
+      .filter((p) => p.status === 'clarification_requested' || p.status === 'rejected')
+      .forEach((p) => {
         items.push({
-          id: `inv-${inv.id}`,
+          id: `pay-${p.id}`,
           section: 'finance',
-          title: `Invoice balance: ${inv.invoice_ref} (${inv.title})`,
-          detail: `Outstanding ${formatCurrency(rem, inv.currency)}`,
-          tone: 'amber',
+          title:
+            p.status === 'clarification_requested'
+              ? `Payment clarification requested: ${p.payment_ref}`
+              : `Payment submission rejected: ${p.payment_ref}`,
+          detail: p.review_notes || 'Review Accounts feedback in Finance & Payments.',
+          tone: p.status === 'rejected' ? 'rose' : 'amber',
         });
-      }
-    });
+      });
     extended.progressClaims
       .filter((c) => c.status === 'submitted')
       .forEach((c) => {

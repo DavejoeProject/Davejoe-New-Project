@@ -835,6 +835,7 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
   const [payInvoiceId, setPayInvoiceId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payRef, setPayRef] = useState('');
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [payFiles, setPayFiles] = useState<MediaEvidenceItem[]>([]);
   const [bankInfoOpen, setBankInfoOpen] = useState(false);
   const [certModal, setCertModal] = useState<ProjectProgressClaim | null>(null);
@@ -844,13 +845,18 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
   const [certNotes, setCertNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const visibleInvoices = useMemo(
+    () => extended.invoices.filter((i) => !i.status || i.status === 'issued'),
+    [extended.invoices]
+  );
+
   const canCertifyClaims =
     cap.canApprovePayments || activeAccess?.party_role === 'quantity_surveyor';
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payInvoiceId || !bundle.project.client_id) return;
-    const inv = extended.invoices.find((i) => i.id === payInvoiceId);
+    const inv = visibleInvoices.find((i) => i.id === payInvoiceId);
     if (!inv) return;
 
     setSubmitting(true);
@@ -862,6 +868,7 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
         currency: inv.currency,
         amount: Number(payAmount),
         transferReference: payRef,
+        paymentDate: payDate || undefined,
         evidenceMedia: payFiles,
       });
       setPayInvoiceId(null);
@@ -985,6 +992,13 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
         </div>
       </div>
 
+      {extended.financialError && (
+        <div className="rounded-[12px] border border-[#e3c7c3] bg-[#fdf5f4] p-4 flex items-start gap-2.5 text-xs text-[#883e35]">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{extended.financialError}</span>
+        </div>
+      )}
+
       {/* Invoices List */}
       <section className="rounded-[16px] border border-[#e5e7dd] bg-white p-5 space-y-3">
         <div className="flex items-center justify-between border-b border-[#f0f1ea] pb-3">
@@ -992,25 +1006,39 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
           <CreditCard className="w-4 h-4 text-[#18b892]" />
         </div>
 
-        {extended.invoices.length === 0 ? (
+        {visibleInvoices.length === 0 ? (
           <p className="text-xs text-[#646b65] py-5 text-center">
             No project invoices have been issued in the ledger yet.
           </p>
         ) : (
           <div className="space-y-2.5">
-            {extended.invoices.map((inv) => {
+            {visibleInvoices.map((inv) => {
               const rem = fin.invoiceRemaining(inv.id, inv.amount);
+              const isOverdue = Boolean(
+                rem > 0 && inv.due_date && Date.now() > new Date(`${inv.due_date}T23:59:59`).getTime()
+              );
               return (
                 <div
                   key={inv.id}
                   className="rounded-[12px] border border-[#e5e7dd] bg-[#fcfcf9] p-4 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div>
+                  <div className="space-y-1 max-w-xl">
                     <p className="text-xs font-mono text-[#646b65]">
                       {inv.invoice_ref} · {inv.stage_label}
                       {inv.due_date ? ` · Due ${formatShortDate(inv.due_date)}` : ''}
+                      {inv.issued_at ? ` · Issued ${formatShortDate(inv.issued_at)}` : ''}
                     </p>
-                    <h3 className="text-sm font-bold text-[#1d231e] mt-0.5">{inv.title}</h3>
+                    <h3 className="text-sm font-bold text-[#1d231e]">{inv.title}</h3>
+                    {inv.description && (
+                      <p className="text-xs text-[#4c564f]">{inv.description}</p>
+                    )}
+                    {Array.isArray(inv.line_items) && inv.line_items.length > 0 && (
+                      <p className="text-[11px] font-mono text-[#646b65]">
+                        {inv.line_items
+                          .map((li) => `${li.description} (${formatCurrency(li.amount, inv.currency)})`)
+                          .join(' · ')}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -1023,8 +1051,8 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
                       </p>
                     </div>
                     <StatusText
-                      label={rem === 0 ? 'Paid & Verified' : 'Balance Open'}
-                      tone={rem === 0 ? 'emerald' : 'amber'}
+                      label={rem === 0 ? 'Paid & Verified' : isOverdue ? 'Overdue' : 'Balance Open'}
+                      tone={rem === 0 ? 'emerald' : isOverdue ? 'rose' : 'amber'}
                     />
                     {rem > 0 && cap.canApprovePayments && (
                       <button
@@ -1032,6 +1060,7 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
                         onClick={() => {
                           setPayInvoiceId(inv.id);
                           setPayAmount(String(rem));
+                          setPayDate(new Date().toISOString().slice(0, 10));
                         }}
                         className="px-3 py-1.5 rounded-[8px] bg-[#18b892] hover:bg-[#149f7e] text-white text-xs font-semibold cursor-pointer"
                       >
@@ -1060,48 +1089,71 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
             {extended.payments.map((pay) => (
               <div
                 key={pay.id}
-                className="rounded-[12px] border border-[#e5e7dd] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                className="rounded-[12px] border border-[#e5e7dd] p-4 space-y-2 text-xs"
               >
-                <div>
-                  <p className="font-mono text-[#646b65]">
-                    {pay.payment_ref} · Ref: {pay.transfer_reference} · Submitted{' '}
-                    {formatShortDate(pay.submitted_at)}
-                  </p>
-                  <p className="text-sm font-bold text-[#1d231e] font-mono mt-0.5">
-                    {formatCurrency(pay.amount, pay.currency)}
-                  </p>
-                  {pay.review_notes && (
-                    <p className="text-[#4c564f] mt-1">Accounts Note: {pay.review_notes}</p>
-                  )}
-                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[#646b65]">
+                      {pay.payment_ref} · Ref: {pay.transfer_reference}
+                      {pay.payment_date ? ` · Paid ${formatShortDate(pay.payment_date)}` : ''} · Submitted{' '}
+                      {formatShortDate(pay.submitted_at)}
+                    </p>
+                    <p className="text-sm font-bold text-[#1d231e] font-mono mt-0.5">
+                      {formatCurrency(pay.amount, pay.currency)}
+                    </p>
+                    {pay.review_notes && (
+                      <p
+                        className={`mt-1 px-2.5 py-1.5 rounded-[8px] border ${
+                          pay.status === 'rejected'
+                            ? 'bg-[#fdf5f4] border-[#e3c7c3] text-[#883e35]'
+                            : pay.status === 'clarification_requested'
+                              ? 'bg-[#f7efe1] border-[#e5d5ba] text-[#805b2a]'
+                              : 'bg-[#f8f8f4] border-[#e5e7dd] text-[#4c564f]'
+                        }`}
+                      >
+                        <strong>Accounts Note:</strong> {pay.review_notes}
+                      </p>
+                    )}
+                    {pay.reviewed_by_name && (
+                      <p className="text-[11px] text-[#646b65] mt-1">
+                        Reviewed by {pay.reviewed_by_name} on {formatDateTime(pay.reviewed_at)}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <StatusText
-                    label={
-                      pay.status === 'verified'
-                        ? `Verified · ${pay.receipt_no || 'Receipt Issued'}`
-                        : pay.status === 'rejected'
-                          ? 'Rejected'
-                          : 'Pending Accounts Verification'
-                    }
-                    tone={
-                      pay.status === 'verified'
-                        ? 'emerald'
-                        : pay.status === 'rejected'
-                          ? 'rose'
-                          : 'amber'
-                    }
-                  />
-                  {pay.status === 'verified' && (
-                    <button
-                      type="button"
-                      onClick={() => handleExportReceipt(pay)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] border border-[#d6d9ce] bg-white hover:bg-[#f2f3ed] font-semibold cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Receipt
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <StatusText
+                      label={
+                        pay.status === 'verified'
+                          ? `Verified · ${pay.receipt_no || 'Receipt Issued'}`
+                          : pay.status === 'rejected'
+                            ? 'Rejected'
+                            : pay.status === 'clarification_requested'
+                              ? 'Clarification Requested'
+                              : 'Pending Accounts Verification'
+                      }
+                      tone={
+                        pay.status === 'verified'
+                          ? 'emerald'
+                          : pay.status === 'rejected'
+                            ? 'rose'
+                            : 'amber'
+                      }
+                    />
+                    {pay.status === 'verified' && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportReceipt(pay)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] border border-[#d6d9ce] bg-white hover:bg-[#f2f3ed] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Receipt
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {Array.isArray(pay.evidence_media) && pay.evidence_media.length > 0 && (
+                  <EvidenceMediaGallery items={pay.evidence_media} />
+                )}
               </div>
             ))}
           </div>
@@ -1214,18 +1266,30 @@ export const PortalFinanceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
                   className="w-full h-9 px-3 rounded-[9px] border border-[#d6d9ce] font-mono"
                 />
               </div>
-              <div>
-                <label className="block font-semibold text-[#1d231e] mb-1">
-                  Bank Transfer / Teller Reference
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={payRef}
-                  onChange={(e) => setPayRef(e.target.value)}
-                  placeholder="Session ID or bank transfer reference"
-                  className="w-full h-9 px-3 rounded-[9px] border border-[#d6d9ce] font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-[#1d231e] mb-1">
+                    Bank Transfer / Teller Reference
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Session ID or transfer reference"
+                    className="w-full h-9 px-3 rounded-[9px] border border-[#d6d9ce] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#1d231e] mb-1">Payment Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full h-9 px-3 rounded-[9px] border border-[#d6d9ce]"
+                  />
+                </div>
               </div>
               <EvidenceUploader
                 projectId={bundle.project.id}

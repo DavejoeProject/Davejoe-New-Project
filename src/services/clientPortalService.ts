@@ -230,6 +230,9 @@ export interface PortalProjectSummary {
   official_contact_phone?: string | null;
   official_contact_email?: string | null;
   contract_reference?: string | null;
+  mobilisation_status?: string | null;
+  mobilisation_deposit_rate?: number | null;
+  mobilisation_required_amount?: number | null;
 }
 
 export interface ProjectWorkPackage {
@@ -824,6 +827,11 @@ function normalizeProjectSummary(raw: Record<string, any>): PortalProjectSummary
     official_contact_phone: raw.official_contact_phone ?? null,
     official_contact_email: raw.official_contact_email ?? null,
     contract_reference: raw.contract_reference ?? null,
+    mobilisation_status: raw.mobilisation_status ?? null,
+    mobilisation_deposit_rate:
+      raw.mobilisation_deposit_rate != null ? Number(raw.mobilisation_deposit_rate) : null,
+    mobilisation_required_amount:
+      raw.mobilisation_required_amount != null ? Number(raw.mobilisation_required_amount) : null,
   };
 }
 

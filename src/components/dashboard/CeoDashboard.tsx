@@ -590,6 +590,13 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       handleSelectModule('material-requests');
       return true;
     }
+    if (
+      notification.related_table === 'client_invoices' ||
+      notification.related_table === 'client_payment_submissions'
+    ) {
+      handleSelectModule('client-portal');
+      return true;
+    }
     if (mod === 'finance') {
       handleSelectModule('project-costs');
       return true;

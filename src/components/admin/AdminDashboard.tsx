@@ -413,6 +413,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
       return true;
     }
     if (
+      notification.related_table === 'client_invoices' ||
+      notification.related_table === 'client_payment_submissions' ||
       mod === 'client_portal' ||
       mod === 'approvals' ||
       mod === 'quotations' ||

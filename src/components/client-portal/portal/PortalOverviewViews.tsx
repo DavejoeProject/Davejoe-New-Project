@@ -154,8 +154,14 @@ export const PortalProjectOverviewView: React.FC<{ ctx: PortalCommonContext }> =
                   <p className="text-white/70 text-[10px] uppercase tracking-wider font-semibold">
                     Mobilisation
                   </p>
-                  <p className="font-semibold text-white capitalize">
-                    {mobilisation.mobilisation_status.replace(/_/g, ' ')}
+                  <p className="font-semibold text-white">
+                    {mobilisation.mobilisation_status === 'approved'
+                      ? 'Approved'
+                      : mobilisation.mobilisation_status === 'awaiting_mobilisation'
+                        ? 'Awaiting Mobilisation'
+                        : mobilisation.mobilisation_status === 'unknown'
+                          ? 'Verification Required'
+                          : 'Awaiting Agreement'}
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded bg-white/15 text-emerald-200 font-mono text-[11px]">
@@ -166,6 +172,16 @@ export const PortalProjectOverviewView: React.FC<{ ctx: PortalCommonContext }> =
           </div>
         </div>
       </section>
+
+      {(extended.governanceError || extended.financialError) && (
+        <div className="rounded-[12px] border border-[#e3c7c3] bg-[#fdf5f4] px-4 py-3 flex items-start gap-2.5 text-xs text-[#883e35]">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>Live Verification Notice:</strong>{' '}
+            {extended.governanceError || extended.financialError}
+          </div>
+        </div>
+      )}
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -956,7 +972,9 @@ export const PortalJourneyView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
       detail:
         mobilisation.mobilisation_status === 'approved'
           ? 'Mobilisation conditions verified and approved.'
-          : 'Contract, agreed deposit, and site access preconditions under review.',
+          : mobilisation.mobilisation_status === 'unknown'
+            ? 'Unable to verify server mobilisation record — refresh or contact Accounts.'
+            : 'Contract, agreed deposit, and site access preconditions under review.',
       done: mobilisation.mobilisation_status === 'approved',
       section: 'finance',
     },
@@ -1027,15 +1045,33 @@ export const PortalJourneyView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
             label={
               mobilisation.mobilisation_status === 'approved'
                 ? 'Approved for Site Execution'
-                : mobilisation.mobilisation_status === 'awaiting_mobilisation'
-                  ? 'Awaiting Accounts & Admin Mobilisation'
-                  : 'Awaiting Commercial Agreement'
+                : mobilisation.mobilisation_status === 'unknown'
+                  ? 'Governance Unverified'
+                  : mobilisation.mobilisation_status === 'awaiting_mobilisation'
+                    ? 'Awaiting Accounts & Management Mobilisation'
+                    : 'Awaiting Commercial Agreement'
             }
-            tone={mobilisation.mobilisation_status === 'approved' ? 'emerald' : 'amber'}
+            tone={
+              mobilisation.mobilisation_status === 'approved'
+                ? 'emerald'
+                : mobilisation.mobilisation_status === 'unknown'
+                  ? 'rose'
+                  : 'amber'
+            }
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#f0f1ea] text-xs">
+        {(extended.governanceError || mobilisation.governance_unverified) && (
+          <div className="rounded-[10px] border border-[#e5d5ba] bg-[#f7efe1] p-3 text-xs text-[#805b2a] flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              {extended.governanceError ||
+                'Server mobilisation governance record could not be confirmed. Mobilisation remains locked until verified.'}
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#f0f1ea] text-xs">
           <div>
             <p className="text-[#646b65]">Agreed Deposit Schedule</p>
             <p className="font-mono font-bold text-[#1d231e] mt-0.5">
@@ -1054,6 +1090,19 @@ export const PortalJourneyView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
             </p>
           </div>
           <div>
+            <p className="text-[#646b65]">Verified Deposit Paid</p>
+            <p className="font-mono font-bold text-[#22372a] mt-0.5">
+              {bundle.financialSummary.permitted && mobilisation.verified_paid_total != null
+                ? formatCurrency(
+                    mobilisation.verified_paid_total,
+                    bundle.financialSummary.currency
+                  )
+                : bundle.financialSummary.permitted
+                  ? formatCurrency(0, bundle.financialSummary.currency)
+                  : 'Restricted'}
+            </p>
+          </div>
+          <div>
             <p className="text-[#646b65]">Mobilisation Sign-Off</p>
             <p className="font-medium text-[#1d231e] mt-0.5">
               {mobilisation.mobilisation_approved_by_name
@@ -1062,6 +1111,19 @@ export const PortalJourneyView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx 
             </p>
           </div>
         </div>
+
+        {mobilisation.mobilisation_status !== 'approved' &&
+          Array.isArray(mobilisation.outstanding_conditions) &&
+          mobilisation.outstanding_conditions.length > 0 && (
+            <div className="rounded-[10px] border border-[#e5e7dd] bg-[#fcfcf9] p-3 text-xs space-y-1">
+              <p className="font-semibold text-[#1d231e]">Outstanding Mobilisation Conditions</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[#4c564f]">
+                {mobilisation.outstanding_conditions.map((cond, idx) => (
+                  <li key={idx}>{cond}</li>
+                ))}
+              </ul>
+            </div>
+          )}
       </section>
 
       {/* 8-Step Grid */}

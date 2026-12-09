@@ -31,25 +31,35 @@ import { AssignedProjectsSection } from '../projects/AssignedProjectsSection';
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
+import { ClientFinancialManagementModule } from './ClientFinancialManagementModule';
 
 export const AccountsDashboard: React.FC = () => {
   const { user, profile, logout, hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
   const canViewFinance = hasAnyPermission(['accounts.view', 'finance.view', 'accounts.transact', 'finance.create']);
+  const canViewClientFinancials = hasAnyPermission([
+    'accounts.view',
+    'finance.view',
+    'accounts.transact',
+    'finance.create',
+    'accounts.approve',
+    'finance.approve',
+  ]);
   const canViewCommitments = hasAnyPermission(['procurement.view', 'accounts.view', 'finance.view']);
   const canViewAttendance = hasAnyPermission(['attendance.view', 'accounts.view', 'finance.view']);
   const [financialSummary, setFinancialSummary] = useState<FinancialControlExecutiveSummary | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'assigned-projects' | 'projects' | 'budget' | 'commitments' | 'remnants' | 'attendance'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'client-financials' | 'assigned-projects' | 'projects' | 'budget' | 'commitments' | 'remnants' | 'attendance'>('overview');
 
   useEffect(() => {
     if (
       ((activeTab === 'projects' || activeTab === 'budget') && !canViewFinance) ||
+      (activeTab === 'client-financials' && !canViewClientFinancials) ||
       (activeTab === 'commitments' && !canViewCommitments) ||
       (activeTab === 'attendance' && !canViewAttendance)
     ) {
       setActiveTab('overview');
     }
-  }, [activeTab, canViewFinance, canViewCommitments, canViewAttendance]);
+  }, [activeTab, canViewFinance, canViewClientFinancials, canViewCommitments, canViewAttendance]);
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
 
@@ -124,6 +134,17 @@ export const AccountsDashboard: React.FC = () => {
           <NotificationBell
             onNavigateNotification={(notification: AppNotification) => {
               const mod = notification.source_module;
+              if (
+                notification.related_table === 'client_invoices' ||
+                notification.related_table === 'client_payment_submissions' ||
+                mod === 'client_portal' ||
+                mod === 'quotations'
+              ) {
+                if (canViewClientFinancials) {
+                  setActiveTab('client-financials');
+                  return true;
+                }
+              }
               if (mod === 'finance' || mod === 'procurement') setActiveTab('commitments');
               else if (mod === 'projects') setActiveTab('assigned-projects');
               else if (mod === 'overtime') setActiveTab('attendance');
@@ -203,6 +224,18 @@ export const AccountsDashboard: React.FC = () => {
             <span>My Assigned Projects</span>
             <MenuAlertBadge count={getModuleUnreadCount(['projects'])} active={activeTab === 'assigned-projects'} />
           </button>
+          {canViewClientFinancials && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('client-financials')}
+              className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'client-financials' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <span>Client Invoices &amp; Payments</span>
+              <MenuAlertBadge count={getModuleUnreadCount(['finance', 'client_portal', 'quotations'])} active={activeTab === 'client-financials'} />
+            </button>
+          )}
           {canViewFinance && (
             <>
               <button
@@ -390,6 +423,11 @@ export const AccountsDashboard: React.FC = () => {
             subtitle="Projects assigned to you — review full project details, client contacts, BOQ schedules, and clock in on start date."
             onClockInSuccess={handleRefresh}
           />
+        )}
+
+        {/* TAB: CLIENT INVOICES, PAYMENT VERIFICATION & MOBILISATION */}
+        {activeTab === 'client-financials' && canViewClientFinancials && (
+          <ClientFinancialManagementModule onDataChanged={fetchData} />
         )}
 
         {/* TAB 2 & 3: FINANCIAL CONTROL MODULE EMBED */}
