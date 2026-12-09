@@ -1,9 +1,11 @@
 // Automated system validation for Davejoe Management Tool
-import { normalizeRoleKey, StandardRoleKey } from '../src/services/authService';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getRouteForRole, normalizeRoleKey, StandardRoleKey } from '../src/services/authService';
 
 console.log('=== DAVEJOE OPERATIONAL SYSTEM VALIDATION ===\n');
 
-// 1. Role Normalization and Discovery Test across all 9 roles
+// 1. Role Normalization and Discovery Test across all 10 roles
 const expectedRoles: { slug: string; standardKey: StandardRoleKey; workspaceRoute: string }[] = [
   { slug: 'management', standardKey: 'management', workspaceRoute: '/management' },
   { slug: 'executive_director', standardKey: 'executive_director', workspaceRoute: '/executive' },
@@ -14,22 +16,26 @@ const expectedRoles: { slug: string; standardKey: StandardRoleKey; workspaceRout
   { slug: 'accounts', standardKey: 'accounts', workspaceRoute: '/accounts' },
   { slug: 'artisan', standardKey: 'artisan', workspaceRoute: '/artisan' },
   { slug: 'social_media_manager', standardKey: 'social_media_manager', workspaceRoute: '/social-media' },
+  { slug: 'client_partner', standardKey: 'client_partner', workspaceRoute: '/client-portal/dashboard' },
 ];
 
-console.log('1. Testing Role Normalization across all 9 distinct business roles:');
+console.log('1. Testing Role Normalization & Routing across all 10 distinct business roles:');
 let allRolesPassed = true;
 for (const r of expectedRoles) {
   const normalized = normalizeRoleKey(r.slug);
-  const passed = normalized === r.standardKey;
+  const route = getRouteForRole(r.standardKey);
+  const passed = normalized === r.standardKey && route === r.workspaceRoute;
   if (!passed) allRolesPassed = false;
-  console.log(`  - Role [${r.slug}] -> Normalized: [${normalized}] (Target: [${r.standardKey}]) - ${passed ? 'PASS' : 'FAIL'}`);
+  console.log(
+    `  - Role [${r.slug}] -> Normalized: [${normalized}], Route: [${route}] (Target: [${r.standardKey}] -> [${r.workspaceRoute}]) - ${passed ? 'PASS' : 'FAIL'}`
+  );
 }
 
 if (!allRolesPassed) {
-  console.error('FAILED: One or more role keys failed normalization.');
+  console.error('FAILED: One or more role keys failed normalization or routing.');
   process.exit(1);
 }
-console.log('Role Normalization: ALL 9 ROLES PASS.\n');
+console.log('Role Normalization & Routing: ALL 10 ROLES PASS.\n');
 
 // 2. Status Enforcement Logic Check
 console.log('2. Testing Account Status Authorization Enforcement:');
@@ -73,6 +79,7 @@ function simulateAccess(roles: string[], pathname: string, status: string = 'act
   if (pathname.startsWith('/accounts')) return roles.includes('accounts');
   if (pathname.startsWith('/artisan')) return roles.includes('artisan') || roles.includes('supervisor');
   if (pathname.startsWith('/social-media')) return roles.includes('social_media_manager');
+  if (pathname.startsWith('/client-portal')) return roles.includes('client_partner');
   return false;
 }
 
@@ -83,7 +90,7 @@ const accessMatrix = [
   { userRoles: ['management'], path: '/procurement', expected: true, desc: 'Management on Procurement' },
   { userRoles: ['management'], path: '/accounts', expected: true, desc: 'Management on Accounts' },
   { userRoles: ['management'], path: '/social-media', expected: true, desc: 'Management on Social Media' },
-  
+
   { userRoles: ['executive_director'], path: '/management', expected: true, desc: 'Executive Director on Management workspace' },
   { userRoles: ['executive_director'], path: '/executive', expected: true, desc: 'Executive Director on Executive workspace' },
   { userRoles: ['executive_director'], path: '/technical', expected: true, desc: 'Executive Director on Technical inspection' },
@@ -97,6 +104,9 @@ const accessMatrix = [
 
   { userRoles: ['artisan'], path: '/artisan', expected: true, desc: 'Artisan user on Artisan workspace' },
   { userRoles: ['artisan'], path: '/supervisor', expected: false, desc: 'Artisan user blocked from Supervisor' },
+
+  { userRoles: ['client_partner'], path: '/client-portal/dashboard', expected: true, desc: 'Client Partner on Client Portal' },
+  { userRoles: ['client_partner'], path: '/admin', expected: false, desc: 'Client Partner blocked from Admin' },
 
   { userRoles: ['management'], path: '/management', status: 'suspended', expected: false, desc: 'Suspended Management blocked' },
   { userRoles: ['supervisor'], path: '/supervisor', status: 'pending', expected: false, desc: 'Pending Supervisor blocked' },
@@ -115,4 +125,107 @@ if (!allAccessPassed) {
   console.error('FAILED: Access matrix mismatch.');
   process.exit(1);
 }
+
+// 4. Static Security & RBAC Parity Verification
+console.log('\n4. Testing Staff Auth Remediation & RBAC Enforcement Invariants:');
+
+const rootDir = process.cwd();
+const migrationPath = path.join(
+  rootDir,
+  'supabase/migrations/20261209000001_fix_staff_auth_token_columns_and_rbac_parity.sql'
+);
+const edgeFnPath = path.join(rootDir, 'supabase/functions/admin-manage-user/index.ts');
+const authServicePath = path.join(rootDir, 'src/services/authService.ts');
+const authContextPath = path.join(rootDir, 'src/context/AuthContext.tsx');
+const rolesViewPath = path.join(rootDir, 'src/components/admin/RolesPermissionsView.tsx');
+
+const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+const edgeFnTs = fs.readFileSync(edgeFnPath, 'utf8');
+const authServiceTs = fs.readFileSync(authServicePath, 'utf8');
+const authContextTs = fs.readFileSync(authContextPath, 'utf8');
+const rolesViewTs = fs.readFileSync(rolesViewPath, 'utf8');
+
+const tokenColumns = [
+  'confirmation_token',
+  'recovery_token',
+  'email_change_token_new',
+  'email_change',
+  'email_change_token_current',
+  'phone_change',
+  'phone_change_token',
+  'reauthentication_token',
+];
+
+const migrationExecutableSql = migrationSql
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .split('\n')
+  .filter((line) => !line.trim().startsWith('--'))
+  .join('\n');
+
+const checks: { name: string; pass: boolean }[] = [
+  ...tokenColumns.map((col) => ({
+    name: `Migration normalizes GoTrue NULL column [${col}]`,
+    pass: migrationExecutableSql.includes(col),
+  })),
+  {
+    name: 'Migration contains zero direct SQL INSERT into auth.users or auth.identities',
+    pass: !/INSERT\s+INTO\s+auth\.(users|identities)/i.test(migrationExecutableSql),
+  },
+  {
+    name: 'Migration contains zero SQL password writes (encrypted_password / crypt)',
+    pass: !/(encrypted_password\s*=|crypt\s*\()/i.test(migrationExecutableSql),
+  },
+  {
+    name: 'Migration drops overly permissive role_permissions_mutate_policy',
+    pass: migrationExecutableSql.includes('DROP POLICY IF EXISTS "role_permissions_mutate_policy"'),
+  },
+  {
+    name: 'Migration includes auth_has_permission_code parity & realtime publication',
+    pass:
+      migrationExecutableSql.includes('CREATE OR REPLACE FUNCTION public.auth_has_permission_code') &&
+      migrationExecutableSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I') &&
+      migrationExecutableSql.includes("'role_permissions'"),
+  },
+  {
+    name: 'Edge Function supports create_client_partner via Auth Admin API and assign/remove_role_permission',
+    pass:
+      edgeFnTs.includes('action === "create_client_partner"') &&
+      edgeFnTs.includes('admin_link_client_partner_records') &&
+      edgeFnTs.includes('action === "assign_role_permission"') &&
+      edgeFnTs.includes('action === "remove_role_permission"'),
+  },
+  {
+    name: 'AuthService removes hardcoded admin wildcard bypass (leadership only)',
+    pass:
+      !/isFullLeadershipOrAdmin[\s\S]*?'admin'/.test(authServiceTs) &&
+      authServiceTs.includes("primaryRoleKey === 'management'") &&
+      authServiceTs.includes("primaryRoleKey === 'executive_director'"),
+  },
+  {
+    name: 'AuthContext subscribes live to role_permissions changes and removes admin wildcard',
+    pass:
+      authContextTs.includes('rbac-live-sync-') &&
+      authContextTs.includes("table: 'role_permissions'") &&
+      !/hasRole\('admin'\)\s*\)\s*return true/.test(authContextTs),
+  },
+  {
+    name: 'RolesPermissionsView enforces management/executive_director and refreshes persisted state',
+    pass:
+      rolesViewTs.includes('refreshProfile') &&
+      rolesViewTs.includes('isPermissionAssigned') &&
+      !rolesViewTs.includes("currentRoleKey === 'admin'"),
+  },
+];
+
+let allStaticPassed = true;
+for (const c of checks) {
+  if (!c.pass) allStaticPassed = false;
+  console.log(`  - ${c.name} - ${c.pass ? 'PASS' : 'FAIL'}`);
+}
+
+if (!allStaticPassed) {
+  console.error('FAILED: One or more static RBAC or auth integrity invariants failed.');
+  process.exit(1);
+}
+
 console.log('\n=== ALL SYSTEM AUTOMATED CHECKS COMPLETED: PASS ===');

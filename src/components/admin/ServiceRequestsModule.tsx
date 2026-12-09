@@ -43,9 +43,9 @@ interface ServiceRequestsModuleProps {
 export const ServiceRequestsModule: React.FC<ServiceRequestsModuleProps> = ({
   onBackToDashboard,
 }) => {
-  const { user, profile, currentRoleKey } = useAuth();
+  const { user, profile, currentRoleKey, hasAnyPermission } = useAuth();
   const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
-  const isAdmin = currentRoleKey === 'admin' || isLeadership;
+  const isAdmin = isLeadership || hasAnyPermission(['projects.create', 'projects.update']);
 
   const [requests, setRequests] = useState<ServiceRequestRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);

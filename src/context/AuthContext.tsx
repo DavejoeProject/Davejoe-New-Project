@@ -144,7 +144,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const userPermissions = await AuthService.getUserPermissions(
         authUser.id,
-        isManagement || hasExecutiveDirector || isAdmin
+        isManagement || hasExecutiveDirector
       );
       setPermissions(userPermissions);
 
@@ -253,6 +253,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [loadUserData]);
 
+  // Live RBAC cache synchronization when role_permissions or user_roles change in Postgres
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`rbac-live-sync-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'role_permissions' },
+        () => {
+          loadUserData(user);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_roles', filter: `user_id=eq.${user.id}` },
+        () => {
+          loadUserData(user);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user, loadUserData]);
+
   const refreshProfile = useCallback(async () => {
     if (user) {
       await loadUserData(user);
@@ -306,14 +333,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = useCallback(
     (permission: string): boolean => {
-      // Management / CEO, Executive Director, and Admin hold full governance/operational permission parity.
+      // Only Management / CEO and Executive Director hold full governance/operational wildcard parity.
       if (
         currentRoleKey === 'management' ||
         currentRoleKey === 'executive_director' ||
-        currentRoleKey === 'admin' ||
         hasRole('management') ||
         hasRole('executive_director') ||
-        hasRole('admin') ||
         permissions.includes('*')
       ) {
         return true;
@@ -330,10 +355,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (
         currentRoleKey === 'management' ||
         currentRoleKey === 'executive_director' ||
-        currentRoleKey === 'admin' ||
         hasRole('management') ||
         hasRole('executive_director') ||
-        hasRole('admin') ||
         permissions.includes('*')
       ) {
         return true;
@@ -348,10 +371,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (
         currentRoleKey === 'management' ||
         currentRoleKey === 'executive_director' ||
-        currentRoleKey === 'admin' ||
         hasRole('management') ||
         hasRole('executive_director') ||
-        hasRole('admin') ||
         permissions.includes('*')
       ) {
         return true;

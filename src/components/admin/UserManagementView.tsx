@@ -43,11 +43,13 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
   allRoles,
   onStatsRefresh,
 }) => {
-  const { user, currentRoleKey } = useAuth();
+  const { user, currentRoleKey, hasAnyPermission, hasPermission } = useAuth();
   const isAuthorizedLeadership =
     currentRoleKey === 'management' || currentRoleKey === 'executive_director';
   const isAuthorizedUser =
-    isAuthorizedLeadership || currentRoleKey === 'admin';
+    isAuthorizedLeadership || hasAnyPermission(['users.view', 'users.manage']);
+  const canManageUsers = isAuthorizedLeadership || hasPermission('users.manage');
+  const canAssignRoles = isAuthorizedLeadership || hasAnyPermission(['roles.manage', 'users.manage']);
 
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -269,27 +271,31 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setCreateUserModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-sm font-bold transition-all shadow-xs cursor-pointer whitespace-nowrap"
-          >
-            <UserPlus className="w-4 h-4 shrink-0" />
-            <span>Create User Account</span>
-          </button>
+          {canManageUsers && (
+            <button
+              type="button"
+              onClick={() => setCreateUserModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-sm font-bold transition-all shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              <UserPlus className="w-4 h-4 shrink-0" />
+              <span>Create User Account</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setAssignRoleModalOpen(true);
-              setAssignError(null);
-              setAssignSuccess(null);
-            }}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
-          >
-            <UserCheck className="w-4 h-4 text-[#18b892] shrink-0" />
-            <span>Assign Role</span>
-          </button>
+          {canAssignRoles && (
+            <button
+              type="button"
+              onClick={() => {
+                setAssignRoleModalOpen(true);
+                setAssignError(null);
+                setAssignSuccess(null);
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+            >
+              <UserCheck className="w-4 h-4 text-[#18b892] shrink-0" />
+              <span>Assign Role</span>
+            </button>
+          )}
 
           <button
             type="button"

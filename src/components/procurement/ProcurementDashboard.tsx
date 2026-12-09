@@ -33,8 +33,10 @@ import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
 
 export const ProcurementDashboard: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
+  const canCreatePO = hasAnyPermission(['procurement.order', 'procurement.approve']);
+  const canRecordDelivery = hasAnyPermission(['materials.receive', 'procurement.order']);
   const [activeTab, setActiveTab] = useState<'orders' | 'requests' | 'deliveries' | 'suppliers' | 'projects' | 'remnants' | 'tools'>('orders');
 
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
@@ -189,22 +191,26 @@ export const ProcurementDashboard: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setCreatePoOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Purchase Order</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRecordDeliveryOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Truck className="w-4 h-4 text-[#18b892]" />
-              <span>Record Delivery</span>
-            </button>
+            {canCreatePO && (
+              <button
+                type="button"
+                onClick={() => setCreatePoOpen(true)}
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Purchase Order</span>
+              </button>
+            )}
+            {canRecordDelivery && (
+              <button
+                type="button"
+                onClick={() => setRecordDeliveryOpen(true)}
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Truck className="w-4 h-4 text-[#18b892]" />
+                <span>Record Delivery</span>
+              </button>
+            )}
           </div>
         </div>
 

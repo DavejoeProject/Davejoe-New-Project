@@ -626,11 +626,13 @@ export class AuthService {
           if (rolePerms) {
             for (const rp of rolePerms) {
               const p = rp.permissions as unknown as { name?: string | null; code?: string | null };
-              if (p?.name) {
-                permissions.add(p.name);
+              const cleanName = typeof p?.name === 'string' ? p.name.trim() : '';
+              const cleanCode = typeof p?.code === 'string' ? p.code.trim() : '';
+              if (cleanName) {
+                permissions.add(cleanName);
               }
-              if (p?.code) {
-                permissions.add(p.code);
+              if (cleanCode) {
+                permissions.add(cleanCode);
               }
             }
           }
@@ -885,12 +887,22 @@ const activeRoles: StandardRoleKey[] = [
     console.log('[Auth] Selected login role:', selectedRole || '(none)');
     console.log('[Auth] Final redirect:', redirectRoute);
 
-    // 6. Fetch granular permissions (Executive Director has full operational & governance parity with Management / CEO)
-    const isFullLeadershipOrAdmin =
+    // 6. Fetch granular permissions (Only Management / CEO and Executive Director hold full leadership wildcard parity)
+    const isLeadershipParity =
       primaryRoleKey === 'management' ||
-      primaryRoleKey === 'executive_director' ||
-      primaryRoleKey === 'admin';
-    const permissions = await this.getUserPermissions(user.id, isFullLeadershipOrAdmin);
+      primaryRoleKey === 'executive_director';
+    const permissions = await this.getUserPermissions(user.id, isLeadershipParity);
+
+    // Safe non-sensitive diagnostic summary (no secrets, tokens, or passwords)
+    console.info('[Auth] Login RBAC & session summary:', {
+      userId: user.id,
+      status: profile.status,
+      primaryRoleKey,
+      assignedSlugs,
+      permissionCount: permissions.length,
+      leadershipParity: isLeadershipParity,
+      redirectRoute,
+    });
 
     // 7. Audit successful sign-in
     await AuditLogger.log({

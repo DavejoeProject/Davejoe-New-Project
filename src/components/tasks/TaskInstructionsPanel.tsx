@@ -35,7 +35,7 @@ export const TaskInstructionsPanel: React.FC<TaskInstructionsPanelProps> = ({
   projectId,
   className = '',
 }) => {
-  const { user, hasRole, currentRoleKey } = useAuth();
+  const { user, hasRole, hasAnyPermission } = useAuth();
   const [tasks, setTasks] = useState<TaskInstructionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,12 +75,13 @@ export const TaskInstructionsPanel: React.FC<TaskInstructionsPanelProps> = ({
   const canCreateOrReview =
     hasRole('management') ||
     hasRole('executive_director') ||
-    hasRole('admin') ||
-    hasRole('technical') ||
-    hasRole('supervisor') ||
-    currentRoleKey === 'admin' ||
-    currentRoleKey === 'supervisor' ||
-    currentRoleKey === 'technical';
+    hasAnyPermission([
+      'projects.create',
+      'projects.update',
+      'inspection.create',
+      'qc.inspect',
+      'evidence.upload',
+    ]);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);

@@ -24,12 +24,18 @@ import {
 } from '../../services/rehabGlobalService';
 import { formatNaira } from '../../services/dashboardService';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../hooks/useAuth';
 
 interface RehabGlobalModuleProps {
   onBackToDashboard: () => void;
 }
 
 export const RehabGlobalModule: React.FC<RehabGlobalModuleProps> = ({ onBackToDashboard }) => {
+  const { hasAnyPermission } = useAuth();
+  const canViewRehab = hasAnyPermission(['rehab.view', 'rehab.manage', 'rehab.production', 'rehab.sales']);
+  const canRecordProduction = hasAnyPermission(['rehab.production', 'rehab.manage']);
+  const canIssueOrSell = hasAnyPermission(['rehab.sales', 'rehab.manage', 'rehab.production']);
+
   const [activeTab, setActiveTab] = useState<'inventory' | 'production' | 'movements'>('inventory');
   const [products, setProducts] = useState<RehabPaintProduct[]>([]);
   const [productionRuns, setProductionRuns] = useState<RehabProductionRun[]>([]);
@@ -178,29 +184,33 @@ export const RehabGlobalModule: React.FC<RehabGlobalModuleProps> = ({ onBackToDa
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setProdModalOpen(true);
-              setFormError(null);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Production Run</span>
-          </button>
+          {canRecordProduction && (
+            <button
+              type="button"
+              onClick={() => {
+                setProdModalOpen(true);
+                setFormError(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Production Run</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setTransferModalOpen(true);
-              setFormError(null);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5 text-[#18b892]" />
-            <span>Issue Stock / Transfer</span>
-          </button>
+          {canIssueOrSell && (
+            <button
+              type="button"
+              onClick={() => {
+                setTransferModalOpen(true);
+                setFormError(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5 text-[#18b892]" />
+              <span>Issue Stock / Transfer</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -213,6 +223,12 @@ export const RehabGlobalModule: React.FC<RehabGlobalModuleProps> = ({ onBackToDa
           </button>
         </div>
       </div>
+
+      {!canViewRehab && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          Rehab Global view/action permissions (`rehab.view`, `rehab.production`, `rehab.sales`, or `rehab.manage`) are not assigned to your active role.
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -396,14 +412,16 @@ export const RehabGlobalModule: React.FC<RehabGlobalModuleProps> = ({ onBackToDa
             <div className="py-12 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl space-y-2">
               <Layers className="w-8 h-8 text-slate-300 mx-auto" />
               <p>No production batches recorded yet in the database.</p>
-              <button
-                type="button"
-                onClick={() => setProdModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#18b892] text-white rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Record First Batch</span>
-              </button>
+              {canRecordProduction && (
+                <button
+                  type="button"
+                  onClick={() => setProdModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#18b892] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Record First Batch</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">

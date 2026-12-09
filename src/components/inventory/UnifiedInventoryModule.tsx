@@ -54,14 +54,24 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
   onBackToDashboard,
   initialTab = 'overview',
 }) => {
-  const { user, profile, currentRoleKey, hasPermission } = useAuth();
+  const { user, profile, currentRoleKey, hasAnyPermission } = useAuth();
   const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
-  const isAdmin = currentRoleKey === 'admin' || isLeadership;
+  const canManageInventory = isLeadership || hasAnyPermission(['rehab.manage', 'materials.issue', 'materials.receive', 'materials.approve', 'procurement.order']);
+  const canRecordSale = isLeadership || hasAnyPermission(['rehab.sales', 'rehab.manage', 'accounts.transact', 'finance.create']);
+  const canIssueInventory = isLeadership || hasAnyPermission(['materials.issue', 'materials.approve', 'rehab.manage']);
+  const canViewRehabTab = isLeadership || hasAnyPermission(['rehab.view', 'rehab.manage', 'rehab.production', 'rehab.sales']);
+  const canTransferRehab = isLeadership || hasAnyPermission(['rehab.manage', 'rehab.sales', 'rehab.production']);
 
   // Active Sub-Tab
   const [activeTab, setActiveTab] = useState<'overview' | 'items' | 'sales' | 'issuances' | 'enquiries' | 'partners' | 'rehab'>(
     initialTab
   );
+
+  useEffect(() => {
+    if (activeTab === 'rehab' && !canViewRehabTab) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, canViewRehabTab]);
 
   // Data states
   const [items, setItems] = useState<UnifiedInventoryItem[]>([]);
@@ -196,35 +206,37 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
             <span>{isRefreshing ? 'Refreshing...' : 'Sync Stock'}</span>
           </button>
 
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => setIsSaleModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                <span>+ Record Sale</span>
-              </button>
+          {canRecordSale && (
+            <button
+              type="button"
+              onClick={() => setIsSaleModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>+ Record Sale</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                onClick={() => setIsIssuanceModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>+ Issue Stock</span>
-              </button>
+          {canIssueInventory && (
+            <button
+              type="button"
+              onClick={() => setIsIssuanceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>+ Issue Stock</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                onClick={() => setIsAddItemOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>+ Add Item</span>
-              </button>
-            </>
+          {canManageInventory && (
+            <button
+              type="button"
+              onClick={() => setIsAddItemOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>+ Add Item</span>
+            </button>
           )}
         </div>
       </div>
@@ -238,7 +250,9 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
           { key: 'issuances', label: `Issuances & Accountability (${issuances.length})`, icon: Send },
           { key: 'enquiries', label: `Customer Enquiries (${enquiries.length})`, icon: FileQuestion },
           { key: 'partners', label: `Partner & Consignment (${metrics.partnerSuppliedCount})`, icon: Building2 },
-          { key: 'rehab', label: `Rehab Global Paints (${rehabProducts.length})`, icon: Sparkles },
+          ...(canViewRehabTab
+            ? [{ key: 'rehab', label: `Rehab Global Paints (${rehabProducts.length})`, icon: Sparkles }]
+            : []),
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.key;
@@ -559,31 +573,31 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
                           </td>
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              {isAdmin && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedItemForAction(item);
-                                      setIsSaleModalOpen(true);
-                                    }}
-                                    className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
-                                    title="Sell this item"
-                                  >
-                                    Sell
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedItemForAction(item);
-                                      setIsIssuanceModalOpen(true);
-                                    }}
-                                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
-                                    title="Issue to site / artisan"
-                                  >
-                                    Issue
-                                  </button>
-                                </>
+                              {canRecordSale && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedItemForAction(item);
+                                    setIsSaleModalOpen(true);
+                                  }}
+                                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                                  title="Sell this item"
+                                >
+                                  Sell
+                                </button>
+                              )}
+                              {canIssueInventory && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedItemForAction(item);
+                                    setIsIssuanceModalOpen(true);
+                                  }}
+                                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                                  title="Issue to site / artisan"
+                                >
+                                  Issue
+                                </button>
                               )}
                             </div>
                           </td>
@@ -610,7 +624,7 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
                 Tracked sales of paints, diffusers, vases, tools, and decorative finishing items.
               </p>
             </div>
-            {isAdmin && (
+            {canRecordSale && (
               <button
                 type="button"
                 onClick={() => setIsSaleModalOpen(true)}
@@ -675,7 +689,7 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
                 Full accountability: Who collected what, quantity, project assignment, authorization, and returns.
               </p>
             </div>
-            {isAdmin && (
+            {canIssueInventory && (
               <button
                 type="button"
                 onClick={() => setIsIssuanceModalOpen(true)}
@@ -863,7 +877,7 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
       {/* ========================================================================= */}
       {/* 7. REHAB GLOBAL PAINTS INTEGRATION                                        */}
       {/* ========================================================================= */}
-      {activeTab === 'rehab' && (
+      {activeTab === 'rehab' && canViewRehabTab && (
         <div className="space-y-6">
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -875,7 +889,7 @@ export const UnifiedInventoryModule: React.FC<UnifiedInventoryModuleProps> = ({
                 Factory batches, finished paint inventory, and internal transfers to Davejoe Interiors sites.
               </p>
             </div>
-            {isAdmin && (
+            {canTransferRehab && (
               <button
                 type="button"
                 onClick={() => setIsTransferModalOpen(true)}

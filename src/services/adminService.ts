@@ -6,6 +6,7 @@ import { UserProfile } from './authService';
 type AdminManageUserAction =
   | 'invite_user'
   | 'create_user'
+  | 'create_client_partner'
   | 'update_profile'
   | 'update_status'
   | 'assign_role'
@@ -154,6 +155,7 @@ export interface AdminRoleItem {
 export interface AdminPermissionItem {
   id: string;
   name: string;
+  code?: string | null;
   module: string;
   description: string | null;
   created_at: string;
@@ -195,6 +197,7 @@ export interface StaffAuthDiagnosticItem {
   email_confirmed: boolean;
   is_banned_in_auth: boolean;
   has_profile: boolean;
+  has_token_schema_risk?: boolean;
   issue_code: string;
 }
 
@@ -209,6 +212,7 @@ export interface SingleUserAuthDiagnosis {
   has_profile: boolean;
   profile_status: string | null;
   assigned_roles: string[];
+  has_token_schema_risk?: boolean;
   needs_identity_recovery?: boolean;
   needs_reprovisioning?: boolean;
   repaired?: boolean;
@@ -1186,19 +1190,22 @@ export class AdminService {
     try {
       const { data, error } = await supabase
         .from('role_permissions')
-        .select('permission_id, permissions(name)')
+        .select('permission_id, permissions(name, code)')
         .eq('role_id', roleId);
 
       if (error) throw error;
       if (!data) return [];
 
-      const perms: string[] = [];
+      const perms = new Set<string>();
       for (const item of data as any[]) {
         if (item.permissions?.name) {
-          perms.push(item.permissions.name);
+          perms.add(String(item.permissions.name));
+        }
+        if (item.permissions?.code) {
+          perms.add(String(item.permissions.code));
         }
       }
-      return perms;
+      return Array.from(perms);
     } catch (err) {
       console.error('[AdminService] Error loading role permissions:', err);
       throw err;
@@ -1248,48 +1255,66 @@ export class AdminService {
     if (!isSupabaseConfigured) return;
 
     try {
-      // 1. Direct database insert via RLS (role_permissions_mutate_policy)
-      const { data: existing, error: checkError } = await supabase
-        .from('role_permissions')
-        .select('role_id, permission_id')
-        .eq('role_id', roleId)
-        .eq('permission_id', permissionId)
-        .maybeSingle();
-
-      if (checkError) {
-        console.error('[AdminService] Direct role_permissions check error:', checkError);
-        throw checkError;
-      }
-
-      if (!existing) {
-        const { error: insertError } = await supabase
-          .from('role_permissions')
-          .insert({
-            role_id: roleId,
-            permission_id: permissionId,
-          });
-
-        if (insertError) {
-          console.error('[AdminService] Direct role_permissions insert error:', insertError);
-          throw new Error(insertError.message || 'Failed to assign role permission.');
-        }
-      }
-
+      let handledViaEdge = false;
       try {
-        await AuditLogger.log({
-          action: 'admin.role_permission_assigned',
-          module: 'administration',
-          tableName: 'role_permissions',
-          recordId: `${roleId}_${permissionId}`,
-          newValues: {
-            role_id: roleId,
-            permission_id: permissionId,
-            role_slug: roleSlug,
-            permission_name: permissionName,
-          },
+        await callAdminManageUser('assign_role_permission', {
+          role_id: roleId,
+          permission_id: permissionId,
+          role_slug: roleSlug,
+          permission_name: permissionName,
         });
-      } catch (auditErr) {
-        console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
+        handledViaEdge = true;
+      } catch (edgeErr: any) {
+        const msg = edgeErr?.message || '';
+        if (!msg.includes('Unable to reach')) {
+          throw edgeErr;
+        }
+        console.warn('[AdminService] Edge Function unavailable for assign_role_permission; falling back to RLS insert.');
+      }
+
+      if (!handledViaEdge) {
+        const { data: existing, error: checkError } = await supabase
+          .from('role_permissions')
+          .select('role_id, permission_id')
+          .eq('role_id', roleId)
+          .eq('permission_id', permissionId)
+          .maybeSingle();
+
+        if (checkError) {
+          console.error('[AdminService] Direct role_permissions check error:', checkError);
+          throw checkError;
+        }
+
+        if (!existing) {
+          const { error: insertError } = await supabase
+            .from('role_permissions')
+            .insert({
+              role_id: roleId,
+              permission_id: permissionId,
+            });
+
+          if (insertError && insertError.code !== '23505') {
+            console.error('[AdminService] Direct role_permissions insert error:', insertError);
+            throw new Error(insertError.message || 'Failed to assign role permission.');
+          }
+        }
+
+        try {
+          await AuditLogger.log({
+            action: 'admin.role_permission_assigned',
+            module: 'administration',
+            tableName: 'role_permissions',
+            recordId: `${roleId}_${permissionId}`,
+            newValues: {
+              role_id: roleId,
+              permission_id: permissionId,
+              role_slug: roleSlug,
+              permission_name: permissionName,
+            },
+          });
+        } catch (auditErr) {
+          console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
+        }
       }
     } catch (err) {
       console.error('[AdminService] Error assigning role permission:', err);
@@ -1308,33 +1333,51 @@ export class AdminService {
     if (!isSupabaseConfigured) return;
 
     try {
-      // 1. Direct database delete via RLS (role_permissions_mutate_policy)
-      const { error: deleteError } = await supabase
-        .from('role_permissions')
-        .delete()
-        .eq('role_id', roleId)
-        .eq('permission_id', permissionId);
-
-      if (deleteError) {
-        console.error('[AdminService] Direct role_permissions delete error:', deleteError);
-        throw new Error(deleteError.message || 'Failed to remove role permission.');
+      let handledViaEdge = false;
+      try {
+        await callAdminManageUser('remove_role_permission', {
+          role_id: roleId,
+          permission_id: permissionId,
+          role_slug: roleSlug,
+          permission_name: permissionName,
+        });
+        handledViaEdge = true;
+      } catch (edgeErr: any) {
+        const msg = edgeErr?.message || '';
+        if (!msg.includes('Unable to reach')) {
+          throw edgeErr;
+        }
+        console.warn('[AdminService] Edge Function unavailable for remove_role_permission; falling back to RLS delete.');
       }
 
-      try {
-        await AuditLogger.log({
-          action: 'admin.role_permission_removed',
-          module: 'administration',
-          tableName: 'role_permissions',
-          recordId: `${roleId}_${permissionId}`,
-          oldValues: {
-            role_id: roleId,
-            permission_id: permissionId,
-            role_slug: roleSlug,
-            permission_name: permissionName,
-          },
-        });
-      } catch (auditErr) {
-        console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
+      if (!handledViaEdge) {
+        const { error: deleteError } = await supabase
+          .from('role_permissions')
+          .delete()
+          .eq('role_id', roleId)
+          .eq('permission_id', permissionId);
+
+        if (deleteError) {
+          console.error('[AdminService] Direct role_permissions delete error:', deleteError);
+          throw new Error(deleteError.message || 'Failed to remove role permission.');
+        }
+
+        try {
+          await AuditLogger.log({
+            action: 'admin.role_permission_removed',
+            module: 'administration',
+            tableName: 'role_permissions',
+            recordId: `${roleId}_${permissionId}`,
+            oldValues: {
+              role_id: roleId,
+              permission_id: permissionId,
+              role_slug: roleSlug,
+              permission_name: permissionName,
+            },
+          });
+        } catch (auditErr) {
+          console.warn('[AdminService] Audit log write warning (non-fatal):', auditErr);
+        }
       }
     } catch (err) {
       console.error('[AdminService] Error removing role permission:', err);

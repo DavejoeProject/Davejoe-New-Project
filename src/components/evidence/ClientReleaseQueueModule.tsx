@@ -685,7 +685,6 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                 (rel.release_status === 'released' || rel.release_status === 'corrected') &&
                 (currentRoleKey === 'management' ||
                   currentRoleKey === 'executive_director' ||
-                  currentRoleKey === 'admin' ||
                   hasPermission('evidence.release'));
 
               return (

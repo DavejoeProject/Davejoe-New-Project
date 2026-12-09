@@ -7,18 +7,12 @@ import { AssignedProjectsSection } from '../projects/AssignedProjectsSection';
 import { NotificationBell } from '../common/NotificationBell';
 
 export const SocialMediaDashboard: React.FC = () => {
-  const { user, profile, hasRole, currentRoleKey, logout } = useAuth();
+  const { user, profile, hasAnyPermission, logout } = useAuth();
 
   const displayName =
     profile?.display_name || user?.email?.split('@')[0] || 'Social Media Specialist';
 
-  const canUpload =
-    currentRoleKey === 'social_media_manager' ||
-    currentRoleKey === 'management' ||
-    currentRoleKey === 'executive_director' ||
-    hasRole('social_media_manager') ||
-    hasRole('management') ||
-    hasRole('executive_director');
+  const canUpload = hasAnyPermission(['social.manage', 'social.publish']);
 
   return (
     <div className="min-h-screen bg-[#F8FAFB] text-slate-800 font-sans selection:bg-[#18b892]/20 selection:text-[#18b892]">

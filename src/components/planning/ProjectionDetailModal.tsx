@@ -44,7 +44,7 @@ export const ProjectionDetailModal: React.FC<ProjectionDetailModalProps> = ({
   onClose,
   onUpdated,
 }) => {
-  const { user, hasRole, currentRoleKey } = useAuth();
+  const { user, hasRole, hasPermission } = useAuth();
   const [activeTab, setActiveTab] = useState<
     'overview' | 'technical' | 'boq' | 'financials' | 'contributions' | 'quotation' | 'approval' | 'convert'
   >('overview');
@@ -87,8 +87,7 @@ export const ProjectionDetailModal: React.FC<ProjectionDetailModalProps> = ({
   const canApproveOrConvert =
     hasRole('management') ||
     hasRole('executive_director') ||
-    hasRole('admin') ||
-    currentRoleKey === 'admin';
+    hasPermission('projects.approve');
 
   const isApproved = projection.status === 'approved' || projection.status === 'converted';
   const isConverted = projection.status === 'converted';

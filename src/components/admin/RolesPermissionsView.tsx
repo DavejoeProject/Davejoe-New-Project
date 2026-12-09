@@ -35,11 +35,10 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
   initialRoles,
   onStatsRefresh,
 }) => {
-  const { currentRoleKey } = useAuth();
+  const { currentRoleKey, refreshProfile } = useAuth();
   const isAuthorizedLeadership =
     currentRoleKey === 'management' ||
-    currentRoleKey === 'executive_director' ||
-    currentRoleKey === 'admin';
+    currentRoleKey === 'executive_director';
 
   const [roles, setRoles] = useState<AdminRoleItem[]>(initialRoles || []);
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
@@ -157,41 +156,42 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
 
   const selectedRole = roles.find((r) => r.id === selectedRoleId);
 
+  const isPermissionAssigned = (perm: AdminPermissionItem): boolean =>
+    assignedPermissionNames.has(perm.name) ||
+    Boolean(perm.code && assignedPermissionNames.has(perm.code));
+
   // 3. Handle Permission Toggle
   const handleTogglePermission = async (perm: AdminPermissionItem) => {
     if (!selectedRole || isModifyingPermission) return;
 
-    const isAssigned = assignedPermissionNames.has(perm.name);
+    const isAssigned = isPermissionAssigned(perm);
     setIsModifyingPermission(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
       if (isAssigned) {
-        // Remove permission
         await AdminService.removeRolePermission(
           selectedRole.id,
           perm.id,
           selectedRole.slug,
           perm.name
         );
-        const updated = new Set(assignedPermissionNames);
-        updated.delete(perm.name);
-        setAssignedPermissionNames(updated);
         setSuccessMessage(`Permission "${perm.name}" revoked from ${selectedRole.name}.`);
       } else {
-        // Assign permission
         await AdminService.assignRolePermission(
           selectedRole.id,
           perm.id,
           selectedRole.slug,
           perm.name
         );
-        const updated = new Set(assignedPermissionNames);
-        updated.add(perm.name);
-        setAssignedPermissionNames(updated);
         setSuccessMessage(`Permission "${perm.name}" assigned to ${selectedRole.name}.`);
       }
+
+      // Always verify and rehydrate persisted state from database
+      const persistedPerms = await AdminService.getRolePermissions(selectedRole.id);
+      setAssignedPermissionNames(new Set(persistedPerms));
+      await refreshProfile();
 
       setTimeout(() => setSuccessMessage(null), 3000);
       if (onStatsRefresh) onStatsRefresh();
@@ -215,6 +215,7 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
     return permsInMod.some(
       (p) =>
         p.name.toLowerCase().includes(term) ||
+        (p.code && p.code.toLowerCase().includes(term)) ||
         (p.description && p.description.toLowerCase().includes(term))
     );
   });
@@ -409,7 +410,7 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
 
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1 rounded-xl">
-                    {assignedPermissionNames.size} of {allPermissions.length} permissions
+                    {allPermissions.filter(isPermissionAssigned).length} of {allPermissions.length} permissions
                   </span>
                 </div>
               </div>
@@ -466,7 +467,7 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
               <div className="space-y-6 pt-2">
                 {filteredModules.map((mod) => {
                   const perms = permissionsByModule[mod] || [];
-                  const activeInMod = perms.filter((p) => assignedPermissionNames.has(p.name)).length;
+                  const activeInMod = perms.filter(isPermissionAssigned).length;
 
                   return (
                     <div
@@ -489,7 +490,7 @@ export const RolesPermissionsView: React.FC<RolesPermissionsViewProps> = ({
                       {/* Permissions in Module */}
                       <div className="divide-y divide-slate-100">
                         {perms.map((perm) => {
-                          const isAssigned = assignedPermissionNames.has(perm.name);
+                          const isAssigned = isPermissionAssigned(perm);
 
                           return (
                             <div

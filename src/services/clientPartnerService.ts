@@ -333,37 +333,55 @@ export class ClientPartnerService {
   }
 
   /**
-   * Provisions a new Client / Project Partner account atomically via the server-side
-   * `admin_create_client_partner` RPC (never exposes service-role keys in the browser).
+   * Provisions a new Client / Project Partner account atomically via the server-authorized
+   * `admin-manage-user` Edge Function (Supabase Auth Admin API + `admin_link_client_partner_records`).
    */
   static async createClientPartner(
     input: CreateClientPartnerInput
   ): Promise<{ data: CreateClientPartnerResult | null; error: string | null }> {
     try {
-      const { data, error } = await supabase.rpc('admin_create_client_partner', {
-        p_email: input.email.trim().toLowerCase(),
-        p_password: input.password,
-        p_full_name: input.full_name.trim(),
-        p_company_name: input.company_name?.trim() || null,
-        p_phone: input.phone?.trim() || null,
-        p_designation: input.designation?.trim() || null,
-        p_account_type: input.account_type,
-        p_party_role: input.party_role,
-        p_status: input.status,
-        p_existing_client_id: input.existing_client_id || null,
-        p_project_ids: input.project_ids || [],
-        p_authorities: input.authorities,
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (sessionErr || !accessToken) {
+        return { data: null, error: 'Your session has expired. Please sign in again.' };
+      }
+
+      const { data, error } = await supabase.functions.invoke('admin-manage-user', {
+        body: {
+          action: 'create_client_partner',
+          email: input.email.trim().toLowerCase(),
+          password: input.password,
+          full_name: input.full_name.trim(),
+          company_name: input.company_name?.trim() || null,
+          phone: input.phone?.trim() || null,
+          designation: input.designation?.trim() || null,
+          account_type: input.account_type,
+          party_role: input.party_role,
+          status: input.status,
+          existing_client_id: input.existing_client_id || null,
+          project_ids: input.project_ids || [],
+          authorities: input.authorities,
+        },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       });
 
       if (error) {
-        if (error.code === '42883' || error.message?.includes('Could not find the function')) {
-          return {
-            data: null,
-            error:
-              'Database migration 20261125000005_client_partners_separation_and_management.sql has not been applied to Supabase yet. Apply the migration to enable direct Client/Project Partner provisioning.',
-          };
+        let detailedMsg = error.message || 'Failed to provision Client/Project Partner account.';
+        if (error && typeof error === 'object' && 'context' in error && (error as any).context) {
+          try {
+            const body = await (error as any).context.json();
+            if (body?.error) detailedMsg = String(body.error);
+          } catch {
+            // keep default error message
+          }
         }
-        return { data: null, error: error.message };
+        return { data: null, error: detailedMsg };
+      }
+
+      if (data && typeof data === 'object' && 'error' in data) {
+        return { data: null, error: String((data as any).error) };
       }
 
       return { data: data as CreateClientPartnerResult, error: null };

@@ -33,10 +33,23 @@ import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
 
 export const AccountsDashboard: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
+  const canViewFinance = hasAnyPermission(['accounts.view', 'finance.view', 'accounts.transact', 'finance.create']);
+  const canViewCommitments = hasAnyPermission(['procurement.view', 'accounts.view', 'finance.view']);
+  const canViewAttendance = hasAnyPermission(['attendance.view', 'accounts.view', 'finance.view']);
   const [financialSummary, setFinancialSummary] = useState<FinancialControlExecutiveSummary | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'assigned-projects' | 'projects' | 'budget' | 'commitments' | 'remnants' | 'attendance'>('overview');
+
+  useEffect(() => {
+    if (
+      ((activeTab === 'projects' || activeTab === 'budget') && !canViewFinance) ||
+      (activeTab === 'commitments' && !canViewCommitments) ||
+      (activeTab === 'attendance' && !canViewAttendance)
+    ) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, canViewFinance, canViewCommitments, canViewAttendance]);
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
 
@@ -190,34 +203,40 @@ export const AccountsDashboard: React.FC = () => {
             <span>My Assigned Projects</span>
             <MenuAlertBadge count={getModuleUnreadCount(['projects'])} active={activeTab === 'assigned-projects'} />
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('projects')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-              activeTab === 'projects' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            Project Ledgers
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('budget')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-              activeTab === 'budget' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            Budget vs Actual
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('commitments')}
-            className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-              activeTab === 'commitments' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <span>Purchase Commitments ({purchaseOrders.length})</span>
-            <MenuAlertBadge count={getModuleUnreadCount(['finance', 'procurement'])} active={activeTab === 'commitments'} />
-          </button>
+          {canViewFinance && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('projects')}
+                className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'projects' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Project Ledgers
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('budget')}
+                className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'budget' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Budget vs Actual
+              </button>
+            </>
+          )}
+          {canViewCommitments && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('commitments')}
+              className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'commitments' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <span>Purchase Commitments ({purchaseOrders.length})</span>
+              <MenuAlertBadge count={getModuleUnreadCount(['finance', 'procurement'])} active={activeTab === 'commitments'} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('remnants')}
@@ -227,16 +246,18 @@ export const AccountsDashboard: React.FC = () => {
           >
             Remnants Reconciliation Value
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('attendance')}
-            className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-              activeTab === 'attendance' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <span>Payroll Attendance Muster</span>
-            <MenuAlertBadge count={getModuleUnreadCount(['overtime'])} active={activeTab === 'attendance'} />
-          </button>
+          {canViewAttendance && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('attendance')}
+              className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'attendance' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <span>Payroll Attendance Muster</span>
+              <MenuAlertBadge count={getModuleUnreadCount(['overtime'])} active={activeTab === 'attendance'} />
+            </button>
+          )}
         </div>
 
         {/* TAB 1: OVERVIEW */}

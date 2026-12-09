@@ -37,8 +37,13 @@ import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
 
 export const TechnicalDashboard: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, hasPermission, hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
+  const canViewInspections = hasAnyPermission(['qc.view', 'inspection.view', 'qc.inspect', 'inspection.create']);
+  const canCreateInspection = hasAnyPermission(['qc.inspect', 'inspection.create']);
+  const canVerifyEvidence = hasPermission('evidence.qc_verify');
+  const canViewEvidenceRegister = hasAnyPermission(['evidence.upload', 'evidence.qc_verify', 'evidence.release']);
+  const canReviewClientSubmissions = hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
   const [activeTab, setActiveTab] = useState<
     | 'inspections'
     | 'qc-verification'
@@ -50,6 +55,17 @@ export const TechnicalDashboard: React.FC = () => {
     | 'tools'
     | 'remnants'
   >('inspections');
+
+  useEffect(() => {
+    if (
+      (activeTab === 'inspections' && !canViewInspections) ||
+      (activeTab === 'qc-verification' && !canVerifyEvidence) ||
+      (activeTab === 'evidence-register' && !canViewEvidenceRegister) ||
+      (activeTab === 'client-submissions' && !canReviewClientSubmissions)
+    ) {
+      setActiveTab('projects');
+    }
+  }, [activeTab, canViewInspections, canVerifyEvidence, canViewEvidenceRegister, canReviewClientSubmissions]);
   const [inspections, setInspections] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -253,16 +269,16 @@ export const TechnicalDashboard: React.FC = () => {
         {/* Operational Navigation Tabs */}
         <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x flex-nowrap">
           {[
-            { key: 'inspections', label: 'Technical Inspections', icon: ClipboardCheck, alertCount: getModuleUnreadCount(['technical_qc']) },
-            { key: 'qc-verification', label: 'QC Verification', icon: ShieldCheck, alertCount: getModuleUnreadCount(['technical_qc']) },
-            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0 },
-            { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox, alertCount: getModuleUnreadCount(['requests_complaints']) },
-            { key: 'client-qc', label: 'Pre-Work & Area QC', icon: ShieldCheck, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'specifications', 'variations', 'client_portal']) },
-            { key: 'projects', label: 'My Assigned Projects', icon: FolderKanban, alertCount: getModuleUnreadCount(['projects']) },
-            { key: 'tasks', label: 'Task Verification & Handovers', icon: FileCheck, alertCount: getModuleUnreadCount(['tasks']) },
-            { key: 'tools', label: 'Tools Return & Condition Audits', icon: Wrench, alertCount: 0 },
-            { key: 'remnants', label: 'Remnants Quality Review', icon: RotateCcw, alertCount: 0 },
-          ].map((t) => {
+            { key: 'inspections', label: 'Technical Inspections', icon: ClipboardCheck, alertCount: getModuleUnreadCount(['technical_qc']), visible: hasAnyPermission(['qc.view', 'inspection.view', 'qc.inspect', 'inspection.create']) },
+            { key: 'qc-verification', label: 'QC Verification', icon: ShieldCheck, alertCount: getModuleUnreadCount(['technical_qc']), visible: canVerifyEvidence },
+            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0, visible: canViewEvidenceRegister },
+            { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox, alertCount: getModuleUnreadCount(['requests_complaints']), visible: canReviewClientSubmissions },
+            { key: 'client-qc', label: 'Pre-Work & Area QC', icon: ShieldCheck, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'specifications', 'variations', 'client_portal']), visible: true },
+            { key: 'projects', label: 'My Assigned Projects', icon: FolderKanban, alertCount: getModuleUnreadCount(['projects']), visible: true },
+            { key: 'tasks', label: 'Task Verification & Handovers', icon: FileCheck, alertCount: getModuleUnreadCount(['tasks']), visible: true },
+            { key: 'tools', label: 'Tools Return & Condition Audits', icon: Wrench, alertCount: 0, visible: true },
+            { key: 'remnants', label: 'Remnants Quality Review', icon: RotateCcw, alertCount: 0, visible: true },
+          ].filter((t) => t.visible).map((t) => {
             const Icon = t.icon;
             const isActive = activeTab === t.key;
             return (
@@ -298,14 +314,16 @@ export const TechnicalDashboard: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Record New Inspection</span>
-          </button>
+          {canCreateInspection && (
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record New Inspection</span>
+            </button>
+          )}
         </div>
 
         {/* Real KPI Cards */}

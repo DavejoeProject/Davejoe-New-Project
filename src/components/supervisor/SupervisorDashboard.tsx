@@ -70,12 +70,21 @@ export type SupervisorNavKey =
   | 'profile';
 
 export const SupervisorDashboard: React.FC = () => {
-  const { user, profile, logout } = useAuth();
+  const { user, profile, logout, hasPermission, hasAnyPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
+  const canRecordAttendance = hasPermission('attendance.record');
+  const canUploadEvidence = hasPermission('evidence.upload');
+  const canRequestMaterial = hasAnyPermission(['materials.request', 'procurement.order']);
   const navigate = useNavigate();
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
 
   const [activeTab, setActiveTab] = useState<SupervisorNavKey>(() => (routeProjectId ? 'projects' : 'today'));
+
+  useEffect(() => {
+    if (activeTab === 'evidence-register' && !canUploadEvidence) {
+      setActiveTab('today');
+    }
+  }, [activeTab, canUploadEvidence]);
   const [data, setData] = useState<SupervisorDashboardData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -240,23 +249,27 @@ export const SupervisorDashboard: React.FC = () => {
 
           {/* Quick Action Strip */}
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsClockInOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#18b892] hover:bg-[#016f4e] text-white text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
-            >
-              <Clock className="w-3.5 h-3.5" />
-              <span>Clock In Worker</span>
-            </button>
+            {canRecordAttendance && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsClockInOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#18b892] hover:bg-[#016f4e] text-white text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Clock In Worker</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setIsClockOutOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Clock Out Worker</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setIsClockOutOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Clock Out Worker</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -276,14 +289,16 @@ export const SupervisorDashboard: React.FC = () => {
               <span>Report Issue</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsRequestMaterialOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
-            >
-              <Package className="w-3.5 h-3.5 text-[#18b892]" />
-              <span>Request Material</span>
-            </button>
+            {canRequestMaterial && (
+              <button
+                type="button"
+                onClick={() => setIsRequestMaterialOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
+              >
+                <Package className="w-3.5 h-3.5 text-[#18b892]" />
+                <span>Request Material</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -345,18 +360,18 @@ export const SupervisorDashboard: React.FC = () => {
         {/* Operational Navigation Tabs */}
         <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x flex-nowrap">
           {[
-            { key: 'today', label: "Today's Operations", icon: Clock, alertCount: 0 },
-            { key: 'projects', label: 'My Projects', icon: Building, alertCount: getModuleUnreadCount(['projects']) },
-            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0 },
-            { key: 'client-protection', label: 'Area Completions & Evidence', icon: CheckCircle2, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'technical_qc']) },
-            { key: 'tasks', label: 'Task Instructions', icon: ClipboardList, alertCount: getModuleUnreadCount(['tasks']) },
-            { key: 'tools', label: 'Tools & Equipment', icon: Wrench, alertCount: 0 },
-            { key: 'remnants', label: 'Material Remnants', icon: RotateCcw, alertCount: getModuleUnreadCount(['materials']) },
-            { key: 'attendance', label: 'Attendance & Muster', icon: UserCheck, alertCount: getModuleUnreadCount(['overtime', 'workforce']) },
-            { key: 'productivity', label: 'Productivity Logs', icon: TrendingUp, alertCount: 0 },
-            { key: 'issues', label: 'Site Tasks & Issues', icon: AlertTriangle, alertCount: 0 },
-            { key: 'profile', label: 'Supervisor Profile', icon: Shield, alertCount: 0 },
-          ].map((t) => {
+            { key: 'today', label: "Today's Operations", icon: Clock, alertCount: 0, visible: true },
+            { key: 'projects', label: 'My Projects', icon: Building, alertCount: getModuleUnreadCount(['projects']), visible: true },
+            { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0, visible: canUploadEvidence },
+            { key: 'client-protection', label: 'Area Completions & Evidence', icon: CheckCircle2, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'technical_qc']), visible: true },
+            { key: 'tasks', label: 'Task Instructions', icon: ClipboardList, alertCount: getModuleUnreadCount(['tasks']), visible: true },
+            { key: 'tools', label: 'Tools & Equipment', icon: Wrench, alertCount: 0, visible: true },
+            { key: 'remnants', label: 'Material Remnants', icon: RotateCcw, alertCount: getModuleUnreadCount(['materials']), visible: true },
+            { key: 'attendance', label: 'Attendance & Muster', icon: UserCheck, alertCount: getModuleUnreadCount(['overtime', 'workforce']), visible: true },
+            { key: 'productivity', label: 'Productivity Logs', icon: TrendingUp, alertCount: 0, visible: true },
+            { key: 'issues', label: 'Site Tasks & Issues', icon: AlertTriangle, alertCount: 0, visible: true },
+            { key: 'profile', label: 'Supervisor Profile', icon: Shield, alertCount: 0, visible: true },
+          ].filter((t) => t.visible).map((t) => {
             const Icon = t.icon;
             const isActive = activeTab === t.key;
             return (

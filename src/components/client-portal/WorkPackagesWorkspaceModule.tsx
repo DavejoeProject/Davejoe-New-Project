@@ -52,10 +52,8 @@ export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModulePr
     () =>
       hasRole('management') ||
       hasRole('executive_director') ||
-      hasRole('admin') ||
       currentRoleKey === 'management' ||
       currentRoleKey === 'executive_director' ||
-      currentRoleKey === 'admin' ||
       hasAnyPermission([
         'work_packages.manage',
         'work_packages.create',

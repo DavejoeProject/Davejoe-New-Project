@@ -35,7 +35,7 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
   onClose,
   onUserUpdated,
 }) => {
-  const { currentRoleKey } = useAuth();
+  const { currentRoleKey, refreshProfile } = useAuth();
   const canAssignRoles = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
 
   const [activeTab, setActiveTab] = useState<'profile' | 'roles' | 'status' | 'audit'>('profile');
@@ -174,6 +174,7 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     try {
       await AdminService.assignUserRole(user.id, selectedRoleToAssign);
       setSelectedRoleToAssign('');
+      await refreshProfile().catch(() => {});
       onUserUpdated();
     } catch (err: any) {
       setRoleActionError(err?.message || 'Failed to assign role.');
@@ -194,6 +195,7 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
 
     try {
       await AdminService.removeUserRole(user.id, roleId, roleSlug);
+      await refreshProfile().catch(() => {});
       onUserUpdated();
     } catch (err: any) {
       setRoleActionError(err?.message || 'Failed to remove role.');
@@ -722,31 +724,39 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                 )}
 
                 {authDiagnosis && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                    <div className="p-2 bg-white rounded-lg border border-slate-200">
-                      <span className="text-slate-400 block">Auth User</span>
-                      <span className={`font-bold ${authDiagnosis.has_auth_user ? 'text-[#18b892]' : 'text-red-600'}`}>
-                        {authDiagnosis.has_auth_user ? 'Present' : 'Missing'}
-                      </span>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div className="p-2 bg-white rounded-lg border border-slate-200">
+                        <span className="text-slate-400 block">Auth User</span>
+                        <span className={`font-bold ${authDiagnosis.has_auth_user ? 'text-[#18b892]' : 'text-red-600'}`}>
+                          {authDiagnosis.has_auth_user ? 'Present' : 'Missing'}
+                        </span>
+                      </div>
+                      <div className="p-2 bg-white rounded-lg border border-slate-200">
+                        <span className="text-slate-400 block">Auth Identity</span>
+                        <span className={`font-bold ${authDiagnosis.has_auth_identity ? 'text-[#18b892]' : 'text-amber-600'}`}>
+                          {authDiagnosis.has_auth_identity ? 'Linked' : 'Missing'}
+                        </span>
+                      </div>
+                      <div className="p-2 bg-white rounded-lg border border-slate-200">
+                        <span className="text-slate-400 block">Email Confirmed</span>
+                        <span className={`font-bold ${authDiagnosis.email_confirmed ? 'text-[#18b892]' : 'text-amber-600'}`}>
+                          {authDiagnosis.email_confirmed ? 'Confirmed' : 'Pending'}
+                        </span>
+                      </div>
+                      <div className="p-2 bg-white rounded-lg border border-slate-200">
+                        <span className="text-slate-400 block">Auth Lockout</span>
+                        <span className={`font-bold ${authDiagnosis.is_banned_in_auth ? 'text-red-600' : 'text-[#18b892]'}`}>
+                          {authDiagnosis.is_banned_in_auth ? 'Banned' : 'Clear'}
+                        </span>
+                      </div>
                     </div>
-                    <div className="p-2 bg-white rounded-lg border border-slate-200">
-                      <span className="text-slate-400 block">Auth Identity</span>
-                      <span className={`font-bold ${authDiagnosis.has_auth_identity ? 'text-[#18b892]' : 'text-amber-600'}`}>
-                        {authDiagnosis.has_auth_identity ? 'Linked' : 'Missing'}
-                      </span>
-                    </div>
-                    <div className="p-2 bg-white rounded-lg border border-slate-200">
-                      <span className="text-slate-400 block">Email Confirmed</span>
-                      <span className={`font-bold ${authDiagnosis.email_confirmed ? 'text-[#18b892]' : 'text-amber-600'}`}>
-                        {authDiagnosis.email_confirmed ? 'Confirmed' : 'Pending'}
-                      </span>
-                    </div>
-                    <div className="p-2 bg-white rounded-lg border border-slate-200">
-                      <span className="text-slate-400 block">Auth Lockout</span>
-                      <span className={`font-bold ${authDiagnosis.is_banned_in_auth ? 'text-red-600' : 'text-[#18b892]'}`}>
-                        {authDiagnosis.is_banned_in_auth ? 'Banned' : 'Clear'}
-                      </span>
-                    </div>
+
+                    {authDiagnosis.has_token_schema_risk && (
+                      <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-800">
+                        GoTrue token column schema risk detected (NULL token fields on auth.users). Click "Repair / Sync Auth" or apply the latest auth repair migration.
+                      </div>
+                    )}
                   </div>
                 )}
 

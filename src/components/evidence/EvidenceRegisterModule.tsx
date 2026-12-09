@@ -35,7 +35,8 @@ interface EvidenceRegisterModuleProps {
 export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
   fixedProjectId,
 }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, hasPermission } = useAuth();
+  const canUploadEvidence = hasPermission('evidence.upload');
   const actorName =
     profile?.display_name ||
     [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
@@ -267,14 +268,21 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowUploadForm((prev) => !prev)}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-bold shadow-xs shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{showUploadForm ? 'Close Upload Form' : 'Upload Internal Evidence'}</span>
-        </button>
+        {canUploadEvidence ? (
+          <button
+            type="button"
+            onClick={() => setShowUploadForm((prev) => !prev)}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-bold shadow-xs shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{showUploadForm ? 'Close Upload Form' : 'Upload Internal Evidence'}</span>
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100/80 border border-amber-300 text-[11px] font-semibold text-amber-900 shrink-0">
+            <Lock className="w-3.5 h-3.5" />
+            <span>Read-only (evidence.upload not granted)</span>
+          </span>
+        )}
       </div>
 
       {/* KPI Strip */}
@@ -323,7 +331,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
       )}
 
       {/* Upload Internal Site Evidence Form */}
-      {showUploadForm && (
+      {showUploadForm && canUploadEvidence && (
         <form
           onSubmit={handleSubmitEvidence}
           className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xs"
@@ -650,7 +658,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
 
                   <div className="flex items-center gap-2">
                     <StatusText label={st.label} tone={st.tone} />
-                    {canResubmit && (
+                    {canResubmit && canUploadEvidence && (
                       <button
                         type="button"
                         onClick={() => {

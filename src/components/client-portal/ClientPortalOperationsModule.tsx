@@ -72,11 +72,14 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
   initialTab,
   onBackToDashboard,
 }) => {
-  const { user, profile, currentRoleKey } = useAuth();
+  const { user, profile, currentRoleKey, hasPermission, hasAnyPermission } = useAuth();
 
   const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
-  const isPortalManager = isLeadership || currentRoleKey === 'admin';
-  const canVerifyQC = isLeadership || currentRoleKey === 'technical';
+  const isPortalManager = isLeadership || hasPermission('client_portal.manage');
+  const canReleaseEvidence = isLeadership || hasPermission('evidence.release');
+  const canVerifyQC = isLeadership || hasPermission('evidence.qc_verify');
+  const canReviewSubmissions =
+    isLeadership || hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
 
   const actorName = useMemo(() => {
     return (
@@ -90,9 +93,11 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
   const availableTabs = useMemo((): { id: OpsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] => {
     if (mode === 'qc') {
       return [
-        { id: 'qc-verification', label: 'QC Verification', icon: ShieldCheck },
+        ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: ShieldCheck }] : []),
         { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
-        { id: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox },
+        ...(canReviewSubmissions
+          ? [{ id: 'client-submissions' as OpsTab, label: 'Client Evidence Submissions', icon: Inbox }]
+          : []),
         { id: 'work-packages', label: 'Work Packages & QC', icon: Layers },
         { id: 'prework', label: 'Pre-Work Surface QC', icon: ClipboardCheck },
         { id: 'completions', label: 'Area Completions & Releases', icon: ShieldCheck },
@@ -116,8 +121,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
         { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
         ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
-        ...(isPortalManager ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
-        ...(isPortalManager || canVerifyQC
+        ...(canReleaseEvidence ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
+        ...(canReviewSubmissions
           ? [{ id: 'client-submissions' as OpsTab, label: 'Client Evidence Submissions', icon: Inbox }]
           : []),
         { id: 'brief', label: 'Brief & Specs', icon: Palette },
@@ -140,8 +145,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         : []),
       { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
       ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
-      ...(isPortalManager ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
-      ...(isPortalManager || canVerifyQC
+      ...(canReleaseEvidence ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
+      ...(canReviewSubmissions
         ? [{ id: 'client-submissions' as OpsTab, label: 'Client Evidence Submissions', icon: Inbox }]
         : []),
       { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
@@ -155,7 +160,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
       { id: 'tickets', label: 'Requests & Complaints', icon: MessageSquareWarning },
       { id: 'weekly', label: 'Weekly Summaries', icon: CalendarCheck },
     ];
-  }, [mode, isPortalManager, canVerifyQC]);
+  }, [mode, isPortalManager, canReleaseEvidence, canVerifyQC, canReviewSubmissions]);
 
   const [activeTab, setActiveTab] = useState<OpsTab>(() => {
     if (initialTab && availableTabs.some((t) => t.id === initialTab)) return initialTab;

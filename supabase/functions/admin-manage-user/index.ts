@@ -156,6 +156,7 @@ const action =
 const allowedActions = [
   "create_user",
   "invite_user",
+  "create_client_partner",
   "update_profile",
   "update_status",
   "assign_role",
@@ -604,7 +605,7 @@ if (
   const { data: targetPermission, error: permissionError } =
     await adminClient
       .from("permissions")
-      .select("id, name")
+      .select("id, name, code")
       .eq("id", permissionId)
       .maybeSingle();
 
@@ -626,11 +627,15 @@ if (
     "users.view",
     "audit.view",
   ];
+  const targetPermIdentifiers = [
+    String(targetPermission.name || "").trim().toLowerCase(),
+    String((targetPermission as any).code || "").trim().toLowerCase(),
+  ].filter(Boolean);
 
   if (
     action === "remove_role_permission" &&
     targetRole.slug === "admin" &&
-    essentialAdminPermissions.includes(targetPermission.name)
+    targetPermIdentifiers.some((id) => essentialAdminPermissions.includes(id))
   ) {
     return response(
       {
@@ -660,6 +665,7 @@ if (
     if (existingAssignment) {
       return response({
         success: true,
+        already_assigned: true,
         message: "Permission is already assigned to this role.",
       });
     }
@@ -672,10 +678,36 @@ if (
       });
 
     if (insertError) {
+      if (insertError.code === "23505") {
+        return response({
+          success: true,
+          already_assigned: true,
+          message: "Permission is already assigned to this role.",
+        });
+      }
       return response(
         { error: "Could not assign the permission to this role." },
         500,
       );
+    }
+
+    try {
+      await adminClient.from("audit_logs").insert({
+        actor_id: requester.id,
+        action: "admin.role_permission_assigned",
+        module: "administration",
+        table_name: "role_permissions",
+        record_id: `${roleId}_${permissionId}`,
+        new_values: {
+          role_id: roleId,
+          role_slug: targetRole.slug,
+          permission_id: permissionId,
+          permission_name: targetPermission.name,
+          permission_code: (targetPermission as any).code ?? targetPermission.name,
+        },
+      });
+    } catch {
+      // Non-fatal audit write
     }
 
     return response({
@@ -687,6 +719,7 @@ if (
         role_slug: targetRole.slug,
         permission_id: permissionId,
         permission_name: targetPermission.name,
+        permission_code: (targetPermission as any).code ?? targetPermission.name,
       },
     });
   }
@@ -711,6 +744,25 @@ if (
     );
   }
 
+  try {
+    await adminClient.from("audit_logs").insert({
+      actor_id: requester.id,
+      action: "admin.role_permission_removed",
+      module: "administration",
+      table_name: "role_permissions",
+      record_id: `${roleId}_${permissionId}`,
+      old_values: {
+        role_id: roleId,
+        role_slug: targetRole.slug,
+        permission_id: permissionId,
+        permission_name: targetPermission.name,
+        permission_code: (targetPermission as any).code ?? targetPermission.name,
+      },
+    });
+  } catch {
+    // Non-fatal audit write
+  }
+
   return response({
     success: true,
     message: "Permission removed from role.",
@@ -719,6 +771,7 @@ if (
       role_slug: targetRole.slug,
       permission_id: permissionId,
       permission_name: targetPermission.name,
+      permission_code: (targetPermission as any).code ?? targetPermission.name,
     },
     newValues: null,
   });
@@ -741,42 +794,80 @@ if (action === "diagnose_user" || action === "repair_user") {
     );
   }
 
-  const [{ data: authGetResult, error: authGetError }, { data: profileRow, error: profErr }, { data: roleRows }] =
-    await Promise.all([
-      adminClient.auth.admin.getUserById(userId),
-      adminClient.from("profiles").select("id, email, first_name, last_name, display_name, status").eq("id", userId).maybeSingle(),
-      adminClient.from("user_roles").select("roles(slug, name)").eq("user_id", userId),
-    ]);
+  const actionsTaken: string[] = [];
+
+  // Normalize NULL GoTrue token columns BEFORE getUserById/updateUserById when repairing
+  // so legacy SQL-created accounts do not crash with GoTrue "Database error querying schema".
+  if (action === "repair_user") {
+    try {
+      const { data: normRes } = await adminClient.rpc("admin_normalize_auth_user_tokens", {
+        p_user_id: userId,
+      });
+      if (normRes && (normRes as any).tokens_normalized) {
+        actionsTaken.push("normalized_auth_token_columns");
+      }
+    } catch {
+      // RPC may not yet be applied; continue cleanly to Auth Admin inspection
+    }
+  }
+
+  const [
+    { data: authGetResult, error: authGetError },
+    { data: profileRow, error: profErr },
+    { data: roleRows },
+    { data: integrityRows },
+  ] = await Promise.all([
+    adminClient.auth.admin.getUserById(userId),
+    adminClient.from("profiles").select("id, email, first_name, last_name, display_name, status").eq("id", userId).maybeSingle(),
+    adminClient.from("user_roles").select("roles(slug, name)").eq("user_id", userId),
+    adminClient.rpc("diagnose_staff_auth_integrity").then(
+      (res) => res,
+      () => ({ data: null, error: null }),
+    ),
+  ]);
 
   if (profErr) {
     return response({ error: "Failed to read target profile record." }, 500);
   }
 
+  const diagRow = Array.isArray(integrityRows)
+    ? integrityRows.find((row: any) => row?.user_id === userId) ?? null
+    : null;
+  const assignedSlugsForTarget = (roleRows ?? [])
+    .map((r: any) => (Array.isArray(r.roles) ? r.roles[0]?.slug : r.roles?.slug))
+    .filter(Boolean);
+
   const authUser = authGetResult?.user ?? null;
   if (authGetError || !authUser) {
+    const isSchemaError = Boolean(
+      authGetError?.message?.toLowerCase().includes("database error") ||
+        diagRow?.has_token_schema_risk,
+    );
     return response({
       success: false,
       user_id: userId,
-      has_auth_user: false,
-      has_auth_identity: false,
-      email_confirmed: false,
-      is_banned_in_auth: false,
+      email: diagRow?.email ?? profileRow?.email ?? null,
+      has_auth_user: Boolean(diagRow?.has_auth_user ?? isSchemaError),
+      has_auth_identity: Boolean(diagRow?.has_email_identity ?? false),
+      email_confirmed: Boolean(diagRow?.email_confirmed ?? false),
+      is_banned_in_auth: Boolean(diagRow?.is_banned ?? false),
+      has_token_schema_risk: isSchemaError,
       has_profile: Boolean(profileRow),
       profile_status: profileRow?.status ?? null,
-      assigned_roles: (roleRows ?? []).map((r: any) => (Array.isArray(r.roles) ? r.roles[0]?.slug : r.roles?.slug)).filter(Boolean),
+      assigned_roles: assignedSlugsForTarget,
       repaired: false,
-      needs_reprovisioning: true,
-      message: "Supabase Auth record was not found for this user ID. Account must be provisioned via Auth Admin API.",
-    }, 404);
+      needs_reprovisioning: !isSchemaError && !diagRow?.has_auth_user,
+      message: isSchemaError
+        ? "Supabase Auth record has NULL token columns (GoTrue schema error). Apply migration 20261209000001 and run Repair / Sync Auth."
+        : "Supabase Auth record was not found for this user ID. Account must be provisioned via Auth Admin API.",
+    }, isSchemaError ? 500 : 404);
   }
 
   const emailConfirmed = Boolean(authUser.email_confirmed_at || (authUser as any).confirmed_at);
   const isBannedInAuth = Boolean(authUser.banned_until && new Date(authUser.banned_until) > new Date());
   const identities = Array.isArray(authUser.identities) ? authUser.identities : [];
   const hasEmailIdentity = identities.some((i: any) => i?.provider === "email") || identities.length > 0;
-  const assignedSlugsForTarget = (roleRows ?? [])
-    .map((r: any) => (Array.isArray(r.roles) ? r.roles[0]?.slug : r.roles?.slug))
-    .filter(Boolean);
+  const hasTokenSchemaRisk = Boolean(diagRow?.has_token_schema_risk);
 
   if (action === "diagnose_user") {
     return response({
@@ -787,6 +878,7 @@ if (action === "diagnose_user" || action === "repair_user") {
       has_auth_identity: hasEmailIdentity,
       email_confirmed: emailConfirmed,
       is_banned_in_auth: isBannedInAuth,
+      has_token_schema_risk: hasTokenSchemaRisk,
       has_profile: Boolean(profileRow),
       profile_status: profileRow?.status ?? null,
       assigned_roles: assignedSlugsForTarget,
@@ -795,7 +887,6 @@ if (action === "diagnose_user" || action === "repair_user") {
   }
 
   // action === "repair_user": Safe, non-destructive Auth Admin sync (preserves UUID and never modifies passwords in SQL)
-  const actionsTaken: string[] = [];
   const targetStatus = profileRow?.status ?? "active";
   const authUpdatePayload: Record<string, unknown> = {
     app_metadata: {
@@ -857,6 +948,7 @@ if (action === "diagnose_user" || action === "repair_user") {
         actions_taken: actionsTaken,
         email_confirmed_after: true,
         has_auth_identity: hasEmailIdentity,
+        has_token_schema_risk: false,
         recovery_email_sent: recoveryEmailSent,
       },
     });
@@ -872,6 +964,7 @@ if (action === "diagnose_user" || action === "repair_user") {
     has_auth_user: true,
     has_auth_identity: hasEmailIdentity,
     email_confirmed: true,
+    has_token_schema_risk: false,
     needs_identity_recovery: !hasEmailIdentity,
     recovery_email_sent: recoveryEmailSent,
     message: !hasEmailIdentity
@@ -882,6 +975,110 @@ if (action === "diagnose_user" || action === "repair_user") {
       ? `Auth account synchronization complete (${actionsTaken.join(", ")}).`
       : "Auth account, email confirmation, profile, and role links are healthy.",
   });
+}
+
+if (action === "create_client_partner") {
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const fullName = typeof body.full_name === "string" ? body.full_name.trim() : "";
+  const companyName = typeof body.company_name === "string" ? body.company_name.trim() : null;
+  const phone = typeof body.phone === "string" ? body.phone.trim() : null;
+  const designation = typeof body.designation === "string" ? body.designation.trim() : null;
+  const accountType = typeof body.account_type === "string" ? body.account_type.trim() : "individual";
+  const partyRole = typeof body.party_role === "string" ? body.party_role.trim() : "owner";
+  const status = typeof body.status === "string" ? body.status.trim().toLowerCase() : "active";
+  const existingClientId = typeof body.existing_client_id === "string" && body.existing_client_id.trim()
+    ? body.existing_client_id.trim()
+    : null;
+  const projectIds = Array.isArray(body.project_ids)
+    ? body.project_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+    : [];
+  const authorities = body.authorities && typeof body.authorities === "object" ? body.authorities : {};
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return response({ error: "A valid email address is required." }, 400);
+  }
+  if (!fullName) {
+    return response({ error: "Client / Partner full name is required." }, 400);
+  }
+
+  const firstName = fullName.split(/\s+/)[0] || fullName;
+  const lastName = fullName.slice(firstName.length).trim() || "-";
+
+  // Check if an account already exists in profiles or Auth
+  const { data: existingProf } = await adminClient
+    .from("profiles")
+    .select("id")
+    .ilike("email", email)
+    .maybeSingle();
+
+  let targetUserId: string | null = existingProf?.id ?? null;
+  let createdFreshAuth = false;
+
+  if (!targetUserId) {
+    if (!password || password.length < 8) {
+      return response({ error: "Initial password must be at least 8 characters long." }, 400);
+    }
+
+    const { data: createData, error: createError } = await adminClient.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      ...(status === "suspended" || status === "inactive" ? { ban_duration: "876600h" } : {}),
+      app_metadata: {
+        status,
+        account_category: "client_partner",
+      },
+      user_metadata: {
+        first_name: firstName,
+        last_name: lastName,
+        full_name: fullName,
+        display_name: fullName,
+        company_name: companyName || "",
+        account_category: "client_partner",
+      },
+    });
+
+    if (createError || !createData?.user) {
+      const msg = createError?.message ?? "Could not create Client/Project Partner auth account.";
+      return response({ error: msg }, 400);
+    }
+
+    targetUserId = createData.user.id;
+    createdFreshAuth = true;
+  } else {
+    try {
+      await adminClient.rpc("admin_normalize_auth_user_tokens", { p_user_id: targetUserId });
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const { data: linkRes, error: linkErr } = await adminClient.rpc("admin_link_client_partner_records", {
+    p_user_id: targetUserId,
+    p_actor_id: requester.id,
+    p_email: email,
+    p_full_name: fullName,
+    p_company_name: companyName,
+    p_phone: phone,
+    p_designation: designation,
+    p_account_type: accountType,
+    p_party_role: partyRole,
+    p_status: status,
+    p_existing_client_id: existingClientId,
+    p_project_ids: projectIds,
+    p_authorities: authorities,
+    p_already_existed: !createdFreshAuth,
+  });
+
+  if (linkErr) {
+    if (createdFreshAuth && targetUserId) {
+      await adminClient.auth.admin.deleteUser(targetUserId);
+    }
+    return response({ error: linkErr.message || "Failed to initialize Client/Project Partner portal records." }, 400);
+  }
+
+  return response(linkRes, createdFreshAuth ? 201 : 200);
 }
 
 if (action !== "create_user" && action !== "invite_user") {
