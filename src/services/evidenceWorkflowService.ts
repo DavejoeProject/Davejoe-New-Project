@@ -80,6 +80,103 @@ export type ClientSubmissionStatus =
   | 'resolved'
   | 'closed';
 
+export const CONSTRUCTION_STAGE_OPTIONS = [
+  'Project Preparation',
+  'Mobilisation',
+  'Demolition and Structural Work',
+  'Blockwork and Masonry',
+  'Roofing',
+  'Plumbing and Electrical',
+  'Plastering and Screeding',
+  'Ceiling Installation',
+  'Tiling and Flooring',
+  'Painting and Finishing',
+  'Doors and Windows',
+  'Fittings and Fixtures',
+  'Quality Inspection',
+  'Final Finishing',
+  'Handover',
+] as const;
+
+export type ConstructionStage = (typeof CONSTRUCTION_STAGE_OPTIONS)[number];
+
+export function inferConstructionStage(
+  category?: EvidenceCategory | string | null,
+  milestoneLabel?: string | null
+): string {
+  const milestone = String(milestoneLabel || '').trim();
+  if (milestone) {
+    const exact = CONSTRUCTION_STAGE_OPTIONS.find(
+      (stage) => stage.toLowerCase() === milestone.toLowerCase()
+    );
+    if (exact) return exact;
+    const lower = milestone.toLowerCase();
+    if (lower.includes('mobilis') || lower.includes('mobiliz')) return 'Mobilisation';
+    if (lower.includes('demolition') || lower.includes('structural')) return 'Demolition and Structural Work';
+    if (lower.includes('block') || lower.includes('masonry')) return 'Blockwork and Masonry';
+    if (lower.includes('roof')) return 'Roofing';
+    if (lower.includes('plumb') || lower.includes('electric') || lower.includes('mep')) return 'Plumbing and Electrical';
+    if (lower.includes('plaster') || lower.includes('screed') || lower.includes('substrate')) return 'Plastering and Screeding';
+    if (lower.includes('ceiling') || lower.includes('gypsum')) return 'Ceiling Installation';
+    if (lower.includes('til') || lower.includes('floor')) return 'Tiling and Flooring';
+    if (lower.includes('paint')) return 'Painting and Finishing';
+    if (lower.includes('door') || lower.includes('window')) return 'Doors and Windows';
+    if (lower.includes('fitting') || lower.includes('fixture') || lower.includes('joinery') || lower.includes('cabinet')) return 'Fittings and Fixtures';
+    if (lower.includes('inspect') || lower.includes('qc') || lower.includes('quality')) return 'Quality Inspection';
+    if (lower.includes('handover') || lower.includes('aftercare')) return 'Handover';
+  }
+  switch (category) {
+    case 'prework_substrate':
+      return 'Project Preparation';
+    case 'material_delivery':
+      return 'Mobilisation';
+    case 'surface_preparation':
+      return 'Plastering and Screeding';
+    case 'installation_finish':
+      return 'Fittings and Fixtures';
+    case 'quality_checkpoint':
+      return 'Quality Inspection';
+    case 'snag_rectification':
+      return 'Final Finishing';
+    case 'completion_handover':
+      return 'Handover';
+    case 'site_condition':
+      return 'Project Preparation';
+    case 'site_progress':
+    default:
+      return 'Demolition and Structural Work';
+  }
+}
+
+export interface ProjectSummaryWithClient {
+  id: string;
+  project_code: string;
+  name: string;
+  client_id?: string | null;
+  client?: {
+    id: string;
+    name: string;
+    company_name?: string | null;
+  } | null;
+}
+
+export function resolveProjectClientName(project?: ProjectSummaryWithClient | null): string | null {
+  if (!project?.client) return null;
+  const company = project.client.company_name?.trim();
+  const name = project.client.name?.trim();
+  if (company && name && company.toLowerCase() !== name.toLowerCase()) {
+    return `${company} (${name})`;
+  }
+  return company || name || null;
+}
+
+export function hasLinkedClient(
+  project?: ProjectSummaryWithClient | null,
+  activeContactsCount: number = 0
+): boolean {
+  return Boolean(project?.client_id || project?.client?.id || activeContactsCount > 0);
+}
+
 export interface QcChecklist {
   workmanship_meets_standard: boolean;
   matches_approved_spec: boolean;
@@ -109,6 +206,7 @@ export interface ProjectEvidenceRecord {
   milestone_label?: string | null;
   work_activity?: string | null;
   evidence_category: EvidenceCategory;
+  construction_stage?: string | null;
   title: string;
   internal_notes?: string | null;
   captured_at: string;
@@ -124,11 +222,7 @@ export interface ProjectEvidenceRecord {
   resubmitted_at?: string | null;
   created_at: string;
   updated_at: string;
-  project?: {
-    id: string;
-    project_code: string;
-    name: string;
-  } | null;
+  project?: ProjectSummaryWithClient | null;
 }
 
 export interface EvidenceVerificationRecord {
@@ -171,6 +265,9 @@ export interface EvidenceClientReleaseRecord {
   floor_level?: string | null;
   milestone_label?: string | null;
   work_package_label?: string | null;
+  construction_stage?: string | null;
+  work_date?: string | null;
+  additional_evidence_ids?: string[];
   client_facing_title: string;
   client_facing_description: string;
   client_media_items: StoredMediaAsset[];
@@ -185,11 +282,7 @@ export interface EvidenceClientReleaseRecord {
   client_acknowledged_at?: string | null;
   client_acknowledgement_note?: string | null;
   created_at: string;
-  project?: {
-    id: string;
-    project_code: string;
-    name: string;
-  } | null;
+  project?: ProjectSummaryWithClient | null;
 }
 
 export interface ClientSubmittedEvidenceRecord {
@@ -225,11 +318,7 @@ export interface ClientSubmittedEvidenceRecord {
   resolved_at?: string | null;
   created_at: string;
   updated_at: string;
-  project?: {
-    id: string;
-    project_code: string;
-    name: string;
-  } | null;
+  project?: ProjectSummaryWithClient | null;
 }
 
 export interface ProjectAudienceContact {
@@ -680,6 +769,8 @@ function formatUploadActorPathError(err: unknown, fallback: string): Error {
   return new Error(sanitizeClientPortalError(err, fallback));
 }
 
+const SIGNED_URL_CACHE = new Map<string, { url: string; expiresAt: number }>();
+
 // ==============================================================================
 // SERVICE LAYER
 // ==============================================================================
@@ -766,12 +857,29 @@ export const EvidenceWorkflowService = {
   async promoteMediaToReleasedBucket(params: {
     projectId: string;
     releaseId: string;
-    evidence: Pick<ProjectEvidenceRecord, 'id' | 'project_id' | 'media_items'>;
+    evidence: Pick<ProjectEvidenceRecord, 'id' | 'project_id' | 'media_items'> & {
+      workflow_status?: EvidenceWorkflowStatus;
+      submitted_by?: string;
+    };
+    additionalEvidenceRecords?: (Pick<ProjectEvidenceRecord, 'id' | 'project_id' | 'media_items'> & {
+      workflow_status?: EvidenceWorkflowStatus;
+      submitted_by?: string;
+    })[];
     selectedAssets: StoredMediaAsset[];
     extraFiles?: File[];
     actorName?: string;
+    actorUserId?: string | null;
   }): Promise<StoredMediaAsset[]> {
-    const { projectId, releaseId, evidence, selectedAssets, extraFiles = [], actorName } = params;
+    const {
+      projectId,
+      releaseId,
+      evidence,
+      additionalEvidenceRecords = [],
+      selectedAssets,
+      extraFiles = [],
+      actorName,
+      actorUserId,
+    } = params;
 
     if (!evidence || evidence.project_id !== projectId) {
       throw new Error('Selected internal evidence record does not match the target project.');
@@ -783,16 +891,35 @@ export const EvidenceWorkflowService = {
       throw new Error('At least one verified internal asset or curated file is required for release.');
     }
 
-    const allowedInternalPaths = new Set(
-      (evidence.media_items || [])
-        .filter(
-          (item) =>
-            item.bucket_id === INTERNAL_EVIDENCE_BUCKET &&
-            typeof item.storage_path === 'string' &&
-            item.storage_path.trim() !== ''
-        )
-        .map((item) => item.storage_path)
-    );
+    const candidateRecords = [evidence, ...additionalEvidenceRecords];
+    const allowedPathToRecordId = new Map<string, string>();
+
+    for (const rec of candidateRecords) {
+      if (!rec || rec.project_id !== projectId) {
+        throw new Error('All bundled evidence records must belong strictly to the target project.');
+      }
+      if (
+        rec.workflow_status &&
+        rec.workflow_status !== 'qc_verified' &&
+        rec.workflow_status !== 'released_to_client'
+      ) {
+        throw new Error('Only QC-verified project evidence may be promoted to the Client Portal.');
+      }
+      if (actorUserId && rec.submitted_by && rec.submitted_by === actorUserId) {
+        throw new Error(
+          'Separation of duties: You cannot release media from evidence records that you uploaded yourself.'
+        );
+      }
+      for (const item of rec.media_items || []) {
+        if (
+          item.bucket_id === INTERNAL_EVIDENCE_BUCKET &&
+          typeof item.storage_path === 'string' &&
+          item.storage_path.trim() !== ''
+        ) {
+          allowedPathToRecordId.set(item.storage_path, rec.id);
+        }
+      }
+    }
 
     // Pre-validate every asset & curated file synchronously BEFORE touching storage
     for (const asset of selectedAssets) {
@@ -823,9 +950,9 @@ export const EvidenceWorkflowService = {
           `Rejected release media "${asset?.file_name || 'asset'}": storage path must be scoped to project ${projectId}.`
         );
       }
-      if (!allowedInternalPaths.has(sourcePath)) {
+      if (!allowedPathToRecordId.has(sourcePath)) {
         throw new Error(
-          `Rejected release media "${asset?.file_name || 'asset'}": asset does not belong to the selected verified project_evidence record.`
+          `Rejected release media "${asset?.file_name || 'asset'}": asset does not belong to the selected verified project_evidence record(s).`
         );
       }
     }
@@ -837,6 +964,9 @@ export const EvidenceWorkflowService = {
     const releasedItems: StoredMediaAsset[] = [];
 
     for (const asset of selectedAssets) {
+      const matchedSourceEvidenceId =
+        allowedPathToRecordId.get(asset.storage_path) || asset.source_evidence_id || evidence.id;
+
       const { data: blob, error: dlErr } = await supabase.storage
         .from(INTERNAL_EVIDENCE_BUCKET)
         .download(asset.storage_path);
@@ -873,7 +1003,7 @@ export const EvidenceWorkflowService = {
         source_type: 'promoted_internal_evidence',
         source_bucket_id: INTERNAL_EVIDENCE_BUCKET,
         source_storage_path: asset.storage_path,
-        source_evidence_id: evidence.id,
+        source_evidence_id: matchedSourceEvidenceId,
       });
     }
 
@@ -1071,11 +1201,26 @@ export const EvidenceWorkflowService = {
   ): Promise<string | null> {
     if (!storagePath) return null;
     const bucket = bucketId || CLIENT_PORTAL_EVIDENCE_BUCKET;
+    const cacheKey = `${bucket}:${storagePath}`;
+    const cached = SIGNED_URL_CACHE.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 60_000) {
+      return cached.url;
+    }
+
     const { data, error } = await supabase.storage
       .from(bucket)
       .createSignedUrl(storagePath, expiresInSeconds);
-    if (error) return null;
-    return data?.signedUrl || null;
+    if (error || !data?.signedUrl) return null;
+
+    if (SIGNED_URL_CACHE.size >= 500) {
+      const firstKey = SIGNED_URL_CACHE.keys().next().value;
+      if (firstKey) SIGNED_URL_CACHE.delete(firstKey);
+    }
+    SIGNED_URL_CACHE.set(cacheKey, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + expiresInSeconds * 1000,
+    });
+    return data.signedUrl;
   },
 
   // ----------------------------------------------------------------------------
@@ -1084,7 +1229,7 @@ export const EvidenceWorkflowService = {
   async fetchProjectEvidenceRegister(projectId?: string): Promise<ProjectEvidenceRecord[]> {
     let q = supabase
       .from('project_evidence')
-      .select('*, project:projects(id, project_code, name)')
+      .select('*, project:projects(id, project_code, name, client_id, client:clients(id, name, company_name))')
       .order('created_at', { ascending: false });
     if (projectId) q = q.eq('project_id', projectId);
 
@@ -1108,7 +1253,7 @@ export const EvidenceWorkflowService = {
   async fetchClientReleasesInternal(projectId?: string): Promise<EvidenceClientReleaseRecord[]> {
     let q = supabase
       .from('evidence_client_releases')
-      .select('*, project:projects(id, project_code, name)')
+      .select('*, project:projects(id, project_code, name, client_id, client:clients(id, name, company_name))')
       .order('released_at', { ascending: false });
     if (projectId) q = q.eq('project_id', projectId);
 
@@ -1120,7 +1265,7 @@ export const EvidenceWorkflowService = {
   async fetchClientSubmissionsInternal(projectId?: string): Promise<ClientSubmittedEvidenceRecord[]> {
     let q = supabase
       .from('client_submitted_evidence')
-      .select('*, project:projects(id, project_code, name)')
+      .select('*, project:projects(id, project_code, name, client_id, client:clients(id, name, company_name))')
       .order('created_at', { ascending: false });
     if (projectId) q = q.eq('project_id', projectId);
 
@@ -1165,6 +1310,24 @@ export const EvidenceWorkflowService = {
       .eq('project_id', projectId)
       .order('package_code', { ascending: true });
     return (data || []) as { id: string; package_code: string; title: string; floor_level?: string | null }[];
+  },
+
+  async fetchWorkPackagesDirectory(
+    projectId?: string
+  ): Promise<{ id: string; project_id: string; package_code: string; title: string; floor_level?: string | null }[]> {
+    let q = supabase
+      .from('project_work_packages')
+      .select('id, project_id, package_code, title, floor_level')
+      .order('package_code', { ascending: true });
+    if (projectId) q = q.eq('project_id', projectId);
+    const { data } = await q;
+    return (data || []) as {
+      id: string;
+      project_id: string;
+      package_code: string;
+      title: string;
+      floor_level?: string | null;
+    }[];
   },
 
   async fetchProjectTechnicalInspectionsLight(
@@ -1243,6 +1406,7 @@ export const EvidenceWorkflowService = {
     title: string;
     mediaItems: StoredMediaAsset[];
     evidenceCategory: EvidenceCategory;
+    constructionStage?: string | null;
     workPackageId?: string | null;
     areaCompletionId?: string | null;
     progressUpdateId?: string | null;
@@ -1266,6 +1430,7 @@ export const EvidenceWorkflowService = {
       p_work_activity: params.workActivity || null,
       p_internal_notes: params.internalNotes || null,
       p_captured_at: params.capturedAt || new Date().toISOString(),
+      p_construction_stage: params.constructionStage || null,
     });
 
     if (error) {
@@ -1281,6 +1446,7 @@ export const EvidenceWorkflowService = {
       newValues: {
         evidence_ref: row?.evidence_ref,
         project_id: params.projectId,
+        construction_stage: params.constructionStage || row?.construction_stage || null,
         workflow_status: row?.workflow_status,
         media_count: params.mediaItems.length,
       },
@@ -1360,6 +1526,7 @@ export const EvidenceWorkflowService = {
 
   async releaseVerifiedEvidenceToClient(params: {
     evidence: ProjectEvidenceRecord;
+    additionalEvidenceRecords?: ProjectEvidenceRecord[];
     selectedInternalMedia: StoredMediaAsset[];
     extraCuratedFiles?: File[];
     clientFacingTitle: string;
@@ -1370,17 +1537,39 @@ export const EvidenceWorkflowService = {
     floorLevel?: string;
     milestoneLabel?: string;
     workPackageLabel?: string;
+    constructionStage?: string;
+    workDate?: string;
     actorName?: string;
+    actorUserId?: string | null;
   }): Promise<EvidenceClientReleaseRecord> {
     const releaseId = generateUuidClientSide();
     const clientMediaItems = await this.promoteMediaToReleasedBucket({
       projectId: params.evidence.project_id,
       releaseId,
       evidence: params.evidence,
+      additionalEvidenceRecords: params.additionalEvidenceRecords || [],
       selectedAssets: params.selectedInternalMedia,
       extraFiles: params.extraCuratedFiles || [],
       actorName: params.actorName,
+      actorUserId: params.actorUserId,
     });
+
+    const additionalEvidenceIds = Array.from(
+      new Set(
+        clientMediaItems
+          .map((item) => item.source_evidence_id)
+          .filter((id): id is string => Boolean(id && id !== params.evidence.id))
+      )
+    );
+
+    const effectiveStage =
+      params.constructionStage?.trim() ||
+      params.evidence.construction_stage ||
+      inferConstructionStage(params.evidence.evidence_category, params.milestoneLabel || params.evidence.milestone_label);
+
+    const effectiveWorkDate =
+      params.workDate?.trim() ||
+      (params.evidence.captured_at ? params.evidence.captured_at.slice(0, 10) : new Date().toISOString().slice(0, 10));
 
     const { data, error } = await supabase.rpc('release_verified_evidence_to_client', {
       p_release_id: releaseId,
@@ -1395,6 +1584,9 @@ export const EvidenceWorkflowService = {
       p_floor_level: params.floorLevel || params.evidence.floor_level || null,
       p_milestone_label: params.milestoneLabel || params.evidence.milestone_label || null,
       p_work_package_label: params.workPackageLabel || null,
+      p_construction_stage: effectiveStage || null,
+      p_work_date: effectiveWorkDate || null,
+      p_additional_evidence_ids: additionalEvidenceIds,
     });
 
     if (error) {
@@ -1410,6 +1602,9 @@ export const EvidenceWorkflowService = {
       newValues: {
         release_ref: row?.release_ref,
         evidence_id: params.evidence.id,
+        additional_evidence_ids: additionalEvidenceIds,
+        construction_stage: effectiveStage,
+        work_date: effectiveWorkDate,
         audience_scope: params.audienceScope,
         media_count: clientMediaItems.length,
       },
@@ -1452,6 +1647,8 @@ export const EvidenceWorkflowService = {
     extraFiles?: File[];
     audienceScope?: ClientReleaseAudienceScope;
     targetContactIds?: string[];
+    constructionStage?: string;
+    workDate?: string;
     actorName?: string;
   }): Promise<EvidenceClientReleaseRecord> {
     const newReleaseId = generateUuidClientSide();
@@ -1478,6 +1675,8 @@ export const EvidenceWorkflowService = {
         nextScope === 'selected_contacts'
           ? params.targetContactIds || params.priorRelease.target_contact_ids || []
           : [],
+      p_construction_stage: params.constructionStage || params.priorRelease.construction_stage || null,
+      p_work_date: params.workDate || params.priorRelease.work_date || null,
     });
 
     if (error) {

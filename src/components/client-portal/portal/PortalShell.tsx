@@ -131,7 +131,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
 
     const projectInfoItems: NavGroup['items'] = [
       { id: 'work_packages', label: 'Work packages', icon: Layers },
-      { id: 'verified_evidence', label: 'Project updates & verified evidence', icon: ShieldCheck },
+      { id: 'verified_evidence', label: 'Project Progress & Site Updates', icon: ShieldCheck },
       { id: 'brief', label: 'Brief & selections', icon: Palette },
       { id: 'schedule', label: 'Schedule & updates', icon: Calendar },
       { id: 'media', label: 'Photos & videos', icon: ImageIcon },

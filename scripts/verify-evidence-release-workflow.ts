@@ -1026,6 +1026,54 @@ async function run() {
     'Uploader-vs-verifier separation of duties remains enforced across multi-role and global oversight accounts'
   );
 
+  // Acceptance 15: Evidence Register Upgrade (stage, work_date, multi-item verified selection, client-link guard, Client Portal journal)
+  const upgradeMigrationSql = readRepoFile(
+    'supabase/migrations/20261209000003_evidence_register_stage_release_upgrade.sql'
+  );
+  const registerSrc = readRepoFile('src/components/evidence/EvidenceRegisterModule.tsx');
+  const releaseModalSrc = readRepoFile('src/components/evidence/EvidenceReleaseModal.tsx');
+  const inspectModalSrc = readRepoFile('src/components/evidence/EvidenceInspectVerifyModal.tsx');
+  const releaseQueueSrc = readRepoFile('src/components/evidence/ClientReleaseQueueModule.tsx');
+  check(
+    'Acceptance 15',
+    'Evidence Register Upgrade adds construction_stage, work_date, Inspect & Verify, Release to Client, Revoke, and Progress Journal',
+    upgradeMigrationSql.includes('construction_stage text') &&
+      upgradeMigrationSql.includes('work_date date') &&
+      upgradeMigrationSql.includes('additional_evidence_ids uuid[]') &&
+      registerSrc.includes('EvidenceInspectVerifyModal') &&
+      registerSrc.includes('EvidenceReleaseModal') &&
+      registerSrc.includes('Revoke Client Release') &&
+      inspectModalSrc.includes('submitQcVerification') &&
+      releaseModalSrc.includes('CONSTRUCTION_STAGE_OPTIONS') &&
+      portalEvidenceViewsSrc.includes('Project Progress &amp; Site Updates') &&
+      portalShellSrc.includes('Project Progress & Site Updates'),
+    'Internal Evidence Register supports inspect/QC, construction stage & work date release, multi-record project bundling, revocation, and Client Portal Progress Journal'
+  );
+
+  // Negative N20: Strict RBAC revocation overrides leadership role in Evidence Release helpers & UI
+  const revokedMgmtRelease = canActorReleaseEvidence({
+    roleKey: 'management',
+    hasReleasePermission: false,
+    evidenceStatus: 'qc_verified',
+    actorUserId: MGMT_USER,
+    submittedByUserId: SUP_USER,
+  });
+  const revokedExecVerify = canActorVerifyEvidence({
+    roleKey: 'executive_director',
+    hasVerifyPermission: false,
+    actorUserId: EXEC_USER,
+    submittedByUserId: SUP_USER,
+  });
+  check(
+    'Negative N20',
+    'Revoking evidence.release or evidence.qc_verify blocks action even for Management / Executive Director without hardcoded UI bypasses',
+    !revokedMgmtRelease.allowed &&
+      !revokedExecVerify.allowed &&
+      !releaseQueueSrc.includes("currentRoleKey === 'management' ||\n                  currentRoleKey === 'executive_director'") &&
+      !releaseQueueSrc.includes("currentRoleKey === 'management' || currentRoleKey === 'executive_director'"),
+    'Client Release & QC verification strictly obey database role_permissions toggles with zero hardcoded leadership UI bypasses'
+  );
+
   // ============================================================================
   // SUMMARY OUTPUT
   // ============================================================================

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -16,9 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { supabase } from '../../lib/supabase';
 import { ClientPortalService, PortalProjectSummary, formatDateTime } from '../../services/clientPortalService';
 import {
   AUDIENCE_SCOPE_LABELS,
+  CONSTRUCTION_STAGE_OPTIONS,
   ClientReleaseAudienceScope,
   EvidenceClientReleaseRecord,
   EvidenceVerificationRecord,
@@ -28,6 +30,9 @@ import {
   RELEASE_STATUS_META,
   StoredMediaAsset,
   canActorReleaseEvidence,
+  hasLinkedClient,
+  inferConstructionStage,
+  resolveProjectClientName,
 } from '../../services/evidenceWorkflowService';
 import { StatusText } from '../client-portal/ClientPortalShared';
 import { EvidenceMediaViewer } from './EvidenceMediaViewer';
@@ -65,6 +70,8 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
   const [floorLevel, setFloorLevel] = useState('');
   const [milestoneLabel, setMilestoneLabel] = useState('');
   const [workPackageLabel, setWorkPackageLabel] = useState('');
+  const [constructionStage, setConstructionStage] = useState<string>(CONSTRUCTION_STAGE_OPTIONS[0]);
+  const [workDate, setWorkDate] = useState('');
   const [audienceScope, setAudienceScope] =
     useState<ClientReleaseAudienceScope>('all_authorized_clients');
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
@@ -92,40 +99,67 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const pid = fixedProjectId || selectedProjectFilter || undefined;
-      const [projList, evList, verList, relList] = await Promise.all([
-        ClientPortalService.getAllProjectsSummary(),
-        EvidenceWorkflowService.fetchProjectEvidenceRegister(pid),
-        EvidenceWorkflowService.fetchProjectVerificationRecords(pid),
-        EvidenceWorkflowService.fetchClientReleasesInternal(pid),
-      ]);
-      setProjects(projList);
-      // Strictly QC-verified items ONLY in the Release Queue
-      const onlyQcVerified = evList.filter((e) => e.workflow_status === 'qc_verified');
-      setVerifiedItems(onlyQcVerified);
-      setVerifications(verList);
-      setReleases(relList);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      if (!silent) setError(null);
+      try {
+        const pid = fixedProjectId || selectedProjectFilter || undefined;
+        const [projList, evList, verList, relList] = await Promise.all([
+          ClientPortalService.getAllProjectsSummary(),
+          EvidenceWorkflowService.fetchProjectEvidenceRegister(pid),
+          EvidenceWorkflowService.fetchProjectVerificationRecords(pid),
+          EvidenceWorkflowService.fetchClientReleasesInternal(pid),
+        ]);
+        setProjects(projList);
+        // Strictly QC-verified items ONLY in the Release Queue
+        const onlyQcVerified = evList.filter((e) => e.workflow_status === 'qc_verified');
+        setVerifiedItems(onlyQcVerified);
+        setVerifications(verList);
+        setReleases(relList);
 
-      if (selectedEvidence) {
-        const match = onlyQcVerified.find((e) => e.id === selectedEvidence.id) || onlyQcVerified[0] || null;
-        setSelectedEvidence(match);
-      } else {
-        setSelectedEvidence(onlyQcVerified[0] || null);
+        if (selectedEvidence) {
+          const match =
+            onlyQcVerified.find((e) => e.id === selectedEvidence.id) || onlyQcVerified[0] || null;
+          setSelectedEvidence(match);
+        } else {
+          setSelectedEvidence(onlyQcVerified[0] || null);
+        }
+      } catch (err: any) {
+        if (!silent) setError(err?.message || 'Unable to load Client Release Queue.');
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to load Client Release Queue.');
-    } finally {
-      setLoading(false);
-    }
-  }, [fixedProjectId, selectedProjectFilter, selectedEvidence?.id]);
+    },
+    [fixedProjectId, selectedProjectFilter, selectedEvidence?.id]
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData]);
+
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const channelName = `client-release-queue-${fixedProjectId || 'all'}`;
+    const filterOpt = fixedProjectId ? `project_id=eq.${fixedProjectId}` : undefined;
+    const triggerReload = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void loadData(true);
+      }, 300);
+    };
+
+    const channel = supabase
+      .channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_evidence', filter: filterOpt }, triggerReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'evidence_client_releases', filter: filterOpt }, triggerReload)
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [fixedProjectId, loadData]);
 
   // Populate composer defaults whenever selectedEvidence changes
   useEffect(() => {
@@ -141,6 +175,15 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
     setFloorLevel(selectedEvidence.floor_level || '');
     setMilestoneLabel(selectedEvidence.milestone_label || '');
     setWorkPackageLabel(selectedEvidence.work_activity || '');
+    setConstructionStage(
+      selectedEvidence.construction_stage ||
+        inferConstructionStage(selectedEvidence.evidence_category, selectedEvidence.milestone_label)
+    );
+    setWorkDate(
+      selectedEvidence.captured_at
+        ? selectedEvidence.captured_at.slice(0, 10)
+        : new Date().toISOString().slice(0, 10)
+    );
     setAudienceScope('all_authorized_clients');
     setSelectedContactIds([]);
     setSelectedInternalPaths(selectedEvidence.media_items.map((m) => m.storage_path));
@@ -187,6 +230,10 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
       setError(releaseGuard.reason || 'You are not authorized to release evidence.');
       return;
     }
+    if (!hasLinkedClient(selectedEvidence.project, contacts.length)) {
+      setError('This project does not have an authorized linked client account for Client Portal release.');
+      return;
+    }
     const chosenAssets = selectedEvidence.media_items.filter((m) =>
       selectedInternalPaths.includes(m.storage_path)
     );
@@ -218,13 +265,16 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
         floorLevel: floorLevel.trim(),
         milestoneLabel: milestoneLabel.trim(),
         workPackageLabel: workPackageLabel.trim(),
+        constructionStage,
+        workDate,
         actorName,
+        actorUserId: user?.id,
       });
       setConfirmReleaseOpen(false);
       setNotice(
         `${rel.release_ref} published to the Client Portal (${AUDIENCE_SCOPE_LABELS[rel.audience_scope]}).`
       );
-      await loadData();
+      await loadData(false);
     } catch (err: any) {
       setError(err?.message || 'Unable to release evidence to client.');
     } finally {
@@ -463,7 +513,11 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                       {selectedEvidence.title}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      {selectedEvidence.project?.project_code} — {selectedEvidence.project?.name} · Submitted by {selectedEvidence.submitted_by_name}
+                      {selectedEvidence.project?.project_code} — {selectedEvidence.project?.name} · Client:{' '}
+                      <strong className="text-slate-700">
+                        {resolveProjectClientName(selectedEvidence.project) || 'Authorized Contacts'}
+                      </strong>{' '}
+                      · Submitted by {selectedEvidence.submitted_by_name}
                     </p>
                   </div>
 
@@ -580,6 +634,33 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                       </div>
 
                       <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Construction Stage *
+                        </label>
+                        <select
+                          value={constructionStage}
+                          onChange={(e) => setConstructionStage(e.target.value)}
+                          className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white"
+                        >
+                          {CONSTRUCTION_STAGE_OPTIONS.map((stage) => (
+                            <option key={stage} value={stage}>
+                              {stage}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Work / Capture Date
+                        </label>
+                        <input
+                          type="date"
+                          value={workDate}
+                          onChange={(e) => setWorkDate(e.target.value)}
+                          className="w-full h-9 px-3 rounded-lg border border-slate-200"
+                        />
+                      </div>
+                      <div>
                         <label className="block font-semibold text-slate-700 mb-1">Area / Zone</label>
                         <input
                           type="text"
@@ -683,9 +764,7 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
               const canManage =
                 rel.is_active_release &&
                 (rel.release_status === 'released' || rel.release_status === 'corrected') &&
-                (currentRoleKey === 'management' ||
-                  currentRoleKey === 'executive_director' ||
-                  hasPermission('evidence.release'));
+                hasPermission('evidence.release');
 
               return (
                 <div
@@ -783,7 +862,8 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
               <p><strong>Internal Ref:</strong> {selectedEvidence.evidence_ref}</p>
-              <p><strong>Area:</strong> {areaLabel || selectedEvidence.area_label}</p>
+              <p><strong>Construction Stage:</strong> {constructionStage}</p>
+              <p><strong>Area &amp; Work Date:</strong> {areaLabel || selectedEvidence.area_label} · {workDate}</p>
               <p><strong>QC Verified By:</strong> {latestQcRecord?.reviewer_name || 'Technical/QC'}</p>
             </div>
 

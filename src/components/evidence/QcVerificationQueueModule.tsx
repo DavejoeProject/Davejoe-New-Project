@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { supabase } from '../../lib/supabase';
 import { ClientPortalService, PortalProjectSummary, formatDateTime } from '../../services/clientPortalService';
 import {
   EVIDENCE_CATEGORY_LABELS,
@@ -24,6 +25,7 @@ import {
   StoredMediaAsset,
   WORKFLOW_STATUS_META,
   canActorVerifyEvidence,
+  inferConstructionStage,
 } from '../../services/evidenceWorkflowService';
 import { StatusText } from '../client-portal/ClientPortalShared';
 import { EvidenceMediaViewer } from './EvidenceMediaViewer';
@@ -77,38 +79,64 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const pid = fixedProjectId || selectedProjectFilter || undefined;
-      const [projList, evList, verList] = await Promise.all([
-        ClientPortalService.getAllProjectsSummary(),
-        EvidenceWorkflowService.fetchProjectEvidenceRegister(pid),
-        EvidenceWorkflowService.fetchProjectVerificationRecords(pid),
-      ]);
-      setProjects(projList);
-      setEvidenceList(evList);
-      setVerifications(verList);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      if (!silent) setError(null);
+      try {
+        const pid = fixedProjectId || selectedProjectFilter || undefined;
+        const [projList, evList, verList] = await Promise.all([
+          ClientPortalService.getAllProjectsSummary(),
+          EvidenceWorkflowService.fetchProjectEvidenceRegister(pid),
+          EvidenceWorkflowService.fetchProjectVerificationRecords(pid),
+        ]);
+        setProjects(projList);
+        setEvidenceList(evList);
+        setVerifications(verList);
 
-      if (selectedEvidence) {
-        const refreshed = evList.find((e) => e.id === selectedEvidence.id) || null;
-        setSelectedEvidence(refreshed);
-      } else {
-        const firstPending =
-          evList.find((e) => e.workflow_status === 'internal_pending_verification') || evList[0] || null;
-        setSelectedEvidence(firstPending);
+        if (selectedEvidence) {
+          const refreshed = evList.find((e) => e.id === selectedEvidence.id) || null;
+          setSelectedEvidence(refreshed);
+        } else {
+          const firstPending =
+            evList.find((e) => e.workflow_status === 'internal_pending_verification') || evList[0] || null;
+          setSelectedEvidence(firstPending);
+        }
+      } catch (err: any) {
+        if (!silent) setError(err?.message || 'Unable to load QC verification queue.');
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to load QC verification queue.');
-    } finally {
-      setLoading(false);
-    }
-  }, [fixedProjectId, selectedProjectFilter, selectedEvidence?.id]);
+    },
+    [fixedProjectId, selectedProjectFilter, selectedEvidence?.id]
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData]);
+
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const channelName = `qc-verification-queue-${fixedProjectId || 'all'}`;
+    const filterOpt = fixedProjectId ? `project_id=eq.${fixedProjectId}` : undefined;
+    const triggerReload = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void loadData(true);
+      }, 300);
+    };
+
+    const channel = supabase
+      .channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_evidence', filter: filterOpt }, triggerReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'evidence_verification_records', filter: filterOpt }, triggerReload)
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [fixedProjectId, loadData]);
 
   useEffect(() => {
     if (!selectedEvidence?.project_id) {
@@ -390,11 +418,19 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
               <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-xs">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                   <div>
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-mono font-bold text-slate-900">{selectedEvidence.evidence_ref}</span>
                       <span className="font-mono text-slate-500">Version {selectedEvidence.current_version}</span>
                       <span className="text-slate-400">·</span>
                       <span className="font-semibold text-[#18b892]">
+                        {selectedEvidence.construction_stage ||
+                          inferConstructionStage(
+                            selectedEvidence.evidence_category,
+                            selectedEvidence.milestone_label
+                          )}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-600">
                         {EVIDENCE_CATEGORY_LABELS[selectedEvidence.evidence_category]}
                       </span>
                     </div>

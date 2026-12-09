@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   Camera,
   CheckCircle2,
   Clock,
@@ -9,6 +10,7 @@ import {
   Inbox,
   Loader2,
   Lock,
+  MapPin,
   MessageSquareWarning,
   RefreshCw,
   Search,
@@ -19,10 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateTime } from '../../../services/clientPortalService';
+import { supabase } from '../../../lib/supabase';
 import { sanitizeClientPortalError } from '../../../lib/portalSecurity';
 import {
   CLIENT_SUBMISSION_CATEGORY_LABELS,
   CLIENT_SUBMISSION_STATUS_META,
+  CONSTRUCTION_STAGE_OPTIONS,
   ClientSubmissionCategory,
   ClientSubmittedEvidenceRecord,
   EvidenceClientReleaseRecord,
@@ -49,7 +53,7 @@ function matchesMediaType(items: StoredMediaAsset[], filter: MediaTypeFilter): b
 }
 
 // ==============================================================================
-// 1. PROJECT UPDATES & VERIFIED EVIDENCE (CLIENT RELEASED ITEMS ONLY)
+// 1. PROJECT PROGRESS & SITE UPDATES (CLIENT RELEASED EVIDENCE JOURNAL)
 // ==============================================================================
 export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> = ({ ctx }) => {
   const { bundle, dashboardProfile, onNavigate, onSuccess, onError } = ctx;
@@ -58,10 +62,10 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
   const [loading, setLoading] = useState(true);
   const [releases, setReleases] = useState<EvidenceClientReleaseRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [stageFilter, setStageFilter] = useState('all');
   const [areaFilter, setAreaFilter] = useState('all');
   const [floorFilter, setFloorFilter] = useState('all');
   const [packageFilter, setPackageFilter] = useState('all');
-  const [milestoneFilter, setMilestoneFilter] = useState('all');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaTypeFilter>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -69,21 +73,69 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
   const [ackNotes, setAckNotes] = useState<Record<string, string>>({});
   const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
 
-  const loadReleased = useCallback(async () => {
-    setLoading(true);
-    try {
-      const rows = await EvidenceWorkflowService.fetchReleasedEvidenceForClient(bundle.project.id);
-      setReleases(rows);
-    } catch (err) {
-      onError(sanitizeClientPortalError(err, 'Unable to load released project evidence.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [bundle.project.id, onError]);
+  const loadReleased = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const rows = await EvidenceWorkflowService.fetchReleasedEvidenceForClient(
+          bundle.project.id
+        );
+        setReleases(rows);
+      } catch (err) {
+        if (!silent) {
+          onError(sanitizeClientPortalError(err, 'Unable to load project progress updates.'));
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [bundle.project.id, onError]
+  );
 
   useEffect(() => {
-    void loadReleased();
+    void loadReleased(false);
   }, [loadReleased]);
+
+  // Live sync when Management releases, corrects, or revokes a release for this project
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const channel = supabase
+      .channel(`portal-progress-releases-${bundle.project.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'evidence_client_releases',
+          filter: `project_id=eq.${bundle.project.id}`,
+        },
+        () => {
+          if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+          realtimeTimerRef.current = setTimeout(() => {
+            void loadReleased(true);
+          }, 300);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [bundle.project.id, loadReleased]);
+
+  const stageOptions = useMemo(() => {
+    const present = new Set(
+      releases
+        .map((r) => (r.construction_stage || r.milestone_label || '').trim())
+        .filter(Boolean)
+    );
+    const ordered = CONSTRUCTION_STAGE_OPTIONS.filter((s) => present.has(s));
+    const extras = Array.from(present)
+      .filter((s) => !CONSTRUCTION_STAGE_OPTIONS.includes(s as (typeof CONSTRUCTION_STAGE_OPTIONS)[number]))
+      .sort();
+    return [...ordered, ...extras];
+  }, [releases]);
 
   const areaOptions = useMemo(
     () => Array.from(new Set(releases.map((r) => r.area_label).filter(Boolean))).sort(),
@@ -103,56 +155,48 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
       ).sort(),
     [releases]
   );
-  const milestoneOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(releases.map((r) => r.milestone_label).filter((v): v is string => Boolean(v)))
-      ).sort(),
-    [releases]
-  );
 
   const filteredReleases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return releases.filter((r) => {
-      if (areaFilter !== 'all' && r.area_label !== areaFilter) return false;
-      if (floorFilter !== 'all' && (r.floor_level || '') !== floorFilter) return false;
-      if (packageFilter !== 'all' && (r.work_package_label || '') !== packageFilter) return false;
-      if (milestoneFilter !== 'all' && (r.milestone_label || '') !== milestoneFilter) return false;
-      if (!matchesMediaType(r.client_media_items || [], mediaTypeFilter)) return false;
+    return releases
+      .filter((r) => {
+        const effectiveStage = (r.construction_stage || r.milestone_label || '').trim();
+        if (stageFilter !== 'all' && effectiveStage !== stageFilter) return false;
+        if (areaFilter !== 'all' && r.area_label !== areaFilter) return false;
+        if (floorFilter !== 'all' && (r.floor_level || '') !== floorFilter) return false;
+        if (packageFilter !== 'all' && (r.work_package_label || '') !== packageFilter) return false;
+        if (!matchesMediaType(r.client_media_items || [], mediaTypeFilter)) return false;
 
-      if (dateFrom) {
-        const d = new Date(r.released_at).toISOString().slice(0, 10);
-        if (d < dateFrom) return false;
-      }
-      if (dateTo) {
-        const d = new Date(r.released_at).toISOString().slice(0, 10);
-        if (d > dateTo) return false;
-      }
+        const effectiveDate = r.work_date || new Date(r.released_at).toISOString().slice(0, 10);
+        if (dateFrom && effectiveDate < dateFrom) return false;
+        if (dateTo && effectiveDate > dateTo) return false;
 
-      if (q) {
-        const text = [
-          r.release_ref,
-          r.client_facing_title,
-          r.client_facing_description,
-          r.area_label,
-          r.floor_level,
-          r.milestone_label,
-          r.work_package_label,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!text.includes(q)) return false;
-      }
-      return true;
-    });
+        if (q) {
+          const text = [
+            r.release_ref,
+            r.client_facing_title,
+            r.client_facing_description,
+            effectiveStage,
+            r.area_label,
+            r.floor_level,
+            r.milestone_label,
+            r.work_package_label,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.released_at).getTime() - new Date(a.released_at).getTime());
   }, [
     releases,
     searchQuery,
+    stageFilter,
     areaFilter,
     floorFilter,
     packageFilter,
-    milestoneFilter,
     mediaTypeFilter,
     dateFrom,
     dateTo,
@@ -163,7 +207,7 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
     try {
       await EvidenceWorkflowService.acknowledgeReleasedEvidence(releaseId, ackNotes[releaseId]);
       onSuccess('Thank you. Your optional acknowledgement of this update has been recorded.');
-      await loadReleased();
+      await loadReleased(false);
     } catch (err) {
       onError(sanitizeClientPortalError(err, 'Unable to record acknowledgement.'));
     } finally {
@@ -175,19 +219,21 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-mono text-[#646b65]">{bundle.project.project_code}</p>
+          <p className="text-xs font-mono text-[#646b65] tabular-nums">
+            {bundle.project.project_code} · {bundle.project.name}
+          </p>
           <h1 className="font-['Playfair_Display',Georgia,serif] text-2xl sm:text-3xl font-medium text-[#1d231e] mt-0.5">
-            Project Updates &amp; Verified Evidence
+            Project Progress &amp; Site Updates
           </h1>
           <p className="text-xs text-[#646b65] mt-1">
-            Authorised project evidence that has passed Technical QC verification and formal client release.
+            Visual progress journal of site work that has passed Davejoe quality verification and formal client release.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadReleased()}
+            onClick={() => void loadReleased(false)}
             className="h-9 px-3 rounded-[9px] border border-[#d6d9ce] bg-white hover:bg-[#f2f3ed] text-xs font-semibold text-[#1d231e] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#18b892]' : ''}`} />
@@ -210,7 +256,7 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
       <div className="rounded-[14px] border border-[#d9e5dc] bg-[#f4f9f5] px-4 py-3 text-xs text-[#22372a] flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#18b892] shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          <strong>Quality &amp; Commercial Separation:</strong> All items below have passed internal Davejoe Technical QC verification and been authorised for client release. Viewing or acknowledging a project update confirms receipt of progress documentation and does not automatically approve commercial variations or payments.
+          <strong>Quality &amp; Commercial Separation:</strong> Every visual record shown here has passed internal quality inspection and formal client release approval. Viewing or acknowledging an update records receipt of site progress and does not automatically approve commercial variations or payments.
         </p>
       </div>
 
@@ -223,10 +269,24 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search updates by title, area, milestone, or reference..."
+              placeholder="Search progress updates by title, stage, area, or reference..."
               className="w-full h-9 pl-8 pr-3 rounded-[9px] border border-[#d6d9ce] bg-[#fcfcf9] text-xs text-[#1d231e] focus:outline-none focus:border-[#18b892]"
             />
           </div>
+
+          <select
+            value={stageFilter}
+            onChange={(e) => setStageFilter(e.target.value)}
+            aria-label="Filter by construction stage"
+            className="h-9 px-2.5 rounded-[9px] border border-[#d6d9ce] bg-white text-xs text-[#1d231e]"
+          >
+            <option value="all">All Construction Stages</option>
+            {stageOptions.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
 
           <select
             value={areaFilter}
@@ -241,22 +301,6 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
               </option>
             ))}
           </select>
-
-          {floorOptions.length > 0 && (
-            <select
-              value={floorFilter}
-              onChange={(e) => setFloorFilter(e.target.value)}
-              aria-label="Filter by floor"
-              className="h-9 px-2.5 rounded-[9px] border border-[#d6d9ce] bg-white text-xs text-[#1d231e]"
-            >
-              <option value="all">All Floors</option>
-              {floorOptions.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          )}
 
           {packageOptions.length > 0 && (
             <select
@@ -274,17 +318,17 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
             </select>
           )}
 
-          {milestoneOptions.length > 0 && (
+          {floorOptions.length > 0 && (
             <select
-              value={milestoneFilter}
-              onChange={(e) => setMilestoneFilter(e.target.value)}
-              aria-label="Filter by milestone"
+              value={floorFilter}
+              onChange={(e) => setFloorFilter(e.target.value)}
+              aria-label="Filter by floor"
               className="h-9 px-2.5 rounded-[9px] border border-[#d6d9ce] bg-white text-xs text-[#1d231e]"
             >
-              <option value="all">All Milestones</option>
-              {milestoneOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+              <option value="all">All Floors</option>
+              {floorOptions.map((f) => (
+                <option key={f} value={f}>
+                  {f}
                 </option>
               ))}
             </select>
@@ -324,10 +368,10 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
           />
 
           {(searchQuery ||
+            stageFilter !== 'all' ||
             areaFilter !== 'all' ||
             floorFilter !== 'all' ||
             packageFilter !== 'all' ||
-            milestoneFilter !== 'all' ||
             mediaTypeFilter !== 'all' ||
             dateFrom ||
             dateTo) && (
@@ -335,10 +379,10 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
               type="button"
               onClick={() => {
                 setSearchQuery('');
+                setStageFilter('all');
                 setAreaFilter('all');
                 setFloorFilter('all');
                 setPackageFilter('all');
-                setMilestoneFilter('all');
                 setMediaTypeFilter('all');
                 setDateFrom('');
                 setDateTo('');
@@ -351,69 +395,79 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
         </div>
       </div>
 
-      {/* Released Evidence Cards */}
+      {/* Released Progress Journal Cards (Latest First) */}
       {loading ? (
         <div className="rounded-[16px] border border-[#e5e7dd] bg-white p-12 flex items-center justify-center gap-2 text-xs text-[#646b65]">
           <Loader2 className="w-5 h-5 animate-spin text-[#18b892]" />
-          Loading verified project updates...
+          Loading project progress updates...
         </div>
       ) : filteredReleases.length === 0 ? (
         <div className="rounded-[16px] border border-[#e5e7dd] bg-white p-10 text-center space-y-2">
           <Camera className="w-9 h-9 text-[#a0a79d] mx-auto" />
           <p className="text-sm font-semibold text-[#1d231e]">
             {releases.length === 0
-              ? 'No Verified Evidence Released Yet'
-              : 'No Released Updates Match Your Filters'}
+              ? 'No Project Progress Updates Published Yet'
+              : 'No Progress Updates Match Your Filters'}
           </p>
           <p className="text-xs text-[#646b65] max-w-md mx-auto">
             {releases.length === 0
-              ? 'Site documentation is published here only after passing Davejoe Technical QC inspection and formal client release approval.'
-              : 'Adjust or reset your area, milestone, or date filters to view available updates.'}
+              ? 'Site progress photographs and videos are published here once they pass Davejoe Technical QC inspection and formal client release approval.'
+              : 'Adjust or reset your stage, area, work package, or date filters to view available updates.'}
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-5">
           {filteredReleases.map((rel) => {
             const statusMeta = RELEASE_STATUS_META[rel.release_status] || {
               label: 'Released to Client',
               tone: 'emerald' as const,
             };
+            const effectiveStage = rel.construction_stage || rel.milestone_label || 'Site Progress';
             const isBusy = acknowledgingId === rel.id;
 
             return (
               <article
                 key={rel.id}
-                className="rounded-[16px] border border-[#e5e7dd] bg-white p-5 space-y-4 shadow-2xs"
+                className="rounded-[16px] border border-[#e5e7dd] bg-white p-5 sm:p-6 space-y-4 shadow-2xs"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f0f1ea] pb-3.5">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#646b65]">
-                      <span>{rel.release_ref}</span>
-                      <span>&middot;</span>
-                      <span>v{rel.release_version}</span>
-                      <span>&middot;</span>
-                      <span>Released {formatDateTime(rel.released_at)}</span>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f0f1ea] pb-4">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-bold uppercase tracking-wider text-[#18b892]">
+                        {effectiveStage}
+                      </span>
+                      <span className="text-[#c5cbc0]">&middot;</span>
+                      <span className="font-mono text-[#646b65] tabular-nums">
+                        {rel.release_ref} · v{rel.release_version}
+                      </span>
+                      <span className="text-[#c5cbc0]">&middot;</span>
+                      <span className="text-[#646b65] tabular-nums">
+                        Published {formatDateTime(rel.released_at)}
+                      </span>
                     </div>
-                    <h2 className="text-base sm:text-lg font-bold text-[#1d231e]">
+
+                    <h2 className="font-['Playfair_Display',Georgia,serif] text-lg sm:text-xl font-medium text-[#1d231e]">
                       {rel.client_facing_title}
                     </h2>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[#4c564f]">
-                      <span className="px-2 py-0.5 rounded-md bg-[#f8f8f4] border border-[#e5e7dd] font-medium">
-                        Area: {rel.area_label}
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4c564f] tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#18b892]" />
+                        <span>
+                          <strong className="text-[#1d231e]">{rel.area_label}</strong>
+                          {rel.floor_level ? ` · ${rel.floor_level}` : ''}
+                        </span>
                       </span>
-                      {rel.floor_level && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#f8f8f4] border border-[#e5e7dd]">
-                          {rel.floor_level}
-                        </span>
-                      )}
                       {rel.work_package_label && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#f8f8f4] border border-[#e5e7dd]">
-                          {rel.work_package_label}
+                        <span>
+                          &middot; Work Package:{' '}
+                          <strong className="text-[#1d231e]">{rel.work_package_label}</strong>
                         </span>
                       )}
-                      {rel.milestone_label && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#edf2e8] text-[#22372a] font-medium">
-                          Milestone: {rel.milestone_label}
+                      {rel.work_date && (
+                        <span className="inline-flex items-center gap-1">
+                          &middot; <Calendar className="w-3.5 h-3.5 text-[#646b65]" /> Work Date:{' '}
+                          <strong className="text-[#1d231e]">{rel.work_date}</strong>
                         </span>
                       )}
                     </div>
@@ -424,7 +478,7 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
 
                 {rel.release_status === 'corrected' && rel.release_reason_note && (
                   <div className="rounded-[10px] border border-[#d6e4ee] bg-[#f4f8fb] px-3.5 py-2.5 text-xs text-[#23435a]">
-                    <strong>Correction Note:</strong> {rel.release_reason_note}
+                    <strong>Update Note:</strong> {rel.release_reason_note}
                   </div>
                 )}
 
@@ -432,13 +486,15 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
                   {rel.client_facing_description}
                 </p>
 
-                {/* Signed Released Media Only (released-client-evidence bucket) */}
+                {/* Grouped Verified Photos & Videos (released-client-evidence bucket only) */}
                 <EvidenceMediaViewer
                   items={rel.client_media_items || []}
+                  variant="gallery"
+                  showVaultBadges={false}
                   emptyText="No media attachments included in this release."
                 />
 
-                {/* Optional Client Acknowledgement (Explicitly NOT contractual approval) */}
+                {/* Optional Client Acknowledgement */}
                 <div className="pt-3 border-t border-[#f0f1ea] flex flex-wrap items-center justify-between gap-3">
                   {rel.client_acknowledged ? (
                     <div className="flex items-center gap-2 text-xs text-[#22372a]">
@@ -449,7 +505,9 @@ export const PortalVerifiedEvidenceView: React.FC<{ ctx: PortalCommonContext }> 
                         {rel.client_acknowledged_at
                           ? ` on ${formatDateTime(rel.client_acknowledged_at)}`
                           : ''}
-                        {rel.client_acknowledgement_note ? ` — "${rel.client_acknowledgement_note}"` : ''}
+                        {rel.client_acknowledgement_note
+                          ? ` — "${rel.client_acknowledgement_note}"`
+                          : ''}
                       </span>
                     </div>
                   ) : cap.isReadOnly ? (

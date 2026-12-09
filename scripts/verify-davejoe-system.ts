@@ -147,6 +147,17 @@ const portalTypesPath = path.join(rootDir, 'src/components/client-portal/portal/
 const workflowServicePath = path.join(rootDir, 'src/services/clientPortalWorkflowService.ts');
 const accountsDashPath = path.join(rootDir, 'src/components/accounts/AccountsDashboard.tsx');
 const opsModulePath = path.join(rootDir, 'src/components/client-portal/ClientPortalOperationsModule.tsx');
+const evidenceUpgradeMigrationPath = path.join(
+  rootDir,
+  'supabase/migrations/20261209000003_evidence_register_stage_release_upgrade.sql'
+);
+const evidenceRegisterPath = path.join(rootDir, 'src/components/evidence/EvidenceRegisterModule.tsx');
+const evidenceReleaseModalPath = path.join(rootDir, 'src/components/evidence/EvidenceReleaseModal.tsx');
+const releaseQueuePath = path.join(rootDir, 'src/components/evidence/ClientReleaseQueueModule.tsx');
+const portalEvidencePath = path.join(
+  rootDir,
+  'src/components/client-portal/portal/PortalEvidenceViews.tsx'
+);
 
 const migrationSql = fs.readFileSync(migrationPath, 'utf8');
 const edgeFnTs = fs.readFileSync(edgeFnPath, 'utf8');
@@ -159,6 +170,11 @@ const portalTypesTs = fs.readFileSync(portalTypesPath, 'utf8');
 const workflowServiceTs = fs.readFileSync(workflowServicePath, 'utf8');
 const accountsDashTs = fs.readFileSync(accountsDashPath, 'utf8');
 const opsModuleTs = fs.readFileSync(opsModulePath, 'utf8');
+const evidenceUpgradeSql = fs.readFileSync(evidenceUpgradeMigrationPath, 'utf8');
+const evidenceRegisterTs = fs.readFileSync(evidenceRegisterPath, 'utf8');
+const evidenceReleaseModalTs = fs.readFileSync(evidenceReleaseModalPath, 'utf8');
+const releaseQueueTs = fs.readFileSync(releaseQueuePath, 'utf8');
+const portalEvidenceTs = fs.readFileSync(portalEvidencePath, 'utf8');
 
 const tokenColumns = [
   'confirmation_token',
@@ -287,6 +303,34 @@ const checks: { name: string; pass: boolean }[] = [
       accountsDashTs.includes("'client-financials'") &&
       opsModuleTs.includes('MobilisationGovernancePanel') &&
       opsModuleTs.includes('ClientFinancialManagementModule'),
+  },
+  {
+    name: 'Evidence Register Upgrade migration pins search_path, validates project-client link & multi-item QC provenance, and registers realtime',
+    pass:
+      evidenceUpgradeSql.includes('SECURITY DEFINER') &&
+      evidenceUpgradeSql.includes('SET search_path = public, pg_temp') &&
+      evidenceUpgradeSql.includes('ADD COLUMN IF NOT EXISTS construction_stage text') &&
+      evidenceUpgradeSql.includes('ADD COLUMN IF NOT EXISTS work_date date') &&
+      evidenceUpgradeSql.includes('ADD COLUMN IF NOT EXISTS additional_evidence_ids uuid[]') &&
+      evidenceUpgradeSql.includes('trg_guard_evidence_client_release') &&
+      evidenceUpgradeSql.includes("'project_evidence'") &&
+      evidenceUpgradeSql.includes("'evidence_verification_records'") &&
+      evidenceUpgradeSql.includes("'evidence_client_releases'"),
+  },
+  {
+    name: 'Evidence Register, Release Modal, and Release Queue enforce strict RBAC (no leadership bypass) & Client Portal excludes internal notes',
+    pass:
+      !releaseQueueTs.includes("currentRoleKey === 'management' ||\n                  currentRoleKey === 'executive_director'") &&
+      !releaseQueueTs.includes("currentRoleKey === 'management' || currentRoleKey === 'executive_director'") &&
+      evidenceRegisterTs.includes('EvidenceInspectVerifyModal') &&
+      evidenceRegisterTs.includes('EvidenceReleaseModal') &&
+      evidenceRegisterTs.includes("hasPermission('evidence.release')") &&
+      evidenceRegisterTs.includes("hasPermission('evidence.qc_verify')") &&
+      evidenceReleaseModalTs.includes('hasLinkedClient') &&
+      evidenceReleaseModalTs.includes('CONSTRUCTION_STAGE_OPTIONS') &&
+      portalEvidenceTs.includes('Project Progress &amp; Site Updates') &&
+      !portalEvidenceTs.includes('internal_notes') &&
+      !portalEvidenceTs.includes('fetchProjectEvidenceRegister'),
   },
 ];
 
