@@ -22,6 +22,24 @@ interface ProjectOption {
   location: string | null;
 }
 
+interface RawProjectRow {
+  id: string;
+  name: string;
+  project_code: string | null;
+  status: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+}
+
+function composeProjectLocation(row: RawProjectRow): string | null {
+  const parts = [row.address, row.city, row.state, row.country]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim());
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
 interface PackageRollup {
   project_id: string;
   approval_status: string | null;
@@ -36,7 +54,7 @@ interface WorkPackagesWorkspaceModuleProps {
 export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModuleProps> = ({
   onBackToDashboard,
 }) => {
-  const { currentRoleKey, hasRole, hasAnyPermission } = useAuth();
+  const { hasAnyPermission } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [projects, setProjects] = useState<ProjectOption[]>([]);
@@ -47,30 +65,21 @@ export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModulePr
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Separate menu/view visibility from action permissions (manage / approve)
+  // Granular action permissions (seeded in role_permissions for Leadership & authorized roles)
   const canManage = useMemo(
     () =>
-      hasRole('management') ||
-      hasRole('executive_director') ||
-      currentRoleKey === 'management' ||
-      currentRoleKey === 'executive_director' ||
       hasAnyPermission([
         'work_packages.manage',
         'work_packages.create',
         'work_packages.update',
         'Manage Work Packages',
       ]),
-    [hasRole, hasAnyPermission, currentRoleKey]
+    [hasAnyPermission]
   );
 
   const canApprove = useMemo(
-    () =>
-      hasRole('management') ||
-      hasRole('executive_director') ||
-      currentRoleKey === 'management' ||
-      currentRoleKey === 'executive_director' ||
-      hasAnyPermission(['work_packages.approve', 'Approve Work Packages']),
-    [hasRole, hasAnyPermission, currentRoleKey]
+    () => hasAnyPermission(['work_packages.approve', 'Approve Work Packages']),
+    [hasAnyPermission]
   );
 
   const loadWorkspaceProjects = async (isManualRefresh = false) => {
@@ -82,7 +91,7 @@ export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModulePr
       const [projectsRes, packagesRes] = await Promise.all([
         supabase
           .from('projects')
-          .select('id, name, project_code, status, location')
+          .select('id, name, project_code, status, address, city, state, country')
           .order('created_at', { ascending: false }),
         supabase
           .from('project_work_packages')
@@ -93,7 +102,13 @@ export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModulePr
         throw projectsRes.error;
       }
 
-      const loadedProjects = (projectsRes.data || []) as ProjectOption[];
+      const loadedProjects: ProjectOption[] = ((projectsRes.data || []) as RawProjectRow[]).map((row) => ({
+        id: row.id,
+        name: row.name,
+        project_code: row.project_code ?? null,
+        status: row.status ?? null,
+        location: composeProjectLocation(row),
+      }));
       setProjects(loadedProjects);
 
       // Work packages table rollup (graceful if migration not yet executed)
@@ -315,6 +330,7 @@ export const WorkPackagesWorkspaceModule: React.FC<WorkPackagesWorkspaceModulePr
                     <option key={project.id} value={project.id}>
                       {project.project_code ? `${project.project_code} — ` : ''}
                       {project.name}
+                      {project.location ? ` · ${project.location}` : ''}
                       {suffix}
                     </option>
                   );

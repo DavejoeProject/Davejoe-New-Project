@@ -388,15 +388,16 @@ export function canActorVerifyEvidence(params: {
   }
   const normalizedRole = String(roleKey || '').toLowerCase();
   const roleEligible =
-    normalizedRole === 'technical' ||
-    normalizedRole === 'management' ||
-    normalizedRole === 'executive_director' ||
-    Boolean(hasVerifyPermission);
+    hasVerifyPermission !== undefined
+      ? Boolean(hasVerifyPermission)
+      : normalizedRole === 'technical' ||
+        normalizedRole === 'management' ||
+        normalizedRole === 'executive_director';
 
   if (!roleEligible) {
     return {
       allowed: false,
-      reason: 'Only Technical/QC or Management Leadership personnel may verify internal evidence.',
+      reason: 'You do not hold evidence QC verification permission.',
     };
   }
   if (
@@ -452,7 +453,9 @@ export function canActorReleaseEvidence(params: {
     };
   }
   const roleEligible =
-    GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) || Boolean(hasReleasePermission);
+    hasReleasePermission !== undefined
+      ? Boolean(hasReleasePermission)
+      : GLOBAL_OVERSIGHT_ROLES.has(normalizedRole);
 
   if (!roleEligible) {
     return {
@@ -534,15 +537,16 @@ export function canActorReviewClientSubmission(params: {
     };
   }
 
-  if (GLOBAL_OVERSIGHT_ROLES.has(normalizedRole)) {
-    return { allowed: true };
-  }
+  const hasExplicitPermissionInputs =
+    hasReviewPermission !== undefined || hasVerifyPermission !== undefined;
 
-  const roleEligible =
-    normalizedRole === 'technical' ||
-    Boolean(hasReviewPermission) ||
-    Boolean(hasVerifyPermission) ||
-    Boolean(assignedReviewerId && assignedReviewerId === actorUserId);
+  const roleEligible = hasExplicitPermissionInputs
+    ? Boolean(hasReviewPermission) ||
+      Boolean(hasVerifyPermission) ||
+      Boolean(assignedReviewerId && assignedReviewerId === actorUserId)
+    : GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) ||
+      normalizedRole === 'technical' ||
+      Boolean(assignedReviewerId && assignedReviewerId === actorUserId);
 
   if (!roleEligible) {
     return {

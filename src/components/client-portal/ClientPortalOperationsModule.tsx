@@ -72,14 +72,35 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
   initialTab,
   onBackToDashboard,
 }) => {
-  const { user, profile, currentRoleKey, hasPermission, hasAnyPermission } = useAuth();
+  const { user, profile, currentRoleKey, hasRole, hasPermission, hasAnyPermission } = useAuth();
 
-  const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
-  const isPortalManager = isLeadership || hasPermission('client_portal.manage');
-  const canReleaseEvidence = isLeadership || hasPermission('evidence.release');
-  const canVerifyQC = isLeadership || hasPermission('evidence.qc_verify');
+  // System-level leadership for confidential management escalations & preview
+  const isLeadership = hasRole('management') || hasRole('executive_director');
+  // Granular permissions from role_permissions (no leadership bypass)
+  const isPortalManager = hasAnyPermission([
+    'client_portal.manage',
+    'client_portal.invite',
+    'corporate_clients.manage',
+  ]);
+  const canReleaseEvidence = hasPermission('evidence.release');
+  const canVerifyQC = hasPermission('evidence.qc_verify');
   const canReviewSubmissions =
-    isLeadership || hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
+    hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
+  const canManageWorkPackages =
+    hasAnyPermission([
+      'work_packages.manage',
+      'work_packages.create',
+      'work_packages.update',
+      'Manage Work Packages',
+      'work_packages.inspect',
+      'Inspect Work Packages',
+    ]) ||
+    currentRoleKey === 'technical' ||
+    currentRoleKey === 'supervisor';
+  const canApproveWorkPackages = hasAnyPermission([
+    'work_packages.approve',
+    'Approve Work Packages',
+  ]);
 
   const actorName = useMemo(() => {
     return (
@@ -392,9 +413,9 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         <EvidenceRegisterModule fixedProjectId={fixedProjectId} />
       ) : activeTab === 'qc-verification' && canVerifyQC && mode !== 'supervisor' ? (
         <QcVerificationQueueModule fixedProjectId={fixedProjectId} />
-      ) : activeTab === 'client-release' && isPortalManager && mode !== 'supervisor' && mode !== 'qc' ? (
+      ) : activeTab === 'client-release' && canReleaseEvidence && mode !== 'supervisor' && mode !== 'qc' ? (
         <ClientReleaseQueueModule fixedProjectId={fixedProjectId} />
-      ) : activeTab === 'client-submissions' && (isPortalManager || canVerifyQC) && mode !== 'supervisor' ? (
+      ) : activeTab === 'client-submissions' && canReviewSubmissions && mode !== 'supervisor' ? (
         <ClientSubmissionsReviewModule fixedProjectId={fixedProjectId} />
       ) : activeTab === 'work-packages' && (fixedProjectId || selectedProjectId) ? (
         <WorkPackagesControlPanel
@@ -402,8 +423,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
           projectLabel={
             projects.find((p) => p.id === (fixedProjectId || selectedProjectId))?.project_code
           }
-          canManage={isPortalManager || currentRoleKey === 'technical' || currentRoleKey === 'supervisor'}
-          canApprove={isPortalManager}
+          canManage={canManageWorkPackages}
+          canApprove={canApproveWorkPackages}
         />
       ) : !bundle ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">

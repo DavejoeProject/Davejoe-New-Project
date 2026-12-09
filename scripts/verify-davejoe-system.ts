@@ -138,12 +138,14 @@ const edgeFnPath = path.join(rootDir, 'supabase/functions/admin-manage-user/inde
 const authServicePath = path.join(rootDir, 'src/services/authService.ts');
 const authContextPath = path.join(rootDir, 'src/context/AuthContext.tsx');
 const rolesViewPath = path.join(rootDir, 'src/components/admin/RolesPermissionsView.tsx');
+const workPackagesPath = path.join(rootDir, 'src/components/client-portal/WorkPackagesWorkspaceModule.tsx');
 
 const migrationSql = fs.readFileSync(migrationPath, 'utf8');
 const edgeFnTs = fs.readFileSync(edgeFnPath, 'utf8');
 const authServiceTs = fs.readFileSync(authServicePath, 'utf8');
 const authContextTs = fs.readFileSync(authContextPath, 'utf8');
 const rolesViewTs = fs.readFileSync(rolesViewPath, 'utf8');
+const workPackagesTs = fs.readFileSync(workPackagesPath, 'utf8');
 
 const tokenColumns = [
   'confirmation_token',
@@ -162,6 +164,15 @@ const migrationExecutableSql = migrationSql
   .filter((line) => !line.trim().startsWith('--'))
   .join('\n');
 
+const authHasPermCodeBlock =
+  migrationExecutableSql.match(
+    /CREATE OR REPLACE FUNCTION public\.auth_has_permission_code[\s\S]*?\$\$;/i
+  )?.[0] || '';
+const authHasPermBlock =
+  migrationExecutableSql.match(
+    /CREATE OR REPLACE FUNCTION public\.auth_has_permission\(requested_permission[\s\S]*?\$\$;/i
+  )?.[0] || '';
+
 const checks: { name: string; pass: boolean }[] = [
   ...tokenColumns.map((col) => ({
     name: `Migration normalizes GoTrue NULL column [${col}]`,
@@ -176,13 +187,26 @@ const checks: { name: string; pass: boolean }[] = [
     pass: !/(encrypted_password\s*=|crypt\s*\()/i.test(migrationExecutableSql),
   },
   {
+    name: 'Migration never mutates raw_app_meta_data or coerces SSO/non-email accounts',
+    pass:
+      !migrationExecutableSql.includes('raw_app_meta_data') &&
+      !/is_sso_user\s*=\s*/i.test(migrationExecutableSql) &&
+      migrationExecutableSql.includes("lower(COALESCE(i.provider, '')) <> 'email'") &&
+      migrationExecutableSql.includes('skipped_non_email_or_sso'),
+  },
+  {
     name: 'Migration drops overly permissive role_permissions_mutate_policy',
     pass: migrationExecutableSql.includes('DROP POLICY IF EXISTS "role_permissions_mutate_policy"'),
   },
   {
-    name: 'Migration includes auth_has_permission_code parity & realtime publication',
+    name: 'auth_has_permission_code & auth_has_permission evaluate role_permissions strictly (no blanket leadership bypass)',
     pass:
-      migrationExecutableSql.includes('CREATE OR REPLACE FUNCTION public.auth_has_permission_code') &&
+      Boolean(authHasPermCodeBlock) &&
+      Boolean(authHasPermBlock) &&
+      !authHasPermCodeBlock.includes('managing_director') &&
+      !authHasPermCodeBlock.includes('executive_director') &&
+      !authHasPermBlock.includes('v_is_leadership') &&
+      !authHasPermBlock.includes('executive_director') &&
       migrationExecutableSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I') &&
       migrationExecutableSql.includes("'role_permissions'"),
   },
@@ -195,25 +219,25 @@ const checks: { name: string; pass: boolean }[] = [
       edgeFnTs.includes('action === "remove_role_permission"'),
   },
   {
-    name: 'AuthService removes hardcoded admin wildcard bypass (leadership only)',
+    name: 'AuthService & AuthContext evaluate role_permissions strictly (no blanket wildcard bypass)',
     pass:
-      !/isFullLeadershipOrAdmin[\s\S]*?'admin'/.test(authServiceTs) &&
-      authServiceTs.includes("primaryRoleKey === 'management'") &&
-      authServiceTs.includes("primaryRoleKey === 'executive_director'"),
-  },
-  {
-    name: 'AuthContext subscribes live to role_permissions changes and removes admin wildcard',
-    pass:
+      !authServiceTs.includes("permissions.add('*')") &&
+      !authContextTs.includes("permissions.includes('*')") &&
       authContextTs.includes('rbac-live-sync-') &&
-      authContextTs.includes("table: 'role_permissions'") &&
-      !/hasRole\('admin'\)\s*\)\s*return true/.test(authContextTs),
+      authContextTs.includes("table: 'role_permissions'"),
   },
   {
-    name: 'RolesPermissionsView enforces management/executive_director and refreshes persisted state',
+    name: 'RolesPermissionsView restricts RBAC admin to leadership & refreshes persisted state',
     pass:
       rolesViewTs.includes('refreshProfile') &&
       rolesViewTs.includes('isPermissionAssigned') &&
       !rolesViewTs.includes("currentRoleKey === 'admin'"),
+  },
+  {
+    name: 'WorkPackagesWorkspaceModule queries existing address/city/state/country fields instead of projects.location',
+    pass:
+      workPackagesTs.includes('address, city, state, country') &&
+      !workPackagesTs.includes(".select('id, name, project_code, status, location')"),
   },
 ];
 

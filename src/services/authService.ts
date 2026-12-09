@@ -599,13 +599,8 @@ export class AuthService {
    * Retrieves granular permissions (module.action) assigned to the user
    * via user_roles -> role_permissions -> permissions.
    */
-  static async getUserPermissions(userId: string, isManagement: boolean = false): Promise<string[]> {
+  static async getUserPermissions(userId: string): Promise<string[]> {
     const permissions: Set<string> = new Set();
-
-    if (isManagement) {
-      // Management role has wildcard access across all modules
-      permissions.add('*');
-    }
 
     try {
       // Query user's roles first
@@ -887,11 +882,11 @@ const activeRoles: StandardRoleKey[] = [
     console.log('[Auth] Selected login role:', selectedRole || '(none)');
     console.log('[Auth] Final redirect:', redirectRoute);
 
-    // 6. Fetch granular permissions (Only Management / CEO and Executive Director hold full leadership wildcard parity)
-    const isLeadershipParity =
+    // 6. Fetch granular permissions from role_permissions (no blanket wildcard bypass)
+    const isLeadershipAuthority =
       primaryRoleKey === 'management' ||
       primaryRoleKey === 'executive_director';
-    const permissions = await this.getUserPermissions(user.id, isLeadershipParity);
+    const permissions = await this.getUserPermissions(user.id);
 
     // Safe non-sensitive diagnostic summary (no secrets, tokens, or passwords)
     console.info('[Auth] Login RBAC & session summary:', {
@@ -900,7 +895,7 @@ const activeRoles: StandardRoleKey[] = [
       primaryRoleKey,
       assignedSlugs,
       permissionCount: permissions.length,
-      leadershipParity: isLeadershipParity,
+      leadershipAuthority: isLeadershipAuthority,
       redirectRoute,
     });
 

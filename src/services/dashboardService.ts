@@ -456,7 +456,14 @@ export class DashboardService {
           actualCost: spentNum,
           actualCostFormatted: spentNum != null ? formatNaira(spentNum) : undefined,
           progress: progressVal,
-          location: p.location || p.site_address || p.site_location || undefined,
+          location:
+            p.location ||
+            p.site_address ||
+            p.site_location ||
+            ([p.address, p.city, p.state, p.country]
+              .filter((v: unknown): v is string => typeof v === 'string' && v.trim().length > 0)
+              .map((v: string) => v.trim())
+              .join(', ') || undefined),
           client: p.client || p.client_name || undefined,
           targetDate: p.end_date || p.target_date || p.completion_date || undefined,
         };
@@ -1034,10 +1041,16 @@ export class DashboardService {
       // 1. Projects created
       if (projRes.data) {
         for (const p of projRes.data as any[]) {
+          const composedLocation =
+            p.location ||
+            ([p.address, p.city, p.state, p.country]
+              .filter((v: unknown): v is string => typeof v === 'string' && v.trim().length > 0)
+              .map((v: string) => v.trim())
+              .join(', ') || '');
           activities.push({
             id: `proj-${p.id}`,
             title: `Project registered: ${p.name || 'New Project'}`,
-            subtitle: p.location ? `Site: ${p.location}` : 'Project portfolio',
+            subtitle: composedLocation ? `Site: ${composedLocation}` : 'Project portfolio',
             timestamp: formatDateNigerian(p.created_at, true),
             rawDate: p.created_at,
             type: 'project',

@@ -142,10 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'client_partner') ||
         roles.some((r) => normalizeRoleKey(r) === 'client_partner');
 
-      const userPermissions = await AuthService.getUserPermissions(
-        authUser.id,
-        isManagement || hasExecutiveDirector
-      );
+      const userPermissions = await AuthService.getUserPermissions(authUser.id);
       setPermissions(userPermissions);
 
       // Active role key is derived strictly from public.user_roles -> public.roles (slug column)
@@ -333,53 +330,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = useCallback(
     (permission: string): boolean => {
-      // Only Management / CEO and Executive Director hold full governance/operational wildcard parity.
-      if (
-        currentRoleKey === 'management' ||
-        currentRoleKey === 'executive_director' ||
-        hasRole('management') ||
-        hasRole('executive_director') ||
-        permissions.includes('*')
-      ) {
-        return true;
-      }
-
       const target = permission.trim().toLowerCase();
+      if (!target) return false;
       return permissions.some((p) => p.trim().toLowerCase() === target);
     },
-    [currentRoleKey, hasRole, permissions]
+    [permissions]
   );
 
   const hasAnyPermission = useCallback(
     (perms: string[]): boolean => {
-      if (
-        currentRoleKey === 'management' ||
-        currentRoleKey === 'executive_director' ||
-        hasRole('management') ||
-        hasRole('executive_director') ||
-        permissions.includes('*')
-      ) {
-        return true;
-      }
       return perms.some((p) => hasPermission(p));
     },
-    [currentRoleKey, hasRole, permissions, hasPermission]
+    [hasPermission]
   );
 
   const hasAllPermissions = useCallback(
     (perms: string[]): boolean => {
-      if (
-        currentRoleKey === 'management' ||
-        currentRoleKey === 'executive_director' ||
-        hasRole('management') ||
-        hasRole('executive_director') ||
-        permissions.includes('*')
-      ) {
-        return true;
-      }
       return perms.every((p) => hasPermission(p));
     },
-    [currentRoleKey, hasRole, permissions, hasPermission]
+    [hasPermission]
   );
 
   const canAccessRoute = useCallback(
