@@ -13,6 +13,8 @@ import {
   Briefcase,
   Share2,
   Building2,
+  Factory,
+  Gauge,
 } from 'lucide-react';
 
 export interface RoleDefinition {
@@ -94,6 +96,20 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     isActive: true,
     icon: Building2,
   },
+  {
+    slug: 'rehab_inventory_cs',
+    name: 'Rehab Factory Inventory & CS Officer',
+    description: 'Rehab paint factory inventory, orders & dispatch',
+    isActive: true,
+    icon: Factory,
+  },
+  {
+    slug: 'rehab_machine_operator',
+    name: 'Rehab Machine Operator',
+    description: 'Rehab paint production batches, BOM & machine logs',
+    isActive: true,
+    icon: Gauge,
+  },
 ];
 
 interface RoleSelectProps {
@@ -128,6 +144,8 @@ export const RoleSelect: React.FC<RoleSelectProps> = ({
       (value.toLowerCase().includes('procurement') && r.slug === 'procurement') ||
       (value.toLowerCase().includes('technical') && r.slug === 'technical') ||
       (value.toLowerCase().includes('social') && r.slug === 'social_media_manager') ||
+      ((value.toLowerCase().includes('rehab') && (value.toLowerCase().includes('machine') || value.toLowerCase().includes('operator'))) && r.slug === 'rehab_machine_operator') ||
+      ((value.toLowerCase().includes('rehab') && (value.toLowerCase().includes('inventory') || value.toLowerCase().includes('cs'))) && r.slug === 'rehab_inventory_cs') ||
       ((value.toLowerCase().includes('client') || value.toLowerCase().includes('partner')) && r.slug === 'client_partner')
   ) || null;
 

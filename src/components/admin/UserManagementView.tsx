@@ -36,20 +36,38 @@ import {
 
 interface UserManagementViewProps {
   allRoles: AdminRoleItem[];
+  scope?: 'all' | 'rehab';
   onStatsRefresh?: () => void;
 }
 
+const REHAB_ROLE_SLUGS = new Set(['rehab_inventory_cs', 'rehab_machine_operator']);
+
 export const UserManagementView: React.FC<UserManagementViewProps> = ({
   allRoles,
+  scope = 'all',
   onStatsRefresh,
 }) => {
   const { user, currentRoleKey, hasAnyPermission, hasPermission } = useAuth();
   const isAuthorizedLeadership =
     currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+  const hasScopedRehabGovernance =
+    scope === 'rehab' && hasPermission('rehab.staff.manage');
   const isAuthorizedUser =
-    isAuthorizedLeadership || hasAnyPermission(['users.view', 'users.manage']);
-  const canManageUsers = isAuthorizedLeadership || hasPermission('users.manage');
-  const canAssignRoles = isAuthorizedLeadership || hasAnyPermission(['roles.manage', 'users.manage']);
+    isAuthorizedLeadership ||
+    hasAnyPermission(['users.view', 'users.manage']) ||
+    hasScopedRehabGovernance;
+  const canManageUsers =
+    isAuthorizedLeadership || hasPermission('users.manage') || hasScopedRehabGovernance;
+  const canAssignRoles =
+    isAuthorizedLeadership || hasAnyPermission(['roles.manage', 'users.manage']) || hasScopedRehabGovernance;
+  const canToggleQuickStatus = isAuthorizedLeadership || hasScopedRehabGovernance;
+
+  const visibleRolesFilterOptions = allRoles.filter((r) => {
+    const slug = (r.slug || '').toLowerCase();
+    if (slug === 'client_partner') return false;
+    if (scope === 'rehab') return REHAB_ROLE_SLUGS.has(slug);
+    return true;
+  });
 
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -91,10 +109,11 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           search: searchQuery.trim(),
           roleSlug: selectedRole,
           status: selectedStatus,
+          scope,
           page: currentPage,
           limit: pageSize,
         }),
-        AdminService.diagnoseStaffAuthIntegrity(),
+        scope === 'rehab' ? Promise.resolve([] as StaffAuthDiagnosticItem[]) : AdminService.diagnoseStaffAuthIntegrity(),
       ]);
 
       // Client-side sorting for display consistency
@@ -123,7 +142,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [searchQuery, selectedRole, selectedStatus, currentPage, sortField, sortDirection]);
+  }, [searchQuery, selectedRole, selectedStatus, scope, currentPage, sortField, sortDirection]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -260,13 +279,17 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">User Management &amp; Access Governance</h2>
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+              {scope === 'rehab' ? 'Rehab Global Staff Access Governance' : 'User Management & Access Governance'}
+            </h2>
             <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-50 text-[#18b892] border border-[#18b892]/25">
-              {isAuthorizedLeadership ? 'Leadership Access' : 'Admin Access'}
+              {isAuthorizedLeadership ? 'Leadership Access' : scope === 'rehab' ? 'Scoped Rehab Governance' : 'Admin Access'}
             </span>
           </div>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl leading-relaxed">
-            Manage user accounts, assign database roles, configure profile details, and govern system access.
+            {scope === 'rehab'
+              ? 'Provision, activate, suspend, and assign roles strictly for Rehab Global Resources operational staff (Inventory & CS Officer and Machine Operator).'
+              : 'Manage user accounts, assign database roles, configure profile details, and govern system access.'}
           </p>
         </div>
 
@@ -337,14 +360,12 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
               }}
               className="w-full h-10 px-3 bg-slate-50/70 border border-slate-200 rounded-xl text-sm text-slate-700 outline-none focus:bg-white focus:border-[#18b892] transition-all cursor-pointer"
             >
-              <option value="all">All Internal Staff Roles</option>
-              {allRoles
-                .filter((r) => (r.slug || '').toLowerCase() !== 'client_partner')
-                .map((r) => (
-                  <option key={r.id} value={r.slug}>
-                    {r.name} ({r.slug})
-                  </option>
-                ))}
+              <option value="all">{scope === 'rehab' ? 'All Rehab Operational Roles' : 'All Internal Staff Roles'}</option>
+              {visibleRolesFilterOptions.map((r) => (
+                <option key={r.id} value={r.slug}>
+                  {r.name} ({r.slug})
+                </option>
+              ))}
             </select>
           </div>
 
@@ -586,7 +607,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        {isAuthorizedLeadership && (
+                        {canToggleQuickStatus && (
                           <>
                             {u.status !== 'active' && (
                               <button
@@ -698,12 +719,24 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                                       ? 'bg-purple-50 text-purple-700 border border-purple-200'
                                       : r.slug === 'management'
                                       ? 'bg-emerald-50 text-[#18b892] border border-[#18b892]/30'
+                                      : REHAB_ROLE_SLUGS.has((r.slug || '').toLowerCase())
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                       : 'bg-slate-100 text-slate-700 border border-slate-200'
                                   }`}
                                 >
                                   {r.name}
                                 </span>
                               ))
+                            )}
+                            {Array.isArray(u.company_access) && u.company_access.includes('rehab_global') && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                                Rehab Global
+                              </span>
+                            )}
+                            {Array.isArray(u.user_permissions) && u.user_permissions.includes('rehab.staff.manage') && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                Rehab Staff Mgr
+                              </span>
                             )}
                           </div>
                         </td>
@@ -721,7 +754,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                               )}
                             </div>
 
-                            {isAuthorizedLeadership && (
+                            {canToggleQuickStatus && (
                               <div className="flex items-center gap-1 flex-wrap">
                                 {u.status !== 'active' && (
                                   <button
@@ -849,6 +882,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
         <UserControlCentre
           user={selectedUser}
           allRoles={allRoles}
+          scope={scope}
           onClose={() => setSelectedUser(null)}
           onUserUpdated={handleUserUpdated}
         />
@@ -926,14 +960,16 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                   className="w-full h-10 px-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 outline-none focus:border-[#18b892] focus:ring-1 focus:ring-[#18b892] transition-all cursor-pointer"
                 >
                   <option value="">Select database role...</option>
-                  {allRoles.map((r) => (
+                  {visibleRolesFilterOptions.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name} ({r.slug})
                     </option>
                   ))}
                 </select>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Only Management / CEO and Executive Director are authorized to delegate roles.
+                  {scope === 'rehab'
+                    ? 'Scoped to Rehab Global operational roles only.'
+                    : 'Only Management / CEO and Executive Director are authorized to delegate roles.'}
                 </p>
               </div>
 
@@ -962,6 +998,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       {createUserModalOpen && (
         <CreateUserModal
           allRoles={allRoles}
+          scope={scope}
           onClose={() => setCreateUserModalOpen(false)}
           onUserCreated={handleRefresh}
         />

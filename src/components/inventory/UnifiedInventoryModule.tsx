@@ -44,6 +44,7 @@ import {
 } from '../../services/unifiedInventoryService';
 import { RehabGlobalService, RehabPaintProduct, RehabProductionRun } from '../../services/rehabGlobalService';
 import { formatNaira } from '../../services/materialsService';
+import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 interface UnifiedInventoryModuleProps {
   onBackToDashboard?: () => void;
@@ -1580,11 +1581,13 @@ const RecordEnquiryModal: React.FC<RecordEnquiryModalProps> = ({ isOpen, items, 
   const [quotedPrice, setQuotedPrice] = useState(0);
   const [followUpNotes, setFollowUpNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setIsSubmitting(true);
     const res = await UnifiedInventoryService.recordEnquiry({
       customerName: customerName.trim(),
@@ -1599,6 +1602,8 @@ const RecordEnquiryModal: React.FC<RecordEnquiryModalProps> = ({ isOpen, items, 
     if (res.success) {
       onSaved(`Enquiry #${res.enquiryNumber} logged.`);
       onClose();
+    } else {
+      setError(res.error || 'Failed to record customer enquiry.');
     }
   };
 
@@ -1616,6 +1621,12 @@ const RecordEnquiryModal: React.FC<RecordEnquiryModalProps> = ({ isOpen, items, 
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          {error && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+              {error}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Customer Name *</label>
@@ -1673,6 +1684,17 @@ const RecordEnquiryModal: React.FC<RecordEnquiryModalProps> = ({ isOpen, items, 
             </div>
           </div>
 
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Follow-Up Notes</label>
+            <input
+              type="text"
+              value={followUpNotes}
+              onChange={(e) => setFollowUpNotes(e.target.value)}
+              placeholder="Optional enquiry notes"
+              className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none"
+            />
+          </div>
+
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
             <button type="button" onClick={onClose} className="px-4 py-2 border border-slate-200 text-slate-600 rounded-lg">
               Cancel
@@ -1706,25 +1728,50 @@ const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
   const { user } = useAuth();
   const [selectedProductId, setSelectedProductId] = useState(rehabProducts[0]?.id || '');
   const [quantity, setQuantity] = useState(5);
+  const [destinationProjectId, setDestinationProjectId] = useState('');
+  const [projects, setProjects] = useState<Array<{ id: string; name: string; project_code?: string | null }>>([]);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedProductId && rehabProducts[0]?.id) {
+      setSelectedProductId(rehabProducts[0].id);
+    }
+  }, [rehabProducts, selectedProductId]);
+
+  useEffect(() => {
+    if (!isOpen || !isSupabaseConfigured) return;
+    supabase
+      .from('projects')
+      .select('id, name, project_code')
+      .order('name', { ascending: true })
+      .limit(50)
+      .then(({ data }) => {
+        if (data) setProjects(data);
+      });
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setIsSubmitting(true);
     const res = await UnifiedInventoryService.transferRehabPaintToDavejoe({
       rehabProductId: selectedProductId,
       quantity,
+      destinationProjectId: destinationProjectId || undefined,
       notes: notes.trim() || undefined,
       authorizedBy: user?.id,
     });
     setIsSubmitting(false);
 
-    if (res.success) {
+    if (res.success && res.transferCode) {
       onSaved(`Internal transfer completed! Code #${res.transferCode}.`);
       onClose();
+    } else {
+      setError(res.error || 'Intercompany paint transfer failed.');
     }
   };
 
@@ -1742,6 +1789,12 @@ const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          {error && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+              {error}
+            </div>
+          )}
+
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Select Paint Product *</label>
             <select
@@ -1749,11 +1802,15 @@ const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
               onChange={(e) => setSelectedProductId(e.target.value)}
               className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none"
             >
-              {rehabProducts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} (Factory Stock: {p.current_stock})
-                </option>
-              ))}
+              {rehabProducts.length === 0 ? (
+                <option value="">No Rehab paint products available</option>
+              ) : (
+                rehabProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (Factory Stock: {p.current_stock})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -1766,6 +1823,22 @@ const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
               onChange={(e) => setQuantity(Number(e.target.value))}
               className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Destination Davejoe Project (Optional)</label>
+            <select
+              value={destinationProjectId}
+              onChange={(e) => setDestinationProjectId(e.target.value)}
+              className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none"
+            >
+              <option value="">Central Davejoe Inventory Store</option>
+              {projects.map((proj) => (
+                <option key={proj.id} value={proj.id}>
+                  {proj.project_code ? `[${proj.project_code}] ` : ''}{proj.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -1783,7 +1856,11 @@ const InternalTransferModal: React.FC<InternalTransferModalProps> = ({
             <button type="button" onClick={onClose} className="px-4 py-2 border border-slate-200 text-slate-600 rounded-lg">
               Cancel
             </button>
-            <button type="submit" disabled={isSubmitting} className="px-5 py-2 bg-slate-900 text-white font-bold rounded-lg shadow-sm">
+            <button
+              type="submit"
+              disabled={isSubmitting || !selectedProductId}
+              className="px-5 py-2 bg-slate-900 text-white font-bold rounded-lg shadow-sm disabled:opacity-50"
+            >
               {isSubmitting ? 'Transferring...' : 'Execute Internal Transfer'}
             </button>
           </div>

@@ -47,7 +47,10 @@ import {
   Camera,
   Send,
   Inbox,
+  Factory,
+  Gauge,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { BRAND_ASSETS } from '../../config/branding';
 import { useAuth } from '../../hooks/useAuth';
@@ -238,7 +241,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userRole = 'Executive Leadership',
   onCloseMobile,
 }) => {
-  const { hasAnyPermission } = useAuth();
+  const { hasAnyPermission, hasCompanyAccess, hasPermission } = useAuth();
+  const navigate = useNavigate();
   const { getModuleUnreadCount } = useNotifications();
   const avatarInitial = (userName?.trim()?.[0] || 'U').toUpperCase();
 
@@ -305,6 +309,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'Update Vendors',
     'vendors.update',
   ]);
+
+  const canLaunchRehabInventoryCs =
+    hasCompanyAccess('rehab_global') && hasPermission('rehab.dashboard.inventory_cs');
+  const canLaunchRehabOperator =
+    hasCompanyAccess('rehab_global') && hasPermission('rehab.dashboard.operator');
 
   const visibleSections = React.useMemo(
     () =>
@@ -525,6 +534,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           );
         })}
+
+        {(canLaunchRehabInventoryCs || canLaunchRehabOperator) && (
+          <div className="pt-2 border-t border-slate-100 space-y-1">
+            {!collapsed && (
+              <p className="px-2.5 py-1 text-[10.5px] font-bold tracking-wider uppercase text-emerald-700">
+                REHAB GLOBAL WORKSPACES
+              </p>
+            )}
+            {canLaunchRehabInventoryCs && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/rehab/inventory-service');
+                  if (onCloseMobile) onCloseMobile();
+                }}
+                title={collapsed ? 'Rehab Inventory & CS' : undefined}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:text-slate-900 hover:bg-emerald-50/80 transition-colors cursor-pointer group text-left min-h-[42px] ${
+                  collapsed ? 'justify-center px-0 py-2.5' : ''
+                }`}
+              >
+                <Factory className="w-[18px] h-[18px] text-emerald-600 shrink-0" strokeWidth={2} />
+                {!collapsed && <span className="truncate flex-1">Rehab Inventory &amp; CS</span>}
+              </button>
+            )}
+            {canLaunchRehabOperator && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/rehab/operator');
+                  if (onCloseMobile) onCloseMobile();
+                }}
+                title={collapsed ? 'Rehab Machine Operator' : undefined}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:text-slate-900 hover:bg-amber-50/80 transition-colors cursor-pointer group text-left min-h-[42px] ${
+                  collapsed ? 'justify-center px-0 py-2.5' : ''
+                }`}
+              >
+                <Gauge className="w-[18px] h-[18px] text-amber-600 shrink-0" strokeWidth={2} />
+                {!collapsed && <span className="truncate flex-1">Rehab Machine Operator</span>}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom Section: Authenticated Identity, Profile & Logout with safe-area */}

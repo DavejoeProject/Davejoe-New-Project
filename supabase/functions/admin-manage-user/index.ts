@@ -120,26 +120,82 @@ Deno.serve(async (req: Request) => {
 
   const slugs = (requesterRoles ?? []).map((row: any) => {
     const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-    return role?.slug;
-  });
+    return String(role?.slug ?? "").toLowerCase().trim();
+  }).filter(Boolean);
 
   const isManagement = slugs.includes("management");
   const isExecutiveDirector = slugs.includes("executive_director");
   const isAdmin = slugs.includes("admin");
+  const isAccounts = slugs.includes("accounts");
   const isLeadership = isManagement || isExecutiveDirector;
+
+  const REHAB_SCOPED_ROLE_SLUGS = ["rehab_inventory_cs", "rehab_machine_operator"];
+  const isRehabScopedRoleSlug = (slug: string) =>
+    REHAB_SCOPED_ROLE_SLUGS.includes(slug.toLowerCase().trim());
 
   const isLeadershipRoleSlug = (slug: string) =>
     slug === "management" || slug === "executive_director";
 
-  const targetHoldsLeadershipRole = async (targetUserId: string): Promise<boolean> => {
+  // Check requester's effective permissions (role_permissions + active user_permissions)
+  const requesterRoleIds = (requesterRoles ?? [])
+    .map((row: any) => {
+      const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
+      return role?.id ?? row.role_id ?? null;
+    })
+    .filter(Boolean);
+
+  const [{ data: reqRolePerms }, { data: reqUserPerms }] = await Promise.all([
+    requesterRoleIds.length > 0
+      ? adminClient
+          .from("role_permissions")
+          .select("permissions(name, code)")
+          .in("role_id", requesterRoleIds)
+      : Promise.resolve({ data: [] as any[] }),
+    adminClient
+      .from("user_permissions")
+      .select("is_active, expires_at, permissions(name, code)")
+      .eq("user_id", requester.id)
+      .eq("is_active", true),
+  ]);
+
+  const requesterPermSet = new Set<string>();
+  for (const row of reqRolePerms ?? []) {
+    const p = Array.isArray((row as any).permissions) ? (row as any).permissions[0] : (row as any).permissions;
+    if (p?.code) requesterPermSet.add(String(p.code).toLowerCase().trim());
+    if (p?.name) requesterPermSet.add(String(p.name).toLowerCase().trim());
+  }
+  const nowTs = Date.now();
+  for (const row of reqUserPerms ?? []) {
+    if ((row as any).expires_at && new Date((row as any).expires_at).getTime() <= nowTs) continue;
+    const p = Array.isArray((row as any).permissions) ? (row as any).permissions[0] : (row as any).permissions;
+    if (p?.code) requesterPermSet.add(String(p.code).toLowerCase().trim());
+    if (p?.name) requesterPermSet.add(String(p.name).toLowerCase().trim());
+  }
+
+  const isRehabStaffManager = isAccounts && requesterPermSet.has("rehab.staff.manage");
+
+  const getTargetRoleSlugs = async (targetUserId: string): Promise<string[]> => {
     const { data: targetRoles } = await adminClient
       .from("user_roles")
       .select("roles(slug)")
       .eq("user_id", targetUserId);
-    return (targetRoles ?? []).some((row: any) => {
-      const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-      return isLeadershipRoleSlug(String(role?.slug ?? "").toLowerCase().trim());
-    });
+    return (targetRoles ?? [])
+      .map((row: any) => {
+        const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
+        return String(role?.slug ?? "").toLowerCase().trim();
+      })
+      .filter(Boolean);
+  };
+
+  const targetHoldsLeadershipRole = async (targetUserId: string): Promise<boolean> => {
+    const targetSlugs = await getTargetRoleSlugs(targetUserId);
+    return targetSlugs.some((slug) => isLeadershipRoleSlug(slug));
+  };
+
+  const targetIsRehabStaffOnly = async (targetUserId: string): Promise<boolean> => {
+    const targetSlugs = await getTargetRoleSlugs(targetUserId);
+    if (targetSlugs.length === 0) return false;
+    return targetSlugs.every((slug) => isRehabScopedRoleSlug(slug));
   };
 
   let body: Record<string, unknown>;
@@ -163,6 +219,10 @@ const allowedActions = [
   "remove_role",
   "assign_role_permission",
   "remove_role_permission",
+  "assign_user_permission",
+  "remove_user_permission",
+  "grant_company_access",
+  "revoke_company_access",
   "diagnose_user",
   "repair_user",
 ];
@@ -177,11 +237,30 @@ const isSelfNameUpdate =
   body.user_id.trim() === requester.id &&
   typeof body.job_title !== "string";
 
-if (!isLeadership && !isAdmin && !isSelfNameUpdate) {
+const rehabManagerAllowedActions = [
+  "create_user",
+  "update_profile",
+  "update_status",
+  "assign_role",
+  "remove_role",
+  "grant_company_access",
+  "revoke_company_access",
+];
+
+if (!isLeadership && !isAdmin && !isRehabStaffManager && !isSelfNameUpdate) {
   return response(
     { error: "You are not authorized to perform this administrative action." },
     403,
   );
+}
+
+if (!isLeadership && !isAdmin && isRehabStaffManager && !isSelfNameUpdate) {
+  if (!rehabManagerAllowedActions.includes(action)) {
+    return response(
+      { error: "Scoped Rehab staff governance accounts can only provision and manage Rehab operational staff." },
+      403,
+    );
+  }
 }
 
 if (action === "update_profile") {
@@ -245,7 +324,14 @@ if (userId === requester.id && jobTitle !== undefined) {
 }
 
 if (!isLeadership && userId !== requester.id) {
-  if (await targetHoldsLeadershipRole(userId)) {
+  if (!isAdmin && isRehabStaffManager) {
+    if (!(await targetIsRehabStaffOnly(userId))) {
+      return response(
+        { error: "Rehab staff governance accounts can only modify Rehab operational staff profiles." },
+        403,
+      );
+    }
+  } else if (await targetHoldsLeadershipRole(userId)) {
     return response(
       { error: "Admins cannot modify Management or Executive Director profiles." },
       403,
@@ -330,11 +416,20 @@ if (action === "update_status") {
     return response({ error: "Target staff account not found." }, 404);
   }
 
-  if (!isLeadership && await targetHoldsLeadershipRole(userId)) {
-    return response(
-      { error: "Admins cannot modify Management or Executive Director account statuses." },
-      403,
-    );
+  if (!isLeadership) {
+    if (!isAdmin && isRehabStaffManager) {
+      if (!(await targetIsRehabStaffOnly(userId))) {
+        return response(
+          { error: "Rehab staff governance accounts can only change statuses for Rehab operational staff." },
+          403,
+        );
+      }
+    } else if (await targetHoldsLeadershipRole(userId)) {
+      return response(
+        { error: "Admins cannot modify Management or Executive Director account statuses." },
+        403,
+      );
+    }
   }
 
   const { error: updateError } = await adminClient
@@ -426,17 +521,33 @@ if (userId === requester.id) {
 }
 
   if (!isLeadership) {
-    if (isLeadershipRoleSlug(roleSlug.toLowerCase())) {
-      return response(
-        { error: "Admins cannot assign or remove Management or Executive Director roles." },
-        403,
-      );
-    }
-    if (await targetHoldsLeadershipRole(userId)) {
-      return response(
-        { error: "Admins cannot modify role assignments on Management or Executive Director accounts." },
-        403,
-      );
+    if (!isAdmin && isRehabStaffManager) {
+      if (!isRehabScopedRoleSlug(roleSlug)) {
+        return response(
+          { error: "Accounts officers with Rehab staff governance may only assign or remove Rehab operational roles." },
+          403,
+        );
+      }
+      const existingTargetSlugs = await getTargetRoleSlugs(userId);
+      if (existingTargetSlugs.some((s) => !isRehabScopedRoleSlug(s))) {
+        return response(
+          { error: "Accounts officers with Rehab staff governance cannot modify Davejoe or Leadership staff accounts." },
+          403,
+        );
+      }
+    } else {
+      if (isLeadershipRoleSlug(roleSlug.toLowerCase())) {
+        return response(
+          { error: "Admins cannot assign or remove Management or Executive Director roles." },
+          403,
+        );
+      }
+      if (await targetHoldsLeadershipRole(userId)) {
+        return response(
+          { error: "Admins cannot modify role assignments on Management or Executive Director accounts." },
+          403,
+        );
+      }
     }
   }
   const { data: targetRole, error: targetRoleError } = await adminClient
@@ -774,6 +885,157 @@ if (
       permission_code: (targetPermission as any).code ?? targetPermission.name,
     },
     newValues: null,
+  });
+}
+
+if (
+  action === "assign_user_permission" ||
+  action === "remove_user_permission"
+) {
+  if (!isLeadership) {
+    return response(
+      { error: "Only Management / CEO and Executive Director can grant or revoke individual user permissions." },
+      403,
+    );
+  }
+
+  const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
+  const permissionCode = typeof body.permission_code === "string" ? body.permission_code.trim() : "";
+
+  if (!userId || !permissionCode) {
+    return response({ error: "Target user ID and permission code are required." }, 400);
+  }
+
+  const { data: permRow, error: permErr } = await adminClient
+    .from("permissions")
+    .select("id, name, code")
+    .or(`code.eq.${permissionCode},name.eq.${permissionCode}`)
+    .maybeSingle();
+
+  if (permErr || !permRow) {
+    return response({ error: `Permission "${permissionCode}" was not found.` }, 404);
+  }
+
+  if (action === "assign_user_permission") {
+    const { error: upsertErr } = await adminClient
+      .from("user_permissions")
+      .upsert({
+        user_id: userId,
+        permission_id: permRow.id,
+        granted_by: requester.id,
+        is_active: true,
+        reason: typeof body.reason === "string" ? body.reason.trim() : "Leadership delegated grant",
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id,permission_id" });
+
+    if (upsertErr) {
+      return response({ error: upsertErr.message || "Could not grant user permission." }, 500);
+    }
+
+    try {
+      await adminClient.from("audit_logs").insert({
+        actor_id: requester.id,
+        action: "admin.user_permission_assigned",
+        module: "administration",
+        table_name: "user_permissions",
+        record_id: `${userId}_${permRow.id}`,
+        new_values: { user_id: userId, permission_code: permRow.code || permRow.name },
+      });
+    } catch {
+      // Non-fatal
+    }
+
+    return response({ success: true, message: `Granted "${permissionCode}" to user.` });
+  }
+
+  const { error: delErr } = await adminClient
+    .from("user_permissions")
+    .delete()
+    .eq("user_id", userId)
+    .eq("permission_id", permRow.id);
+
+  if (delErr) {
+    return response({ error: delErr.message || "Could not revoke user permission." }, 500);
+  }
+
+  try {
+    await adminClient.from("audit_logs").insert({
+      actor_id: requester.id,
+      action: "admin.user_permission_removed",
+      module: "administration",
+      table_name: "user_permissions",
+      record_id: `${userId}_${permRow.id}`,
+      old_values: { user_id: userId, permission_code: permRow.code || permRow.name },
+    });
+  } catch {
+    // Non-fatal
+  }
+
+  return response({ success: true, message: `Revoked "${permissionCode}" from user.` });
+}
+
+if (
+  action === "grant_company_access" ||
+  action === "revoke_company_access"
+) {
+  const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
+  const companySlug = typeof body.company_slug === "string" ? body.company_slug.trim().toLowerCase() : "";
+
+  if (!userId || !companySlug) {
+    return response({ error: "Target user ID and company slug are required." }, 400);
+  }
+
+  if (!isLeadership && !isAdmin && isRehabStaffManager) {
+    if (companySlug !== "rehab_global") {
+      return response({ error: "Rehab staff governance accounts can only manage Rehab Global company access." }, 403);
+    }
+    if (!(await targetIsRehabStaffOnly(userId))) {
+      return response({ error: "Rehab staff governance accounts cannot modify company access for Davejoe or Leadership accounts." }, 403);
+    }
+  } else if (!isLeadership && await targetHoldsLeadershipRole(userId)) {
+    return response({ error: "Admins cannot modify Management or Executive Director company access." }, 403);
+  }
+
+  const { data: companyRow, error: compErr } = await adminClient
+    .from("companies")
+    .select("id, slug, name")
+    .eq("slug", companySlug)
+    .maybeSingle();
+
+  if (compErr || !companyRow) {
+    return response({ error: `Company "${companySlug}" was not found.` }, 404);
+  }
+
+  const nextActive = action === "grant_company_access";
+  const { error: accessErr } = await adminClient
+    .from("user_company_access")
+    .upsert({
+      user_id: userId,
+      company_id: companyRow.id,
+      is_active: nextActive,
+      granted_by: requester.id,
+    }, { onConflict: "user_id,company_id" });
+
+  if (accessErr) {
+    return response({ error: accessErr.message || "Could not update company access." }, 500);
+  }
+
+  try {
+    await adminClient.from("audit_logs").insert({
+      actor_id: requester.id,
+      action: nextActive ? "admin.company_access_granted" : "admin.company_access_revoked",
+      module: "administration",
+      table_name: "user_company_access",
+      record_id: `${userId}_${companyRow.id}`,
+      new_values: { user_id: userId, company_slug: companySlug, is_active: nextActive },
+    });
+  } catch {
+    // Non-fatal
+  }
+
+  return response({
+    success: true,
+    message: nextActive ? `Granted ${companyRow.name} access.` : `Revoked ${companyRow.name} access.`,
   });
 }
 
@@ -1161,11 +1423,20 @@ if (action !== "create_user" && action !== "invite_user") {
     return response({ error: `An account with email "${email}" already exists.` }, 400);
   }
 
-  if (!isLeadership && requestedRoleSlugs.some((slug) => isLeadershipRoleSlug(slug))) {
-    return response(
-      { error: "Admins cannot provision accounts with Management or Executive Director roles." },
-      403,
-    );
+  if (!isLeadership) {
+    if (!isAdmin && isRehabStaffManager) {
+      if (!requestedRoleSlugs.every((slug) => isRehabScopedRoleSlug(slug))) {
+        return response(
+          { error: "Accounts officers with Rehab staff governance can only provision Rehab operational roles (rehab_inventory_cs, rehab_machine_operator)." },
+          403,
+        );
+      }
+    } else if (requestedRoleSlugs.some((slug) => isLeadershipRoleSlug(slug))) {
+      return response(
+        { error: "Admins cannot provision accounts with Management or Executive Director roles." },
+        403,
+      );
+    }
   }
 
   // Resolve requested roles from the database
@@ -1290,6 +1561,52 @@ if (action !== "create_user" && action !== "invite_user") {
   }
 
   const assignedRoleSlugs = matchedRoles.map((r) => r.slug);
+
+  // Provision user_company_access links
+  const rawCompanySlugs: string[] = Array.isArray(body.company_slugs)
+    ? (body.company_slugs as string[]).map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+    : [];
+
+  let targetCompanySlugs = rawCompanySlugs;
+  if (targetCompanySlugs.length === 0) {
+    const hasRehabRole = assignedRoleSlugs.some((s) => isRehabScopedRoleSlug(s));
+    const hasDavejoeRole = assignedRoleSlugs.some((s) => !isRehabScopedRoleSlug(s));
+    targetCompanySlugs = [
+      ...(hasDavejoeRole ? ["davejoe_interiors"] : []),
+      ...(hasRehabRole ? ["rehab_global"] : []),
+    ];
+  }
+
+  if (!isLeadership && !isAdmin && isRehabStaffManager) {
+    if (targetCompanySlugs.some((slug) => slug !== "rehab_global")) {
+      return response(
+        { error: "Accounts officers with Rehab staff governance may only provision access for Rehab Global Resources." },
+        403,
+      );
+    }
+    targetCompanySlugs = ["rehab_global"];
+  }
+
+  if (targetCompanySlugs.length > 0) {
+    const { data: companyRows } = await adminClient
+      .from("companies")
+      .select("id, slug")
+      .in("slug", targetCompanySlugs);
+
+    if (companyRows && companyRows.length > 0) {
+      await adminClient
+        .from("user_company_access")
+        .upsert(
+          companyRows.map((c: any) => ({
+            user_id: newUserId,
+            company_id: c.id,
+            is_active: true,
+            granted_by: requester.id,
+          })),
+          { onConflict: "user_id,company_id" },
+        );
+    }
+  }
 
   // Write to audit log
   try {

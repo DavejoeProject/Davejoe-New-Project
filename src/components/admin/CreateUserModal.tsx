@@ -20,12 +20,16 @@ import { ROLE_DEFINITIONS } from '../RoleSelect';
 
 interface CreateUserModalProps {
   allRoles: AdminRoleItem[];
+  scope?: 'all' | 'rehab';
   onClose: () => void;
   onUserCreated: () => void;
 }
 
+const REHAB_ROLE_SLUGS = new Set(['rehab_inventory_cs', 'rehab_machine_operator']);
+
 export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   allRoles,
+  scope = 'all',
   onClose,
   onUserCreated,
 }) => {
@@ -37,6 +41,12 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRoleSlugs, setSelectedRoleSlugs] = useState<string[]>([]);
   const [accountStatus, setAccountStatus] = useState<'active' | 'pending'>('active');
+
+  const selectableRoles = ROLE_DEFINITIONS.filter((r) => {
+    if (r.slug === 'client_partner') return false;
+    if (scope === 'rehab') return REHAB_ROLE_SLUGS.has(r.slug);
+    return true;
+  });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +93,16 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
     const effectivePassword =
       password.trim() || `Davejoe${Math.floor(100000 + Math.random() * 900000)}!`;
 
+    const derivedCompanySlugs =
+      scope === 'rehab'
+        ? ['rehab_global']
+        : Array.from(
+            new Set([
+              ...(selectedRoleSlugs.some((s) => !REHAB_ROLE_SLUGS.has(s)) ? ['davejoe_interiors'] : []),
+              ...(selectedRoleSlugs.some((s) => REHAB_ROLE_SLUGS.has(s)) ? ['rehab_global'] : []),
+            ])
+          );
+
     setIsSubmitting(true);
     try {
       const result = await AdminService.createUser({
@@ -92,6 +112,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
         lastName: lastName.trim(),
         phone: phone.trim() || undefined,
         roleSlugs: selectedRoleSlugs,
+        companySlugs: derivedCompanySlugs,
         status: accountStatus,
       });
 
@@ -135,10 +156,12 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
             </div>
             <div>
               <h3 id="create-user-title" className="text-base font-bold text-slate-900 tracking-tight">
-                Create User & Assign Roles
+                {scope === 'rehab' ? 'Create Rehab Staff Account' : 'Create User & Assign Roles'}
               </h3>
               <p className="text-xs text-slate-500">
-                Authorized Leadership Workspace (Management / CEO & Executive Director)
+                {scope === 'rehab'
+                  ? 'Scoped to Rehab Global Resources operational factory roles only'
+                  : 'Authorized Leadership Workspace (Management / CEO & Executive Director)'}
               </p>
             </div>
           </div>
@@ -337,19 +360,21 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 </div>
               </div>
 
-              {/* Nine Internal Staff Roles Multi-Select Checkboxes */}
+              {/* Internal Staff Roles Multi-Select Checkboxes */}
               <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
                     Select Assigned Internal Staff Roles ({selectedRoleSlugs.length} selected)
                   </label>
                   <span className="text-[10px] text-slate-400">
-                    Internal Davejoe staff roles only (9 roles)
+                    {scope === 'rehab'
+                      ? 'Rehab Global operational roles only (2 roles)'
+                      : 'Internal staff roles (11 Davejoe + Rehab roles)'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-                  {ROLE_DEFINITIONS.filter((r) => r.slug !== 'client_partner').map((r) => {
+                  {selectableRoles.map((r) => {
                     const isChecked = selectedRoleSlugs.includes(r.slug);
                     const RoleIcon = r.icon;
                     return (
@@ -381,10 +406,16 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                   })}
                 </div>
 
-                <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-                  Need to create an external client, contractor, or project partner account? Use the dedicated{' '}
-                  <span className="font-semibold text-slate-700">Client/Project Partners</span> menu in the main sidebar.
-                </p>
+                {scope !== 'rehab' ? (
+                  <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+                    Need to create an external client, contractor, or project partner account? Use the dedicated{' '}
+                    <span className="font-semibold text-slate-700">Client/Project Partners</span> menu in the main sidebar.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2">
+                    Company access is automatically isolated to <span className="font-semibold">Rehab Global Resources Ltd</span> (`rehab_global`).
+                  </p>
+                )}
               </div>
 
               {/* Initial Account Status Selection */}

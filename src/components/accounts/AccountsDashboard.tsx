@@ -32,9 +32,32 @@ import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
 import { ClientFinancialManagementModule } from './ClientFinancialManagementModule';
+import { AdminService, AdminRoleItem } from '../../services/adminService';
+import { UserManagementView } from '../admin/UserManagementView';
+
+const FALLBACK_REHAB_ROLES: AdminRoleItem[] = [
+  {
+    id: 'rehab_inventory_cs',
+    slug: 'rehab_inventory_cs',
+    name: 'Rehab Factory Inventory & CS Officer',
+    description: 'Rehab paint factory inventory, orders, and dispatch',
+    created_at: '',
+    is_system_role: true,
+    assigned_users_count: 0,
+  },
+  {
+    id: 'rehab_machine_operator',
+    slug: 'rehab_machine_operator',
+    name: 'Rehab Machine Operator',
+    description: 'Rehab paint production batch execution & machine checklists',
+    created_at: '',
+    is_system_role: true,
+    assigned_users_count: 0,
+  },
+];
 
 export const AccountsDashboard: React.FC = () => {
-  const { user, profile, logout, hasAnyPermission } = useAuth();
+  const { user, profile, logout, hasAnyPermission, hasPermission } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
   const canViewFinance = hasAnyPermission(['accounts.view', 'finance.view', 'accounts.transact', 'finance.create']);
   const canViewClientFinancials = hasAnyPermission([
@@ -47,19 +70,36 @@ export const AccountsDashboard: React.FC = () => {
   ]);
   const canViewCommitments = hasAnyPermission(['procurement.view', 'accounts.view', 'finance.view']);
   const canViewAttendance = hasAnyPermission(['attendance.view', 'accounts.view', 'finance.view']);
+  const canManageRehabStaff = hasPermission('rehab.staff.manage');
+  const [rehabRoles, setRehabRoles] = useState<AdminRoleItem[]>(FALLBACK_REHAB_ROLES);
   const [financialSummary, setFinancialSummary] = useState<FinancialControlExecutiveSummary | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'client-financials' | 'assigned-projects' | 'projects' | 'budget' | 'commitments' | 'remnants' | 'attendance'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'client-financials' | 'assigned-projects' | 'projects' | 'budget' | 'commitments' | 'remnants' | 'attendance' | 'rehab-staff'>('overview');
 
   useEffect(() => {
     if (
       ((activeTab === 'projects' || activeTab === 'budget') && !canViewFinance) ||
       (activeTab === 'client-financials' && !canViewClientFinancials) ||
       (activeTab === 'commitments' && !canViewCommitments) ||
-      (activeTab === 'attendance' && !canViewAttendance)
+      (activeTab === 'attendance' && !canViewAttendance) ||
+      (activeTab === 'rehab-staff' && !canManageRehabStaff)
     ) {
       setActiveTab('overview');
     }
-  }, [activeTab, canViewFinance, canViewClientFinancials, canViewCommitments, canViewAttendance]);
+  }, [activeTab, canViewFinance, canViewClientFinancials, canViewCommitments, canViewAttendance, canManageRehabStaff]);
+
+  useEffect(() => {
+    if (!canManageRehabStaff) return;
+    AdminService.getRoles()
+      .then((roles) => {
+        const filtered = roles.filter(
+          (r) => r.slug === 'rehab_inventory_cs' || r.slug === 'rehab_machine_operator'
+        );
+        if (filtered.length > 0) setRehabRoles(filtered);
+      })
+      .catch(() => {
+        setRehabRoles(FALLBACK_REHAB_ROLES);
+      });
+  }, [canManageRehabStaff]);
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
 
@@ -291,6 +331,17 @@ export const AccountsDashboard: React.FC = () => {
               <MenuAlertBadge count={getModuleUnreadCount(['overtime'])} active={activeTab === 'attendance'} />
             </button>
           )}
+          {canManageRehabStaff && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('rehab-staff')}
+              className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'rehab-staff' ? 'bg-[#18b892] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <span>Rehab Staff Access</span>
+            </button>
+          )}
         </div>
 
         {/* TAB 1: OVERVIEW */}
@@ -493,6 +544,20 @@ export const AccountsDashboard: React.FC = () => {
         {activeTab === 'attendance' && (
           <div className="space-y-4">
             <AttendanceModule onBackToDashboard={() => setActiveTab('overview')} />
+          </div>
+        )}
+
+        {/* TAB 7: SCOPED REHAB STAFF ACCESS GOVERNANCE (ONLY WHEN GRANTED rehab.staff.manage) */}
+        {activeTab === 'rehab-staff' && canManageRehabStaff && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/70 text-xs text-teal-900">
+              <strong>Scoped Rehab Staff Governance:</strong> You have been delegated permission to provision and govern Rehab Global operational accounts (`rehab_inventory_cs` and `rehab_machine_operator`). Access to Davejoe Interiors staff, Leadership accounts, and system-wide RBAC remains restricted.
+            </div>
+            <UserManagementView
+              allRoles={rehabRoles}
+              scope="rehab"
+              onStatsRefresh={fetchData}
+            />
           </div>
         )}
       </main>

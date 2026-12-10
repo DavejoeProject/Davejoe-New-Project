@@ -18,9 +18,9 @@ function read(relPath: string): string {
 console.log('=== DAVEJOE OMS REMEDIATION CONTRACT & PARITY VERIFICATION ===\n');
 
 // ---------------------------------------------------------------------------
-// 1. ALL 10 SYSTEM ROLES SUPPORTED ACROSS AUTH & ROUTING
+// 1. ALL 12 SYSTEM ROLES SUPPORTED ACROSS AUTH & ROUTING
 // ---------------------------------------------------------------------------
-const expected10Roles: Array<{ role: StandardRoleKey; route: string }> = [
+const expected12Roles: Array<{ role: StandardRoleKey; route: string }> = [
   { role: 'management', route: '/management' },
   { role: 'executive_director', route: '/executive' },
   { role: 'admin', route: '/admin' },
@@ -31,16 +31,18 @@ const expected10Roles: Array<{ role: StandardRoleKey; route: string }> = [
   { role: 'artisan', route: '/artisan' },
   { role: 'social_media_manager', route: '/social-media' },
   { role: 'client_partner', route: '/client-portal/dashboard' },
+  { role: 'rehab_inventory_cs', route: '/rehab/inventory-service' },
+  { role: 'rehab_machine_operator', route: '/rehab/operator' },
 ];
 
-for (const item of expected10Roles) {
+for (const item of expected12Roles) {
   assert.equal(normalizeRoleKey(item.role), item.role, `Role normalization failed for ${item.role}`);
   assert.equal(getRouteForRole(item.role), item.route, `Route mismatch for ${item.role}`);
   assert.ok(ROLE_CONFIGS[item.role], `Missing ROLE_CONFIGS entry for ${item.role}`);
 }
-console.log('[PASS] 1. All 10 database roles normalize cleanly and map to valid workspace routes.');
+console.log('[PASS] 1. All 12 database roles normalize cleanly and map to valid workspace routes.');
 
-// Verify AuthService, AuthContext, AccessDenied & usePermissions support all 10 roles & ED parity
+// Verify AuthService, AuthContext, AccessDenied & usePermissions support all 12 roles & ED parity
 const authServiceSrc = read('src/services/authService.ts');
 const authContextSrc = read('src/context/AuthContext.tsx');
 const accessDeniedSrc = read('src/components/AccessDenied.tsx');
@@ -53,13 +55,13 @@ assert.ok(
 );
 assert.ok(
   accessDeniedSrc.includes('getRouteForRole(currentRoleKey)'),
-  'AccessDenied must route dynamically using getRouteForRole for all 10 roles'
+  'AccessDenied must route dynamically using getRouteForRole for all 12 roles'
 );
 assert.ok(
   usePermissionsSrc.includes("currentRoleKey === 'management' || currentRoleKey === 'executive_director'"),
   'usePermissions.isManagement must include executive_director'
 );
-console.log('[PASS] 2. AuthService, AuthContext, AccessDenied, and usePermissions honor all 10 roles + ED parity.');
+console.log('[PASS] 2. AuthService, AuthContext, AccessDenied, and usePermissions honor all 12 roles + ED parity.');
 
 // ---------------------------------------------------------------------------
 // 2. ADMIN PROVISIONING & AUTH INTEGRITY REMEDIATION

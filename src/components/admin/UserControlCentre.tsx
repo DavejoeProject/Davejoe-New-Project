@@ -25,18 +25,24 @@ import {
 interface UserControlCentreProps {
   user: AdminUserListItem;
   allRoles: AdminRoleItem[];
+  scope?: 'all' | 'rehab';
   onClose: () => void;
   onUserUpdated: () => void;
 }
 
+const REHAB_ROLE_SLUGS = new Set(['rehab_inventory_cs', 'rehab_machine_operator']);
+
 export const UserControlCentre: React.FC<UserControlCentreProps> = ({
   user,
   allRoles,
+  scope = 'all',
   onClose,
   onUserUpdated,
 }) => {
-  const { currentRoleKey, refreshProfile } = useAuth();
-  const canAssignRoles = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+  const { currentRoleKey, refreshProfile, hasPermission } = useAuth();
+  const isLeadership = currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+  const canAssignRoles =
+    isLeadership || (scope === 'rehab' && hasPermission('rehab.staff.manage'));
 
   const [activeTab, setActiveTab] = useState<'profile' | 'roles' | 'status' | 'audit'>('profile');
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
@@ -91,10 +97,18 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     }
   };
 
-  // Role Assignment State
+  // Role Assignment & Company/Delegated Access State
   const [selectedRoleToAssign, setSelectedRoleToAssign] = useState<string>('');
   const [isModifyingRole, setIsModifyingRole] = useState(false);
   const [roleActionError, setRoleActionError] = useState<string | null>(null);
+  const [roleActionNotice, setRoleActionNotice] = useState<string | null>(null);
+  const [companyAccess, setCompanyAccess] = useState<string[]>(user.company_access || []);
+  const [userPerms, setUserPerms] = useState<string[]>(user.user_permissions || []);
+
+  useEffect(() => {
+    setCompanyAccess(user.company_access || []);
+    setUserPerms(user.user_permissions || []);
+  }, [user.company_access, user.user_permissions]);
 
   useEffect(() => {
     async function loadDetails() {
@@ -204,9 +218,68 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     }
   };
 
+  const handleToggleCompanyAccess = async (companySlug: 'davejoe_interiors' | 'rehab_global') => {
+    setIsModifyingRole(true);
+    setRoleActionError(null);
+    setRoleActionNotice(null);
+    const currentlyActive = companyAccess.includes(companySlug);
+    try {
+      await AdminService.setUserCompanyAccess(user.id, companySlug, !currentlyActive);
+      setCompanyAccess((prev) =>
+        !currentlyActive ? Array.from(new Set([...prev, companySlug])) : prev.filter((s) => s !== companySlug)
+      );
+      setRoleActionNotice(
+        `${!currentlyActive ? 'Granted' : 'Revoked'} ${companySlug === 'rehab_global' ? 'Rehab Global Resources' : 'Davejoe Interiors'} access.`
+      );
+      onUserUpdated();
+    } catch (err: any) {
+      setRoleActionError(err?.message || 'Failed to update business entity access.');
+    } finally {
+      setIsModifyingRole(false);
+    }
+  };
+
+  const handleToggleRehabGovernancePermission = async () => {
+    if (!isLeadership) {
+      setRoleActionError('Only Management / CEO and Executive Director can delegate Rehab Staff Governance.');
+      return;
+    }
+    setIsModifyingRole(true);
+    setRoleActionError(null);
+    setRoleActionNotice(null);
+    const hasGrant = userPerms.includes('rehab.staff.manage');
+    try {
+      await AdminService.setUserPermission(
+        user.id,
+        'rehab.staff.manage',
+        !hasGrant,
+        'Scoped Rehab operational staff onboarding governance'
+      );
+      setUserPerms((prev) =>
+        !hasGrant ? Array.from(new Set([...prev, 'rehab.staff.manage'])) : prev.filter((p) => p !== 'rehab.staff.manage')
+      );
+      setRoleActionNotice(
+        !hasGrant
+          ? 'Granted scoped Rehab staff governance (rehab.staff.manage).'
+          : 'Revoked scoped Rehab staff governance (rehab.staff.manage).'
+      );
+      onUserUpdated();
+    } catch (err: any) {
+      setRoleActionError(err?.message || 'Failed to update user permission.');
+    } finally {
+      setIsModifyingRole(false);
+    }
+  };
+
   // Available roles not yet assigned to user
   const assignedRoleIds = new Set(user.roles.map((r) => r.id));
-  const availableRolesToAssign = allRoles.filter((r) => !assignedRoleIds.has(r.id));
+  const availableRolesToAssign = allRoles.filter((r) => {
+    if (assignedRoleIds.has(r.id)) return false;
+    const slug = (r.slug || '').toLowerCase();
+    if (scope === 'rehab') return REHAB_ROLE_SLUGS.has(slug);
+    return true;
+  });
+  const isAccountsHolder = user.roles.some((r) => (r.slug || '').toLowerCase() === 'accounts');
 
   return (
     <div
@@ -416,6 +489,13 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                 </div>
               )}
 
+              {roleActionNotice && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 rounded-xl flex items-center gap-2 font-medium">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#18b892]" />
+                  <span>{roleActionNotice}</span>
+                </div>
+              )}
+
               {/* Current Roles */}
               <div>
                 <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
@@ -499,6 +579,84 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Business Entity Isolation Access */}
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Business Entity Isolation Access
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  {(['davejoe_interiors', 'rehab_global'] as const)
+                    .filter((slug) => scope !== 'rehab' || slug === 'rehab_global')
+                    .map((companySlug) => {
+                      const active = companyAccess.includes(companySlug);
+                      const label =
+                        companySlug === 'rehab_global'
+                          ? 'Rehab Global Resources Ltd'
+                          : 'Davejoe Interiors Ltd';
+                      return (
+                        <div
+                          key={companySlug}
+                          className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                            active
+                              ? 'bg-emerald-50/60 border-emerald-200'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div>
+                            <p className="font-bold text-slate-900">{label}</p>
+                            <p className="text-[10px] font-mono text-slate-500">{companySlug}</p>
+                          </div>
+                          {canAssignRoles && (
+                            <button
+                              type="button"
+                              disabled={isModifyingRole}
+                              onClick={() => handleToggleCompanyAccess(companySlug)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                                active
+                                  ? 'bg-white border border-red-200 text-red-600 hover:bg-red-50'
+                                  : 'bg-[#18b892] hover:bg-[#139c7b] text-white'
+                              }`}
+                            >
+                              {active ? 'Revoke' : 'Grant'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Leadership-delegated Rehab Staff Governance permission for Accounts users */}
+              {isLeadership && isAccountsHolder && (
+                <div className="pt-4 border-t border-slate-100 space-y-2">
+                  <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Delegated Scoped Governance (Accounts)
+                  </h3>
+                  <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="max-w-md">
+                      <p className="font-bold text-indigo-950">
+                        Rehab Staff Management (`rehab.staff.manage`)
+                      </p>
+                      <p className="text-[11px] text-indigo-800 mt-0.5">
+                        Allows this specific Accounts officer to create and manage Rehab operational roles (`rehab_inventory_cs`, `rehab_machine_operator`) only. Cannot touch Davejoe or Leadership accounts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isModifyingRole}
+                      onClick={handleToggleRehabGovernancePermission}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                        userPerms.includes('rehab.staff.manage')
+                          ? 'bg-white border border-red-200 text-red-600 hover:bg-red-50'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                      }`}
+                    >
+                      {userPerms.includes('rehab.staff.manage') ? 'Revoke Grant' : 'Grant Access'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

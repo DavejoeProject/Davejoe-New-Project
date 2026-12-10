@@ -5,7 +5,7 @@ import { getRouteForRole, normalizeRoleKey, StandardRoleKey } from '../src/servi
 
 console.log('=== DAVEJOE OPERATIONAL SYSTEM VALIDATION ===\n');
 
-// 1. Role Normalization and Discovery Test across all 10 roles
+// 1. Role Normalization and Discovery Test across all 12 roles
 const expectedRoles: { slug: string; standardKey: StandardRoleKey; workspaceRoute: string }[] = [
   { slug: 'management', standardKey: 'management', workspaceRoute: '/management' },
   { slug: 'executive_director', standardKey: 'executive_director', workspaceRoute: '/executive' },
@@ -17,9 +17,11 @@ const expectedRoles: { slug: string; standardKey: StandardRoleKey; workspaceRout
   { slug: 'artisan', standardKey: 'artisan', workspaceRoute: '/artisan' },
   { slug: 'social_media_manager', standardKey: 'social_media_manager', workspaceRoute: '/social-media' },
   { slug: 'client_partner', standardKey: 'client_partner', workspaceRoute: '/client-portal/dashboard' },
+  { slug: 'rehab_inventory_cs', standardKey: 'rehab_inventory_cs', workspaceRoute: '/rehab/inventory-service' },
+  { slug: 'rehab_machine_operator', standardKey: 'rehab_machine_operator', workspaceRoute: '/rehab/operator' },
 ];
 
-console.log('1. Testing Role Normalization & Routing across all 10 distinct business roles:');
+console.log('1. Testing Role Normalization & Routing across all 12 distinct business roles:');
 let allRolesPassed = true;
 for (const r of expectedRoles) {
   const normalized = normalizeRoleKey(r.slug);
@@ -35,7 +37,7 @@ if (!allRolesPassed) {
   console.error('FAILED: One or more role keys failed normalization or routing.');
   process.exit(1);
 }
-console.log('Role Normalization & Routing: ALL 10 ROLES PASS.\n');
+console.log('Role Normalization & Routing: ALL 12 ROLES PASS.\n');
 
 // 2. Status Enforcement Logic Check
 console.log('2. Testing Account Status Authorization Enforcement:');
@@ -80,6 +82,8 @@ function simulateAccess(roles: string[], pathname: string, status: string = 'act
   if (pathname.startsWith('/artisan')) return roles.includes('artisan') || roles.includes('supervisor');
   if (pathname.startsWith('/social-media')) return roles.includes('social_media_manager');
   if (pathname.startsWith('/client-portal')) return roles.includes('client_partner');
+  if (pathname.startsWith('/rehab/inventory-service')) return roles.includes('rehab_inventory_cs');
+  if (pathname.startsWith('/rehab/operator')) return roles.includes('rehab_machine_operator');
   return false;
 }
 
@@ -107,6 +111,14 @@ const accessMatrix = [
 
   { userRoles: ['client_partner'], path: '/client-portal/dashboard', expected: true, desc: 'Client Partner on Client Portal' },
   { userRoles: ['client_partner'], path: '/admin', expected: false, desc: 'Client Partner blocked from Admin' },
+
+  { userRoles: ['rehab_inventory_cs'], path: '/rehab/inventory-service', expected: true, desc: 'Rehab Inventory & CS on Rehab Inventory dashboard' },
+  { userRoles: ['rehab_inventory_cs'], path: '/rehab/operator', expected: false, desc: 'Rehab Inventory & CS blocked from Operator floor' },
+  { userRoles: ['rehab_inventory_cs'], path: '/management', expected: false, desc: 'Rehab Inventory & CS blocked from Davejoe Management' },
+
+  { userRoles: ['rehab_machine_operator'], path: '/rehab/operator', expected: true, desc: 'Rehab Operator on Operator console' },
+  { userRoles: ['rehab_machine_operator'], path: '/rehab/inventory-service', expected: false, desc: 'Rehab Operator blocked from Inventory/CS' },
+  { userRoles: ['rehab_machine_operator'], path: '/accounts', expected: false, desc: 'Rehab Operator blocked from Davejoe Accounts' },
 
   { userRoles: ['management'], path: '/management', status: 'suspended', expected: false, desc: 'Suspended Management blocked' },
   { userRoles: ['supervisor'], path: '/supervisor', status: 'pending', expected: false, desc: 'Pending Supervisor blocked' },

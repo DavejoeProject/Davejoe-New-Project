@@ -13,6 +13,10 @@ type AdminManageUserAction =
   | 'remove_role'
   | 'assign_role_permission'
   | 'remove_role_permission'
+  | 'assign_user_permission'
+  | 'remove_user_permission'
+  | 'grant_company_access'
+  | 'revoke_company_access'
   | 'diagnose_user'
   | 'repair_user';
 
@@ -139,6 +143,8 @@ export interface AdminUserListItem {
   created_at: string;
   updated_at: string;
   roles: { id: string; name: string; slug: string }[];
+  company_access?: string[];
+  user_permissions?: string[];
   workforce?: { id: string; trade: string; workforce_code?: string } | null;
 }
 
@@ -233,6 +239,7 @@ export class AdminService {
     lastName: string;
     phone?: string;
     roleSlugs: string[];
+    companySlugs?: string[];
     status?: 'active' | 'inactive' | 'suspended' | 'pending';
   }): Promise<{ success: boolean; user_id: string; assigned_roles: string[] }> {
     if (!isSupabaseConfigured) {
@@ -297,6 +304,7 @@ export class AdminService {
       last_name: lastName,
       phone: input.phone?.trim() || '',
       role_slugs: roleSlugs,
+      ...(input.companySlugs && input.companySlugs.length > 0 ? { company_slugs: input.companySlugs } : {}),
       status: targetStatus,
     });
 
@@ -430,6 +438,7 @@ export class AdminService {
     search?: string;
     roleSlug?: string;
     status?: string;
+    scope?: 'all' | 'rehab';
     page?: number;
     limit?: number;
   }): Promise<{ users: AdminUserListItem[]; totalCount: number }> {
@@ -439,6 +448,57 @@ export class AdminService {
     const limit = params?.limit || 15;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
+    const scope = params?.scope || 'all';
+    const rehabRoleSlugs = new Set(['rehab_inventory_cs', 'rehab_machine_operator']);
+
+    const enrichCompanyAndUserPerms = async (items: AdminUserListItem[]): Promise<AdminUserListItem[]> => {
+      const ids = items.map((i) => i.id).filter(Boolean);
+      if (ids.length === 0) return items;
+
+      const companyMap: Record<string, string[]> = {};
+      const permMap: Record<string, string[]> = {};
+
+      try {
+        const [{ data: compRows }, { data: permRows }] = await Promise.all([
+          supabase
+            .from('user_company_access')
+            .select('user_id, is_active, companies(slug)')
+            .in('user_id', ids)
+            .eq('is_active', true),
+          supabase
+            .from('user_permissions')
+            .select('user_id, is_active, expires_at, permissions(code, name)')
+            .in('user_id', ids)
+            .eq('is_active', true),
+        ]);
+
+        for (const row of (compRows || []) as any[]) {
+          const comp = Array.isArray(row.companies) ? row.companies[0] : row.companies;
+          const slug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+          if (!slug) continue;
+          if (!companyMap[row.user_id]) companyMap[row.user_id] = [];
+          if (!companyMap[row.user_id].includes(slug)) companyMap[row.user_id].push(slug);
+        }
+
+        const now = Date.now();
+        for (const row of (permRows || []) as any[]) {
+          if (row.expires_at && new Date(row.expires_at).getTime() <= now) continue;
+          const p = Array.isArray(row.permissions) ? row.permissions[0] : row.permissions;
+          const code = String(p?.code || p?.name || '').trim();
+          if (!code) continue;
+          if (!permMap[row.user_id]) permMap[row.user_id] = [];
+          if (!permMap[row.user_id].includes(code)) permMap[row.user_id].push(code);
+        }
+      } catch {
+        // Pending migration or RLS restricted; preserve directory listing gracefully
+      }
+
+      return items.map((u) => ({
+        ...u,
+        company_access: companyMap[u.id] || [],
+        user_permissions: permMap[u.id] || [],
+      }));
+    };
 
     try {
       // 0. Prefer get_staff_directory RPC when available so Admin, Exec, and Management all see full profiles & roles
@@ -487,6 +547,8 @@ export class AdminService {
           'accounts',
           'artisan',
           'social_media_manager',
+          'rehab_inventory_cs',
+          'rehab_machine_operator',
         ]);
 
         // Strictly exclude external-only Client/Project Partner accounts from internal Staff/Users directory
@@ -495,6 +557,13 @@ export class AdminService {
           const hasInternal = u.roles.some((r) => internalRoleSlugs.has((r.slug || '').toLowerCase()));
           return !(hasClientPartner && !hasInternal);
         });
+
+        if (scope === 'rehab') {
+          allItems = allItems.filter((u) => {
+            if (u.roles.length === 0) return false;
+            return u.roles.every((r) => rehabRoleSlugs.has((r.slug || '').toLowerCase()));
+          });
+        }
 
         if (params?.roleSlug && params.roleSlug !== 'all') {
           allItems = allItems.filter((u) => u.roles.some((r) => r.slug === params.roleSlug));
@@ -512,8 +581,9 @@ export class AdminService {
         }
 
         const total = allItems.length;
+        const pageItems = await enrichCompanyAndUserPerms(allItems.slice(from, to + 1));
         return {
-          users: allItems.slice(from, to + 1),
+          users: pageItems,
           totalCount: total,
         };
       }
@@ -615,9 +685,11 @@ export class AdminService {
         'accounts',
         'artisan',
         'social_media_manager',
+        'rehab_inventory_cs',
+        'rehab_machine_operator',
       ]);
 
-      // 4. Transform and filter out external-only client partners + apply roleSlug filter
+      // 4. Transform and filter out external-only client partners + apply roleSlug/scope filter
       let result: AdminUserListItem[] = profiles
         .map((p: any) => ({
           id: p.id,
@@ -639,15 +711,23 @@ export class AdminService {
           return !(hasClientPartner && !hasInternal);
         });
 
+      if (scope === 'rehab') {
+        result = result.filter(
+          (u) => u.roles.length > 0 && u.roles.every((r) => rehabRoleSlugs.has((r.slug || '').toLowerCase()))
+        );
+      }
+
       if (params?.roleSlug && params.roleSlug !== 'all') {
         result = result.filter((u) =>
           u.roles.some((r) => r.slug === params.roleSlug)
         );
       }
 
+      const enriched = await enrichCompanyAndUserPerms(result);
+
       return {
-        users: result,
-        totalCount: result.length < (profiles?.length || 0) ? result.length : count || result.length,
+        users: enriched,
+        totalCount: enriched.length < (profiles?.length || 0) ? enriched.length : count || enriched.length,
       };
     } catch (err) {
       console.error('[AdminService] Error loading users:', err);
@@ -696,6 +776,40 @@ export class AdminService {
         .order('created_at', { ascending: false })
         .limit(6);
 
+      // Company access & per-user permissions
+      let companyAccess: string[] = [];
+      let userPermissions: string[] = [];
+      try {
+        const [{ data: compRows }, { data: permRows }] = await Promise.all([
+          supabase
+            .from('user_company_access')
+            .select('is_active, companies(slug)')
+            .eq('user_id', userId)
+            .eq('is_active', true),
+          supabase
+            .from('user_permissions')
+            .select('is_active, expires_at, permissions(code, name)')
+            .eq('user_id', userId)
+            .eq('is_active', true),
+        ]);
+        companyAccess = (compRows || [])
+          .map((r: any) => {
+            const c = Array.isArray(r.companies) ? r.companies[0] : r.companies;
+            return String(c?.slug || '').toLowerCase().trim();
+          })
+          .filter(Boolean);
+        const now = Date.now();
+        userPermissions = (permRows || [])
+          .filter((r: any) => !r.expires_at || new Date(r.expires_at).getTime() > now)
+          .map((r: any) => {
+            const p = Array.isArray(r.permissions) ? r.permissions[0] : r.permissions;
+            return String(p?.code || p?.name || '').trim();
+          })
+          .filter(Boolean);
+      } catch {
+        // Graceful fallback
+      }
+
       const userItem: AdminUserListItem = {
         id: profile.id,
         email: profile.email || null,
@@ -708,6 +822,8 @@ export class AdminService {
         created_at: profile.created_at,
         updated_at: profile.updated_at,
         roles,
+        company_access: companyAccess,
+        user_permissions: userPermissions,
         workforce: wfData ? { id: wfData.id, trade: wfData.trade, workforce_code: wfData.workforce_code } : null,
       };
 
@@ -735,61 +851,78 @@ export class AdminService {
     if (!isSupabaseConfigured) return;
 
     try {
-      // Fetch current profile for audit and display_name computation
-      const { data: currentProfile } = await supabase
-        .from('profiles')
-        .select('first_name, last_name, display_name, job_title')
-        .eq('id', userId)
-        .maybeSingle();
-
-      const directUpdates: Record<string, unknown> = {
-        updated_at: new Date().toISOString(),
-      };
-
-      if (updates.first_name !== undefined) directUpdates.first_name = updates.first_name.trim();
-      if (updates.last_name !== undefined) directUpdates.last_name = updates.last_name.trim();
-
-      if (updates.first_name !== undefined || updates.last_name !== undefined) {
-        const nextFirst = updates.first_name !== undefined ? updates.first_name.trim() : (currentProfile?.first_name ?? '');
-        const nextLast = updates.last_name !== undefined ? updates.last_name.trim() : (currentProfile?.last_name ?? '');
-        directUpdates.display_name = [nextFirst, nextLast].filter(Boolean).join(' ');
-      } else if (updates.display_name !== undefined) {
-        directUpdates.display_name = updates.display_name.trim();
+      let handledViaEdge = false;
+      try {
+        await callAdminManageUser('update_profile', {
+          user_id: userId,
+          ...(updates.first_name !== undefined ? { first_name: updates.first_name.trim() } : {}),
+          ...(updates.last_name !== undefined ? { last_name: updates.last_name.trim() } : {}),
+          ...(updates.job_title !== undefined ? { job_title: updates.job_title.trim() } : {}),
+        });
+        handledViaEdge = true;
+      } catch (edgeErr: any) {
+        const msg = edgeErr?.message || '';
+        if (!msg.includes('Unable to reach')) {
+          throw edgeErr;
+        }
       }
 
-      if (updates.job_title !== undefined) directUpdates.job_title = updates.job_title.trim();
+      if (!handledViaEdge) {
+        const { data: currentProfile } = await supabase
+          .from('profiles')
+          .select('first_name, last_name, display_name, job_title')
+          .eq('id', userId)
+          .maybeSingle();
 
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .update(directUpdates)
-        .eq('id', userId);
+        const directUpdates: Record<string, unknown> = {
+          updated_at: new Date().toISOString(),
+        };
 
-      if (updateError) {
-        throw new Error(updateError.message || 'Failed to update user profile in database.');
+        if (updates.first_name !== undefined) directUpdates.first_name = updates.first_name.trim();
+        if (updates.last_name !== undefined) directUpdates.last_name = updates.last_name.trim();
+
+        if (updates.first_name !== undefined || updates.last_name !== undefined) {
+          const nextFirst = updates.first_name !== undefined ? updates.first_name.trim() : (currentProfile?.first_name ?? '');
+          const nextLast = updates.last_name !== undefined ? updates.last_name.trim() : (currentProfile?.last_name ?? '');
+          directUpdates.display_name = [nextFirst, nextLast].filter(Boolean).join(' ');
+        } else if (updates.display_name !== undefined) {
+          directUpdates.display_name = updates.display_name.trim();
+        }
+
+        if (updates.job_title !== undefined) directUpdates.job_title = updates.job_title.trim();
+
+        const { error: updateError } = await supabase
+          .from('profiles')
+          .update(directUpdates)
+          .eq('id', userId);
+
+        if (updateError) {
+          throw new Error(updateError.message || 'Failed to update user profile in database.');
+        }
+
+        const oldVals = currentProfile
+          ? {
+              first_name: currentProfile.first_name,
+              last_name: currentProfile.last_name,
+              display_name: currentProfile.display_name,
+              job_title: currentProfile.job_title,
+            }
+          : undefined;
+
+        const newVals = {
+          ...oldVals,
+          ...directUpdates,
+        };
+
+        await AuditLogger.log({
+          action: 'admin.user_profile_updated',
+          module: 'administration',
+          tableName: 'profiles',
+          recordId: userId,
+          oldValues: oldVals,
+          newValues: newVals,
+        });
       }
-
-      const oldVals = currentProfile
-        ? {
-            first_name: currentProfile.first_name,
-            last_name: currentProfile.last_name,
-            display_name: currentProfile.display_name,
-            job_title: currentProfile.job_title,
-          }
-        : undefined;
-
-      const newVals = {
-        ...oldVals,
-        ...directUpdates,
-      };
-
-      await AuditLogger.log({
-        action: 'admin.user_profile_updated',
-        module: 'administration',
-        tableName: 'profiles',
-        recordId: userId,
-        oldValues: oldVals,
-        newValues: newVals,
-      });
     } catch (err) {
       console.error('[AdminService] Error updating user profile:', err);
       throw err;
@@ -913,49 +1046,37 @@ export class AdminService {
 
   static async assignUserRole(
     userId: string,
-    roleId: string
+    roleId: string,
+    explicitRoleSlug?: string
   ): Promise<void> {
     if (!isSupabaseConfigured) return;
 
     try {
-      const { data: roleInfo, error: roleError } = await supabase
-        .from('roles')
-        .select('name, slug')
-        .eq('id', roleId)
-        .single();
+      let roleSlug = explicitRoleSlug;
+      let roleName = explicitRoleSlug || '';
 
-      if (roleError) throw roleError;
+      if (!roleSlug) {
+        const { data: roleInfo, error: roleError } = await supabase
+          .from('roles')
+          .select('name, slug')
+          .eq('id', roleId)
+          .single();
 
-      if (!roleInfo?.slug) {
+        if (roleError) throw roleError;
+        roleSlug = roleInfo?.slug;
+        roleName = roleInfo?.name || roleSlug || '';
+      }
+
+      if (!roleSlug) {
         throw new Error('The selected role could not be found.');
       }
 
-      // Direct database insert with RLS (user_roles_insert_policy)
-      const { data: existingUserRole, error: checkError } = await supabase
-        .from('user_roles')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('role_id', roleId)
-        .maybeSingle();
-
-      if (checkError) {
-        console.error('[AdminService] Direct user_roles check failed:', checkError);
-        throw checkError;
-      }
-
-      if (!existingUserRole) {
-        const { error: insertError } = await supabase
-          .from('user_roles')
-          .insert({
-            user_id: userId,
-            role_id: roleId,
-          });
-
-        if (insertError) {
-          console.error('[AdminService] Direct user_roles insert failed:', insertError);
-          throw new Error(insertError.message || 'Failed to assign role to user.');
-        }
-      }
+      // All role assignments MUST execute through the server-authorized Edge Function
+      // so leadership/admin/scoped-Rehab governance boundaries cannot be bypassed on the client.
+      await callAdminManageUser('assign_role', {
+        user_id: userId,
+        role_slug: roleSlug,
+      });
 
       try {
         await AuditLogger.log({
@@ -966,8 +1087,8 @@ export class AdminService {
           newValues: {
             user_id: userId,
             role_id: roleId,
-            role_slug: roleInfo.slug,
-            role_name: roleInfo.name,
+            role_slug: roleSlug,
+            role_name: roleName,
           },
         });
       } catch (auditErr) {
@@ -1006,17 +1127,10 @@ export class AdminService {
         throw new Error('The selected role could not be found.');
       }
 
-      // Direct database delete via RLS (user_roles_delete_policy)
-      const { error: deleteError } = await supabase
-        .from('user_roles')
-        .delete()
-        .eq('user_id', userId)
-        .eq('role_id', roleId);
-
-      if (deleteError) {
-        console.error('[AdminService] Direct user_roles delete failed:', deleteError);
-        throw new Error(deleteError.message || 'Failed to remove role from user.');
-      }
+      await callAdminManageUser('remove_role', {
+        user_id: userId,
+        role_slug: targetSlug,
+      });
 
       try {
         await AuditLogger.log({
@@ -1037,6 +1151,36 @@ export class AdminService {
       console.error('[AdminService] Error removing role:', err);
       throw err;
     }
+  }
+
+  static async setUserCompanyAccess(
+    userId: string,
+    companySlug: 'davejoe_interiors' | 'rehab_global',
+    active: boolean
+  ): Promise<void> {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured.');
+    }
+    await callAdminManageUser(active ? 'grant_company_access' : 'revoke_company_access', {
+      user_id: userId,
+      company_slug: companySlug,
+    });
+  }
+
+  static async setUserPermission(
+    userId: string,
+    permissionCode: string,
+    active: boolean,
+    reason?: string
+  ): Promise<void> {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured.');
+    }
+    await callAdminManageUser(active ? 'assign_user_permission' : 'remove_user_permission', {
+      user_id: userId,
+      permission_code: permissionCode,
+      ...(reason ? { reason } : {}),
+    });
   }
 
 
@@ -1067,7 +1211,20 @@ export class AdminService {
         }
       }
 
-      const systemRoles = ['admin', 'management', 'executive_director', 'supervisor', 'artisan', 'technical', 'procurement', 'accounts'];
+      const systemRoles = [
+        'admin',
+        'management',
+        'executive_director',
+        'supervisor',
+        'artisan',
+        'technical',
+        'procurement',
+        'accounts',
+        'social_media_manager',
+        'client_partner',
+        'rehab_inventory_cs',
+        'rehab_machine_operator',
+      ];
 
       return roles.map((r) => ({
         id: r.id,

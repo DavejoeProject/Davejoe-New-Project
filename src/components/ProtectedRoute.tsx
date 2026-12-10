@@ -10,6 +10,7 @@ interface ProtectedRouteProps {
   allowedRoles?: StandardRoleKey[];
   requiredRole?: StandardRoleKey;
   requiredPermission?: string;
+  requiredCompany?: 'davejoe_interiors' | 'rehab_global';
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
@@ -17,8 +18,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRoles,
   requiredRole,
   requiredPermission,
+  requiredCompany,
 }) => {
-  const { user, profile, currentRoleKey, hasRole, hasPermission, isLoading, isInitialized, logout } = useAuth();
+  const { user, profile, currentRoleKey, hasRole, hasPermission, hasCompanyAccess, isLoading, isInitialized, logout } = useAuth();
   const location = useLocation();
 
   // Show clean loading spinner during session restoration
@@ -88,12 +90,17 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  // Check granular permission restriction if specified
+  // Check business entity / company isolation boundary if specified
+  if (requiredCompany && !hasCompanyAccess(requiredCompany)) {
+    return <AccessDenied />;
+  }
+
+  // Check granular permission restriction if specified (never bypassed blindly)
   if (requiredPermission && !hasPermission(requiredPermission)) {
     return <AccessDenied />;
   }
 
-  // Check role restrictions: Authorized database role or leadership oversight
+  // Check role restrictions: Authorized database role or scoped leadership oversight
   const effectiveAllowed = allowedRoles || (requiredRole ? [requiredRole] : undefined);
 
   if (effectiveAllowed && effectiveAllowed.length > 0) {
@@ -103,10 +110,15 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       currentRoleKey === 'management' ||
       currentRoleKey === 'executive_director';
 
+    const canLeadershipEnter =
+      isLeadership &&
+      (!requiredCompany || hasCompanyAccess(requiredCompany)) &&
+      (!requiredPermission || hasPermission(requiredPermission));
+
     const isAllowed = Boolean(
       (currentRoleKey && effectiveAllowed.includes(currentRoleKey)) ||
       effectiveAllowed.some((role) => hasRole(role)) ||
-      isLeadership
+      canLeadershipEnter
     );
 
     if (!isAllowed) {

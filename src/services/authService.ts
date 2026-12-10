@@ -26,7 +26,9 @@ export type StandardRoleKey =
   | 'accounts'
   | 'artisan'
   | 'social_media_manager'
-  | 'client_partner';
+  | 'client_partner'
+  | 'rehab_inventory_cs'
+  | 'rehab_machine_operator';
 
 
 export interface RoleConfig {
@@ -121,6 +123,31 @@ export const ROLE_CONFIGS: Record<StandardRoleKey, RoleConfig> = {
       'main_contractor_portal',
     ],
   },
+  rehab_inventory_cs: {
+    key: 'rehab_inventory_cs',
+    label: 'Rehab Factory Inventory & CS Officer',
+    route: '/rehab/inventory-service',
+    aliases: [
+      'rehab_inventory_cs',
+      'rehab factory inventory & cs officer',
+      'factory inventory & customer service officer',
+      'rehab inventory & customer service',
+      'rehab_inventory',
+      'rehab_cs',
+    ],
+  },
+  rehab_machine_operator: {
+    key: 'rehab_machine_operator',
+    label: 'Rehab Machine Operator',
+    route: '/rehab/operator',
+    aliases: [
+      'rehab_machine_operator',
+      'rehab machine operator',
+      'machine operator',
+      'rehab_operator',
+      'factory operator',
+    ],
+  },
 };
 
 /**
@@ -143,6 +170,8 @@ export function normalizeRoleKey(roleInput: string | null | undefined): Standard
   if (normalizedSlug === 'accounts') return 'accounts';
   if (normalizedSlug === 'social_media_manager') return 'social_media_manager';
   if (normalizedSlug === 'client_partner') return 'client_partner';
+  if (normalizedSlug === 'rehab_inventory_cs') return 'rehab_inventory_cs';
+  if (normalizedSlug === 'rehab_machine_operator') return 'rehab_machine_operator';
 
   for (const [key, config] of Object.entries(ROLE_CONFIGS) as [StandardRoleKey, RoleConfig][]) {
     if (cleaned === key.replace(/_/g, ' ') || cleaned === config.label.toLowerCase()) {
@@ -165,6 +194,9 @@ export function normalizeRoleKey(roleInput: string | null | undefined): Standard
     return 'executive_director';
   }
   if (cleaned.includes('ceo') || cleaned.includes('management') || cleaned.includes('managing director')) return 'management';
+  if (cleaned.includes('rehab') && (cleaned.includes('machine') || cleaned.includes('operator'))) return 'rehab_machine_operator';
+  if (cleaned.includes('rehab') && (cleaned.includes('inventory') || cleaned.includes('customer service') || cleaned.includes('cs'))) return 'rehab_inventory_cs';
+  if (cleaned.includes('machine operator')) return 'rehab_machine_operator';
   if (cleaned.includes('admin') || cleaned.includes('coordinator')) return 'admin';
   if (cleaned.includes('qc') || cleaned.includes('inspection') || cleaned.includes('technical')) return 'technical';
   if (cleaned.includes('supervisor')) return 'supervisor';
@@ -333,6 +365,8 @@ export class AuthService {
       { id: '8', name: 'Executive Director — Business Operations & Strategy', slug: 'executive_director' },
       { id: '9', name: 'Social Media Manager', slug: 'social_media_manager' },
       { id: '10', name: 'Client / Project Partner', slug: 'client_partner' },
+      { id: '11', name: 'Rehab Factory Inventory & CS Officer', slug: 'rehab_inventory_cs' },
+      { id: '12', name: 'Rehab Machine Operator', slug: 'rehab_machine_operator' },
     ];
   }
 
@@ -633,11 +667,58 @@ export class AuthService {
           }
         }
       }
+
+      // Merge scoped per-user permission grants (e.g. rehab.staff.manage)
+      const { data: userPerms, error: userPermErr } = await supabase
+        .from('user_permissions')
+        .select('is_active, expires_at, permissions(name, code)')
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+      if (!userPermErr && userPerms) {
+        const now = Date.now();
+        for (const up of userPerms as any[]) {
+          if (up.expires_at && new Date(up.expires_at).getTime() <= now) continue;
+          const p = Array.isArray(up.permissions) ? up.permissions[0] : up.permissions;
+          const cleanName = typeof p?.name === 'string' ? p.name.trim() : '';
+          const cleanCode = typeof p?.code === 'string' ? p.code.trim() : '';
+          if (cleanName) permissions.add(cleanName);
+          if (cleanCode) permissions.add(cleanCode);
+        }
+      }
     } catch (err) {
       console.warn('[AuthService] Error loading user permissions:', err);
     }
 
     return Array.from(permissions);
+  }
+
+  /**
+   * Resolves authorized business entity slugs from user_company_access -> companies.
+   * Returns { slugs, tableAvailable } so callers distinguish pending migration from revoked access.
+   */
+  static async getUserCompanyAccess(userId: string): Promise<{ slugs: string[]; tableAvailable: boolean }> {
+    try {
+      const { data, error } = await supabase
+        .from('user_company_access')
+        .select('is_active, companies(slug)')
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+      if (error) {
+        return { slugs: [], tableAvailable: false };
+      }
+
+      const slugs = new Set<string>();
+      for (const row of (data || []) as any[]) {
+        const comp = Array.isArray(row.companies) ? row.companies[0] : row.companies;
+        const slug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+        if (slug) slugs.add(slug);
+      }
+      return { slugs: Array.from(slugs), tableAvailable: true };
+    } catch {
+      return { slugs: [], tableAvailable: false };
+    }
   }
 
   /**
@@ -821,6 +902,8 @@ const activeRoles: StandardRoleKey[] = [
   'artisan',
   'social_media_manager',
   'client_partner',
+  'rehab_inventory_cs',
+  'rehab_machine_operator',
 ];
 
 
@@ -985,6 +1068,8 @@ const activeRoles: StandardRoleKey[] = [
       'supervisor',
       'procurement',
       'accounts',
+      'rehab_inventory_cs',
+      'rehab_machine_operator',
       'artisan',
       'social_media_manager',
       'client_partner',

@@ -116,7 +116,8 @@ export class RehabGlobalService {
   }
 
   /**
-   * Record paint production run and increment finished paint inventory
+   * Legacy direct production intake is disabled for SoD & QC Hold compliance.
+   * Production outputs must be submitted via Machine Operator Dashboard -> QC Hold -> QC Release -> Inventory Accept.
    */
   static async recordProductionRun(params: {
     productId: string;
@@ -125,78 +126,22 @@ export class RehabGlobalService {
     rawMaterials?: any[];
     notes?: string;
   }): Promise<void> {
-    if (!isSupabaseConfigured) return;
-
-    try {
-      // 1. Get product current stock
-      const { data: product, error: pErr } = await supabase
-        .from('rehab_paint_products')
-        .select('*')
-        .eq('id', params.productId)
-        .single();
-
-      if (pErr) throw pErr;
-
-      const prevStock = Number(product.current_stock || 0);
-      const newStock = prevStock + Number(params.quantityProduced);
-
-      // 2. Insert production run
-      const { error: runErr } = await supabase
-        .from('rehab_production_runs')
-        .insert({
-          batch_number: params.batchNumber,
-          product_id: params.productId,
-          quantity_produced: params.quantityProduced,
-          raw_materials_consumed: params.rawMaterials || [],
-          status: 'completed',
-          notes: params.notes || null,
-        });
-
-      if (runErr) throw runErr;
-
-      // 3. Insert stock movement (production_in)
-      const { error: movErr } = await supabase
-        .from('rehab_stock_movements')
-        .insert({
-          product_id: params.productId,
-          movement_type: 'production_in',
-          quantity: params.quantityProduced,
-          previous_stock: prevStock,
-          new_stock: newStock,
-          reference_id: params.batchNumber,
-          notes: params.notes || 'Batch production output',
-        });
-
-      if (movErr) throw movErr;
-
-      // 4. Update product current stock
-      await supabase
-        .from('rehab_paint_products')
-        .update({
-          current_stock: newStock,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', params.productId);
-
-      await AuditLogger.log({
-        action: 'rehab.production_recorded',
-        module: 'rehab_global',
-        tableName: 'rehab_production_runs',
-        recordId: params.batchNumber,
-        newValues: {
-          product_id: params.productId,
-          quantity: params.quantityProduced,
-          new_stock: newStock,
-        },
-      });
-    } catch (err) {
-      console.error('[RehabGlobalService] Error recording production:', err);
-      throw err;
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured. Production batch recording requires live database access.');
     }
+
+    if (!params.productId || !params.batchNumber?.trim() || !Number.isFinite(params.quantityProduced) || params.quantityProduced <= 0) {
+      throw new Error('Valid product, batch number, and positive production quantity are required.');
+    }
+
+    throw new Error(
+      'Direct finished-goods stock increments are disabled to enforce QC Hold and Separation of Duties. Submit finished batches via the Machine Operator Dashboard into QC HOLD, then complete QC Release before Inventory acceptance.'
+    );
   }
 
   /**
-   * Record stock movement: internal transfer to Davejoe project or third party sale
+   * Record stock movement: routes intercompany transfers to Davejoe through atomic RPC;
+   * prohibits direct client-side stock mutations.
    */
   static async recordStockMovement(params: {
     productId: string;
@@ -207,67 +152,55 @@ export class RehabGlobalService {
     unitPrice?: number;
     notes?: string;
   }): Promise<void> {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase is not configured. Stock movements require live database RPC execution.');
+    }
 
-    try {
-      const { data: product, error: pErr } = await supabase
-        .from('rehab_paint_products')
-        .select('*')
-        .eq('id', params.productId)
-        .single();
+    if (!params.productId || !Number.isFinite(params.quantity) || params.quantity <= 0) {
+      throw new Error('Valid product and strictly positive quantity are required.');
+    }
 
-      if (pErr) throw pErr;
+    if (params.movementType === 'internal_transfer_davejoe') {
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `trf_rhb_${crypto.randomUUID()}`
+          : `trf_rhb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
-      const prevStock = Number(product.current_stock || 0);
-      const isDeduction = ['internal_transfer_davejoe', 'third_party_sale', 'damaged_loss'].includes(params.movementType);
-      const qtyChange = isDeduction ? -Math.abs(params.quantity) : Math.abs(params.quantity);
-      const newStock = Math.max(0, prevStock + qtyChange);
+      const { data, error } = await supabase.rpc('transfer_rehab_paint_to_davejoe', {
+        p_rehab_product_id: params.productId,
+        p_quantity: params.quantity,
+        p_destination_project_id: params.destinationProjectId || null,
+        p_authorized_by: null,
+        p_notes: params.notes || null,
+        p_idempotency_key: idempotencyKey,
+      });
 
-      const unitPrice = params.unitPrice != null ? params.unitPrice : Number(product.unit_selling_price || 0);
-      const totalPrice = unitPrice * Math.abs(params.quantity);
+      if (error) {
+        throw new Error(error.message || 'Intercompany transfer RPC failed.');
+      }
 
-      const { error: movErr } = await supabase
-        .from('rehab_stock_movements')
-        .insert({
-          product_id: params.productId,
-          movement_type: params.movementType,
-          quantity: qtyChange,
-          previous_stock: prevStock,
-          new_stock: newStock,
-          destination_project_id: params.destinationProjectId || null,
-          customer_name: params.customerName || null,
-          unit_price: unitPrice,
-          total_price: totalPrice,
-          notes: params.notes || null,
-        });
-
-      if (movErr) throw movErr;
-
-      // Update current stock
-      await supabase
-        .from('rehab_paint_products')
-        .update({
-          current_stock: newStock,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', params.productId);
+      const payload = data as { success?: boolean; transfer_code?: string; error?: string } | null;
+      if (!payload || !payload.success || !payload.transfer_code) {
+        throw new Error(payload?.error || 'Intercompany transfer was rejected by the database.');
+      }
 
       await AuditLogger.log({
-        action: `rehab.${params.movementType}`,
+        action: 'rehab.internal_transfer_davejoe',
         module: 'rehab_global',
         tableName: 'rehab_stock_movements',
-        recordId: params.productId,
+        recordId: payload.transfer_code,
         newValues: {
-          movement_type: params.movementType,
-          quantity: qtyChange,
-          previous_stock: prevStock,
-          new_stock: newStock,
-          total_price: totalPrice,
+          product_id: params.productId,
+          quantity: params.quantity,
+          destination_project_id: params.destinationProjectId || null,
         },
-      });
-    } catch (err) {
-      console.error('[RehabGlobalService] Error recording stock movement:', err);
-      throw err;
+      }).catch(() => {});
+
+      return;
     }
+
+    throw new Error(
+      `Direct "${params.movementType}" stock mutations are disabled to protect ledger integrity. Use the Rehab Factory Inventory & Customer Service Dashboard sales, dispatch, or approved adjustment workflows.`
+    );
   }
 }

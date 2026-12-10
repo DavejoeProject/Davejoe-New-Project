@@ -24,6 +24,8 @@ import { ClientPortalDashboard } from './components/client-portal/ClientPortalDa
 import { ClientInvitationAcceptPage } from './components/client-portal/ClientInvitationAcceptPage';
 import { ClientPortalEntryPage } from './components/client-portal/ClientPortalEntryPage';
 import { ClientPortalRouteGuard } from './components/client-portal/ClientPortalRouteGuard';
+import { FactoryInventoryCsDashboard } from './components/rehab/inventory/FactoryInventoryCsDashboard';
+import { MachineOperatorDashboard } from './components/rehab/operator/MachineOperatorDashboard';
 import { useAuth } from './hooks/useAuth';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAUpdateToast } from './components/pwa/PWAUpdateToast';
@@ -124,6 +126,12 @@ const RootRedirect: React.FC = () => {
     }
     if (currentRoleKey === 'client_partner') {
       return <Navigate to="/client-portal/dashboard" replace />;
+    }
+    if (currentRoleKey === 'rehab_inventory_cs') {
+      return <Navigate to="/rehab/inventory-service" replace />;
+    }
+    if (currentRoleKey === 'rehab_machine_operator') {
+      return <Navigate to="/rehab/operator" replace />;
     }
     return <Navigate to="/access-denied" replace />;
   }
@@ -1381,6 +1389,56 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['management', 'executive_director', 'admin', 'supervisor', 'procurement']}>
                 <CeoDashboard initialModule="materials" />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Rehab Global Resources Ltd Operational Workspaces */}
+          <Route
+            path="/rehab/inventory-service"
+            element={
+              <ProtectedRoute
+                allowedRoles={['rehab_inventory_cs', 'management', 'executive_director']}
+                requiredCompany="rehab_global"
+                requiredPermission="rehab.dashboard.inventory_cs"
+              >
+                <FactoryInventoryCsDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rehab/inventory-service/*"
+            element={
+              <ProtectedRoute
+                allowedRoles={['rehab_inventory_cs', 'management', 'executive_director']}
+                requiredCompany="rehab_global"
+                requiredPermission="rehab.dashboard.inventory_cs"
+              >
+                <FactoryInventoryCsDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rehab/operator"
+            element={
+              <ProtectedRoute
+                allowedRoles={['rehab_machine_operator', 'management', 'executive_director']}
+                requiredCompany="rehab_global"
+                requiredPermission="rehab.dashboard.operator"
+              >
+                <MachineOperatorDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rehab/operator/*"
+            element={
+              <ProtectedRoute
+                allowedRoles={['rehab_machine_operator', 'management', 'executive_director']}
+                requiredCompany="rehab_global"
+                requiredPermission="rehab.dashboard.operator"
+              >
+                <MachineOperatorDashboard />
               </ProtectedRoute>
             }
           />

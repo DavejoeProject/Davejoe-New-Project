@@ -18,6 +18,7 @@ export interface AuthContextType {
   profile: UserProfile | null;
   assignedRoles: string[];
   permissions: string[];
+  companyAccess: string[];
   currentRoleKey: StandardRoleKey | null;
   isLoading: boolean;
   isInitialized: boolean;
@@ -28,6 +29,7 @@ export interface AuthContextType {
   hasPermission: (permission: string) => boolean;
   hasAnyPermission: (permissions: string[]) => boolean;
   hasAllPermissions: (permissions: string[]) => boolean;
+  hasCompanyAccess: (companySlug: string) => boolean;
   canAccessRoute: (pathname: string) => boolean;
 }
 
@@ -39,6 +41,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [assignedRoles, setAssignedRoles] = useState<string[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [companyAccess, setCompanyAccess] = useState<string[]>([]);
   const [currentRoleKey, setCurrentRoleKey] = useState<StandardRoleKey | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
@@ -53,6 +56,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(null);
         setAssignedRoles([]);
         setPermissions([]);
+        setCompanyAccess([]);
         setCurrentRoleKey(null);
         return;
       }
@@ -81,6 +85,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
         setAssignedRoles([]);
         setPermissions([]);
+        setCompanyAccess([]);
         setCurrentRoleKey(null);
         return;
       }
@@ -142,8 +147,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'client_partner') ||
         roles.some((r) => normalizeRoleKey(r) === 'client_partner');
 
-      const userPermissions = await AuthService.getUserPermissions(authUser.id);
+      const isRehabInventoryCs =
+        assignedSlugs.some((s) => s.toLowerCase().trim() === 'rehab_inventory_cs') ||
+        roles.some((r) => normalizeRoleKey(r) === 'rehab_inventory_cs');
+
+      const isRehabMachineOperator =
+        assignedSlugs.some((s) => s.toLowerCase().trim() === 'rehab_machine_operator') ||
+        roles.some((r) => normalizeRoleKey(r) === 'rehab_machine_operator');
+
+      const [userPermissions, companyAccessRes] = await Promise.all([
+        AuthService.getUserPermissions(authUser.id),
+        AuthService.getUserCompanyAccess(authUser.id),
+      ]);
       setPermissions(userPermissions);
+
+      if (companyAccessRes.tableAvailable) {
+        setCompanyAccess(companyAccessRes.slugs);
+      } else {
+        // Fallback before multi-company migration is applied to remote DB: strict role-derived isolation
+        const derivedCompanies: string[] = [];
+        const holdsDavejoeRole =
+          isManagement ||
+          hasExecutiveDirector ||
+          isAdmin ||
+          isTechnical ||
+          isSupervisor ||
+          isProcurement ||
+          isAccounts ||
+          isArtisan ||
+          isSocialMedia ||
+          isClientPartner;
+        const holdsRehabRole =
+          isRehabInventoryCs ||
+          isRehabMachineOperator ||
+          isManagement ||
+          hasExecutiveDirector;
+        if (holdsDavejoeRole) derivedCompanies.push('davejoe_interiors');
+        if (holdsRehabRole) derivedCompanies.push('rehab_global');
+        setCompanyAccess(derivedCompanies);
+      }
 
       // Active role key is derived strictly from public.user_roles -> public.roles (slug column)
       // If user holds multiple roles and selected one of them, respect that database-verified choice!
@@ -164,6 +206,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         validatedRoleKey = 'procurement';
       } else if (isAccounts) {
         validatedRoleKey = 'accounts';
+      } else if (isRehabInventoryCs) {
+        validatedRoleKey = 'rehab_inventory_cs';
+      } else if (isRehabMachineOperator) {
+        validatedRoleKey = 'rehab_machine_operator';
       } else if (isArtisan) {
         validatedRoleKey = 'artisan';
       } else if (isSocialMedia) {
@@ -205,6 +251,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setProfile(null);
             setAssignedRoles([]);
             setPermissions([]);
+            setCompanyAccess([]);
             setCurrentRoleKey(null);
           }
         }
@@ -239,6 +286,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(null);
         setAssignedRoles([]);
         setPermissions([]);
+        setCompanyAccess([]);
         setCurrentRoleKey(null);
       }
       setIsLoading(false);
@@ -250,7 +298,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [loadUserData]);
 
-  // Live RBAC cache synchronization when role_permissions or user_roles change in Postgres
+  // Live RBAC cache synchronization when role_permissions, user_roles, user_permissions, or user_company_access change
   useEffect(() => {
     if (!user?.id) return;
 
@@ -266,6 +314,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_roles', filter: `user_id=eq.${user.id}` },
+        () => {
+          loadUserData(user);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_permissions', filter: `user_id=eq.${user.id}` },
+        () => {
+          loadUserData(user);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_company_access', filter: `user_id=eq.${user.id}` },
         () => {
           loadUserData(user);
         }
@@ -294,13 +356,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAssignedRoles(result.assignedRoles);
         setPermissions(result.permissions);
         setCurrentRoleKey(result.primaryRoleKey);
+        await loadUserData(result.user);
 
         return { redirectRoute: result.redirectRoute };
       } finally {
         setIsLoading(false);
       }
     },
-    []
+    [loadUserData]
   );
 
   const logout = useCallback(async () => {
@@ -312,6 +375,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(null);
       setAssignedRoles([]);
       setPermissions([]);
+      setCompanyAccess([]);
       setCurrentRoleKey(null);
     } finally {
       setIsLoading(false);
@@ -351,6 +415,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [hasPermission]
   );
 
+  const hasCompanyAccess = useCallback(
+    (companySlug: string): boolean => {
+      const target = companySlug.trim().toLowerCase();
+      if (!target) return false;
+      return companyAccess.some((slug) => slug.trim().toLowerCase() === target);
+    },
+    [companyAccess]
+  );
+
   const canAccessRoute = useCallback(
     (pathname: string): boolean => {
       if (!user) return false;
@@ -358,7 +431,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return false;
       }
 
-      const isInternalStaff =
+      const isLeadership =
+        currentRoleKey === 'management' ||
+        currentRoleKey === 'executive_director' ||
+        hasRole('management') ||
+        hasRole('executive_director');
+
+      // Rehab Global Resources workspace isolation (requires company access AND explicit permission/role)
+      if (pathname.startsWith('/rehab/inventory-service')) {
+        if (!hasCompanyAccess('rehab_global')) return false;
+        if (!hasPermission('rehab.dashboard.inventory_cs')) return false;
+        return currentRoleKey === 'rehab_inventory_cs' || hasRole('rehab_inventory_cs') || isLeadership;
+      }
+      if (pathname.startsWith('/rehab/operator')) {
+        if (!hasCompanyAccess('rehab_global')) return false;
+        if (!hasPermission('rehab.dashboard.operator')) return false;
+        return currentRoleKey === 'rehab_machine_operator' || hasRole('rehab_machine_operator') || isLeadership;
+      }
+      if (pathname.startsWith('/rehab')) {
+        return false;
+      }
+
+      const isDavejoeInternalStaff =
         hasRole('management') ||
         hasRole('executive_director') ||
         hasRole('admin') ||
@@ -369,18 +463,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasRole('artisan') ||
         hasRole('social_media_manager');
 
-      // Client portal routes require a non-staff client_partner session
+      // Client portal routes require a non-staff client_partner session with Davejoe company access
       if (pathname.startsWith('/client-portal') || pathname.startsWith('/client')) {
-        return !isInternalStaff && (currentRoleKey === 'client_partner' || hasRole('client_partner'));
+        return (
+          hasCompanyAccess('davejoe_interiors') &&
+          !isDavejoeInternalStaff &&
+          (currentRoleKey === 'client_partner' || hasRole('client_partner'))
+        );
       }
 
-      const isLeadership =
-        currentRoleKey === 'management' ||
-        currentRoleKey === 'executive_director' ||
-        hasRole('management') ||
-        hasRole('executive_director');
+      // All Davejoe routes strictly require davejoe_interiors company access
+      if (!hasCompanyAccess('davejoe_interiors')) {
+        return false;
+      }
 
-      // Leadership has operational oversight across all internal operational modules
+      // Leadership has operational oversight across all internal Davejoe operational modules
       if (isLeadership) return true;
 
       if (pathname.startsWith('/admin')) {
@@ -415,7 +512,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return false;
     },
-    [user, profile, currentRoleKey, hasRole]
+    [user, profile, currentRoleKey, hasRole, hasPermission, hasCompanyAccess]
   );
 
   const value = useMemo(
@@ -425,6 +522,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profile,
       assignedRoles,
       permissions,
+      companyAccess,
       currentRoleKey,
       isLoading,
       isInitialized,
@@ -435,6 +533,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hasPermission,
       hasAnyPermission,
       hasAllPermissions,
+      hasCompanyAccess,
       canAccessRoute,
     }),
     [
@@ -443,6 +542,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profile,
       assignedRoles,
       permissions,
+      companyAccess,
       currentRoleKey,
       isLoading,
       isInitialized,
@@ -453,6 +553,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hasPermission,
       hasAnyPermission,
       hasAllPermissions,
+      hasCompanyAccess,
       canAccessRoute,
     ]
   );

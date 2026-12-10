@@ -37,8 +37,8 @@ function test(name: string, fn: () => void) {
 
 console.log('\n=== DAVEJOE AUTHORIZATION & CONTRACT VERIFICATION ===\n');
 
-// 1. Nine Roles Verification
-test('All 9 standard role configurations exist and have unique routes', () => {
+// 1. Twelve Canonical Roles Verification
+test('All 12 standard role configurations exist and have unique routes', () => {
   const expectedRoles: StandardRoleKey[] = [
     'management',
     'executive_director',
@@ -49,15 +49,21 @@ test('All 9 standard role configurations exist and have unique routes', () => {
     'accounts',
     'artisan',
     'social_media_manager',
+    'client_partner',
+    'rehab_inventory_cs',
+    'rehab_machine_operator',
   ];
 
   const actualKeys = Object.keys(ROLE_CONFIGS) as StandardRoleKey[];
-  assert(actualKeys.length === 9, `Expected 9 roles, found ${actualKeys.length}`);
+  assert(actualKeys.length === 12, `Expected 12 roles, found ${actualKeys.length}`);
 
+  const seenRoutes = new Set<string>();
   for (const role of expectedRoles) {
     assert(Boolean(ROLE_CONFIGS[role]), `Missing role config for ${role}`);
     assert(Boolean(ROLE_CONFIGS[role].route), `Role ${role} missing route`);
     assert(Boolean(ROLE_CONFIGS[role].label), `Role ${role} missing label`);
+    assert(!seenRoutes.has(ROLE_CONFIGS[role].route), `Duplicate route detected for ${role}: ${ROLE_CONFIGS[role].route}`);
+    seenRoutes.add(ROLE_CONFIGS[role].route);
   }
 });
 
@@ -72,6 +78,9 @@ test('Leadership parity: Management / CEO and Executive Director have equal admi
     'accounts',
     'artisan',
     'social_media_manager',
+    'client_partner',
+    'rehab_inventory_cs',
+    'rehab_machine_operator',
   ];
 
   const checkIsLeadership = (roleKey: StandardRoleKey) =>
