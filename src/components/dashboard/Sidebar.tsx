@@ -48,6 +48,7 @@ import {
   Send,
   Inbox,
   Factory,
+  FlaskConical,
   Gauge,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -113,6 +114,8 @@ export type DashboardNavKey =
   | 'users'
   | 'roles-permissions'
   | 'settings'
+  // REHAB GLOBAL
+  | 'rehab-qc'
   // OTHER
   | 'profile';
 
@@ -314,6 +317,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     hasCompanyAccess('rehab_global') && hasPermission('rehab.dashboard.inventory_cs');
   const canLaunchRehabOperator =
     hasCompanyAccess('rehab_global') && hasPermission('rehab.dashboard.operator');
+  const canAccessRehabQc =
+    hasCompanyAccess('rehab_global') &&
+    hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
 
   const visibleSections = React.useMemo(
     () =>
@@ -535,7 +541,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
 
-        {(canLaunchRehabInventoryCs || canLaunchRehabOperator) && (
+        {(canLaunchRehabInventoryCs || canLaunchRehabOperator || canAccessRehabQc) && (
           <div className="pt-2 border-t border-slate-100 space-y-1">
             {!collapsed && (
               <p className="px-2.5 py-1 text-[10.5px] font-bold tracking-wider uppercase text-emerald-700">
@@ -556,6 +562,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <Factory className="w-[18px] h-[18px] text-emerald-600 shrink-0" strokeWidth={2} />
                 {!collapsed && <span className="truncate flex-1">Rehab Inventory &amp; CS</span>}
+              </button>
+            )}
+            {canAccessRehabQc && (
+              <button
+                type="button"
+                onClick={() => handleItemClick('rehab-qc')}
+                title={collapsed ? 'Rehab Factory QC' : undefined}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer group text-left min-h-[42px] ${
+                  currentModule === 'rehab-qc'
+                    ? 'bg-[#18b892] text-white shadow-xs font-bold'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-emerald-50/80'
+                } ${collapsed ? 'justify-center px-0 py-2.5' : ''}`}
+              >
+                <FlaskConical
+                  className={`w-[18px] h-[18px] shrink-0 ${
+                    currentModule === 'rehab-qc' ? 'text-white' : 'text-emerald-600'
+                  }`}
+                  strokeWidth={2}
+                />
+                {!collapsed && <span className="truncate flex-1">Rehab Factory QC</span>}
               </button>
             )}
             {canLaunchRehabOperator && (

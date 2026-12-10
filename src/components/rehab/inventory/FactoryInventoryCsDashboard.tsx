@@ -61,7 +61,7 @@ const NAV_ITEMS: Array<{ id: InventoryCsTab; label: string; icon: React.Componen
   { id: 'commercial', label: 'Commercial Orders & CS', icon: Headphones },
   { id: 'davejoe-orders', label: 'Davejoe Internal Orders', icon: ArrowRightLeft },
   { id: 'procurement', label: 'Purchase Requisitions', icon: ShoppingCart },
-  { id: 'reports', label: '13 Standard Reports', icon: FileBarChart },
+  { id: 'reports', label: '15 Standard Reports', icon: FileBarChart },
 ];
 
 function resolveTabFromPath(pathname: string): InventoryCsTab {

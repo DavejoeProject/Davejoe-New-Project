@@ -14,6 +14,15 @@ import {
 } from '../src/data/rehabDemoFixtures';
 import { UnifiedInventoryService } from '../src/services/unifiedInventoryService';
 import { RehabGlobalService } from '../src/services/rehabGlobalService';
+import {
+  RehabQcService,
+  deriveQcUiStage,
+  validateQcSplitDecision,
+} from '../src/services/rehabQcService';
+import {
+  RehabInventoryCsService,
+  computeQuotationTotals,
+} from '../src/services/rehabInventoryCsService';
 
 const ROOT = process.cwd();
 
@@ -227,6 +236,14 @@ async function main() {
 
   // Domain tables, operator view, private buckets & 9 RPCs in Mig 2
   assert.ok(mig2.includes('rehab_operator_job_bom_view'));
+  assert.ok(mig2.includes('WITH (security_invoker = true)'), 'rehab_operator_job_bom_view must enforce security_invoker = true');
+  assert.ok(mig2.includes('rehab_discrepancies_update'), 'Missing UPDATE RLS policy on rehab_material_handover_discrepancies');
+  assert.ok(mig2.includes('rehab_intercompany_update'), 'Missing UPDATE RLS policy on rehab_intercompany_requisitions');
+  assert.ok(mig1.includes('employee_code text'), 'Migration 1 must ensure profiles.employee_code column exists');
+  assert.ok(mig1.includes('expires_at timestamptz') && mig1.includes('updated_at timestamptz'), 'Migration 1 must align user_permissions columns with auth/admin services');
+  assert.ok(mig1.includes("'client_partner'"), 'Migration 1 must preserve davejoe_interiors company access for client_partner');
+  assert.ok(edgeFnSrc.includes('.select("role_id, roles(id, slug)")'), 'Edge Function must select role_id so requesterRoleIds is populated');
+  assert.ok(!edgeFnSrc.includes('headers["Access-Control-Allow-Origin"] = "*";'), 'Edge Function must not fall back to wildcard CORS');
   for (const bucket of ['rehab-qc-evidence', 'rehab-waybills', 'rehab-cs-attachments', 'rehab-machine-logs']) {
     assert.ok(mig2.includes(`'${bucket}'`), `Missing private storage bucket ${bucket}`);
   }
@@ -244,6 +261,222 @@ async function main() {
     assert.ok(mig2.includes(`CREATE OR REPLACE FUNCTION public.${rpc}`), `Missing RPC ${rpc} in Migration 2`);
   }
   console.log('[PASS] 7. Rehab SQL migrations pass transactional, RLS, ledger immutability, SoD, bucket & RPC checks.');
+
+  // -------------------------------------------------------------------------
+  // 8. Phase 4 Migration 3 Invariants (QC Scoping, Discount Permission, Enquiries & Quotations)
+  // -------------------------------------------------------------------------
+  const mig3 = read('supabase/migrations/20261210000003_rehab_qc_enquiry_quotation_enhancements.sql');
+  const mig3Executable = mig3
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('--'))
+    .join('\n');
+
+  assert.ok(mig3.includes('BEGIN;') && mig3.includes('COMMIT;'), 'Migration 3 must be wrapped in BEGIN/COMMIT');
+  assert.ok(!/CREATE POLICY[\s\S]{0,400}USING\s*\(\s*true\s*\)/i.test(mig3Executable), 'Migration 3 must not create USING (true) policies');
+  assert.ok(!/CREATE POLICY[\s\S]{0,400}WITH CHECK\s*\(\s*true\s*\)/i.test(mig3Executable), 'Migration 3 must not create WITH CHECK (true) policies');
+  assert.ok(mig3Executable.includes('SET search_path = public, pg_temp'), 'Migration 3 SECURITY DEFINER functions must pin search_path');
+  assert.ok(mig3.includes("'rehab.quotations.discount'"), 'Migration 3 must define rehab.quotations.discount permission');
+  assert.ok(
+    mig3.includes('DELETE FROM public.role_permissions rp') && mig3.includes("lower(r.slug) = 'technical'"),
+    'Migration 3 must remove blanket Rehab QC/production grants from technical role_permissions'
+  );
+  assert.ok(mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_start_qc_inspection'), 'Missing rehab_start_qc_inspection RPC');
+  assert.ok(mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_qc_release_batch'), 'Missing updated rehab_qc_release_batch RPC');
+  assert.ok(
+    mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_accept_finished_batch') && mig3.includes('v_batch.approved_qty'),
+    'rehab_accept_finished_batch must credit approved_qty'
+  );
+  assert.ok(mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_convert_quotation_to_order'), 'Missing rehab_convert_quotation_to_order RPC');
+  assert.ok(mig3.includes('trg_guard_rehab_quotation_governance'), 'Missing quotation discount governance trigger');
+  assert.ok(mig3.includes('rehab.qc.inspect') && mig3.includes('rehab.qc.release'), 'Migration 3 RLS policies must include QC permissions');
+  console.log('[PASS] 8. Phase 4 Migration 3 passes QC permission scoping, split approval, discount trigger & quotation conversion invariants.');
+
+  // -------------------------------------------------------------------------
+  // 9. Phase 4 Unit Tests: QC Split/SoD Validation, Quotation Math & Fail-Closed Writes
+  // -------------------------------------------------------------------------
+  assert.equal(deriveQcUiStage({ stock_status: 'qc_hold' }, { status: 'pending' }), 'awaiting_qc');
+  assert.equal(deriveQcUiStage({ stock_status: 'qc_hold' }, { status: 'under_inspection' }), 'under_inspection');
+  assert.equal(deriveQcUiStage({ stock_status: 'available' }, { status: 'passed' }), 'qc_approved');
+  assert.equal(deriveQcUiStage({ stock_status: 'quarantined' }, { status: 'failed' }), 'qc_rejected');
+  assert.equal(deriveQcUiStage({ stock_status: 'quarantined' }, { status: 'rework_required' }), 'rework_required');
+
+  const validPartial = validateQcSplitDecision({
+    producedQty: 40,
+    decision: 'passed',
+    approvedQty: 37,
+    rejectedQty: 2,
+    reworkQty: 1,
+    producedBy: 'operator-1',
+    actorId: 'qc-officer-1',
+    canRelease: true,
+  });
+  assert.equal(validPartial.valid, true, 'Valid partial split (37/2/1 of 40) must pass validation');
+
+  const overflowSplit = validateQcSplitDecision({
+    producedQty: 40,
+    decision: 'passed',
+    approvedQty: 38,
+    rejectedQty: 2,
+    reworkQty: 1,
+    producedBy: 'operator-1',
+    actorId: 'qc-officer-1',
+    canRelease: true,
+  });
+  assert.equal(overflowSplit.valid, false, 'Split exceeding produced qty must be rejected');
+
+  const invalidFailedApproved = validateQcSplitDecision({
+    producedQty: 40,
+    decision: 'failed',
+    approvedQty: 10,
+    rejectedQty: 30,
+    reworkQty: 0,
+    producedBy: 'operator-1',
+    actorId: 'qc-officer-1',
+    canRelease: true,
+  });
+  assert.equal(invalidFailedApproved.valid, false, 'Failed decision with positive approved qty must be rejected');
+
+  const sodViolation = validateQcSplitDecision({
+    producedQty: 40,
+    decision: 'passed',
+    approvedQty: 40,
+    rejectedQty: 0,
+    reworkQty: 0,
+    producedBy: 'user-same',
+    actorId: 'user-same',
+    canRelease: true,
+  });
+  assert.equal(sodViolation.valid, false, 'Producer self-releasing batch must fail SoD check');
+
+  const missingPerm = validateQcSplitDecision({
+    producedQty: 40,
+    decision: 'passed',
+    approvedQty: 40,
+    rejectedQty: 0,
+    reworkQty: 0,
+    producedBy: 'operator-1',
+    actorId: 'qc-officer-1',
+    canRelease: false,
+  });
+  assert.equal(missingPerm.valid, false, 'Missing rehab.qc.release permission must be rejected');
+
+  const qtNoTax = computeQuotationTotals({
+    items: [
+      { quantity: 10, unit_price: 45000 },
+      { quantity: 5, unit_price: 30000 },
+    ],
+    discountMode: 'percent',
+    discountValue: 10,
+    taxRatePct: 0,
+    deliveryCharge: 25000,
+  });
+  assert.equal(qtNoTax.subtotal, 600000);
+  assert.equal(qtNoTax.discountAmount, 60000);
+  assert.equal(qtNoTax.taxAmount, 0);
+  assert.equal(qtNoTax.totalAmount, 565000);
+
+  const qtClampedFixed = computeQuotationTotals({
+    items: [{ quantity: 2, unit_price: 10000 }],
+    discountMode: 'fixed',
+    discountValue: 50000,
+    taxRatePct: 7.5,
+    deliveryCharge: 5000,
+  });
+  assert.equal(qtClampedFixed.discountAmount, 20000, 'Fixed discount must clamp to subtotal');
+  assert.equal(qtClampedFixed.taxAmount, 0);
+  assert.equal(qtClampedFixed.totalAmount, 5000);
+
+  // Fail-closed checks in demo mode
+  const demoStartRes = await RehabQcService.startInspection('demo', 'demo-batch-089');
+  assert.equal(demoStartRes.success, false);
+  assert.equal(demoStartRes.isDemoBlocked, true);
+
+  const demoQcRes = await RehabQcService.submitQcDecision('demo', {
+    batchId: 'demo-batch-089',
+    producedQty: 40,
+    producedBy: 'demo-op-1',
+    actorId: 'qc-user',
+    canRelease: true,
+    decision: 'passed',
+    viscosityCheck: 'Pass',
+    colorMatchCheck: 'Pass',
+    densityCheck: 'Pass',
+    approvedQty: 40,
+    rejectedQty: 0,
+    reworkQty: 0,
+  });
+  assert.equal(demoQcRes.success, false);
+  assert.equal(demoQcRes.isDemoBlocked, true);
+
+  const demoEnqRes = await RehabInventoryCsService.createEnquiry('demo', {
+    customerName: 'Demo Prospect',
+    channel: 'phone',
+    subject: 'Silk White Quote',
+  });
+  assert.equal(demoEnqRes.success, false);
+  assert.equal(demoEnqRes.isDemoBlocked, true);
+
+  const demoQtRes = await RehabInventoryCsService.createQuotation('demo', {
+    customerId: 'demo-cust-1',
+    items: [{ product_id: 'demo-prod-silk-white', product_name: 'Silk White', quantity: 5, unit_price: 46500, line_total: 232500 }],
+    discountMode: 'none',
+    discountValue: 0,
+    taxRatePct: 0,
+    deliveryCharge: 0,
+    status: 'draft',
+  });
+  assert.equal(demoQtRes.success, false);
+  assert.equal(demoQtRes.isDemoBlocked, true);
+
+  const demoConvRes = await RehabInventoryCsService.convertQuotationToOrder('demo', { quotationId: 'demo-qt-1' });
+  assert.equal(demoConvRes.success, false);
+  assert.equal(demoConvRes.isDemoBlocked, true);
+  console.log('[PASS] 9. Phase 4 QC split/SoD math, quotation totals, and demo-mode fail-closed writes verified.');
+
+  // -------------------------------------------------------------------------
+  // 10. Phase 4 UI Navigation Gating, Route Parity & QC Commercial Isolation
+  // -------------------------------------------------------------------------
+  const qcServiceSrc = read('src/services/rehabQcService.ts');
+  const invCsServiceSrc = read('src/services/rehabInventoryCsService.ts');
+  const techDashSrc = read('src/components/technical/TechnicalDashboard.tsx');
+  const sidebarSrc = read('src/components/dashboard/Sidebar.tsx');
+  const ceoDashSrc = read('src/components/dashboard/CeoDashboard.tsx');
+  const commercialViewsSrc = read('src/components/rehab/inventory/InventoryCsCommercialViews.tsx');
+
+  assert.ok(!qcServiceSrc.includes('localStorage'), 'RehabQcService must not use localStorage');
+  assert.ok(!invCsServiceSrc.includes('localStorage'), 'RehabInventoryCsService must not use localStorage');
+  for (const restrictedToken of ['rehab_customers', 'rehab_quotations', 'rehab_sales_orders', 'unit_selling_price']) {
+    assert.ok(!qcServiceSrc.includes(restrictedToken), `RehabQcService must not query commercial token ${restrictedToken}`);
+  }
+  assert.ok(
+    techDashSrc.includes("hasCompanyAccess('rehab_global')") &&
+      techDashSrc.includes("hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release'])") &&
+      techDashSrc.includes('RehabFactoryQcModule'),
+    'TechnicalDashboard must gate RehabFactoryQcModule on rehab_global + QC permissions'
+  );
+  assert.ok(
+    sidebarSrc.includes("hasCompanyAccess('rehab_global')") &&
+      sidebarSrc.includes("hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release'])") &&
+      sidebarSrc.includes("'rehab-qc'"),
+    'Sidebar must gate Rehab Factory QC nav link on rehab_global + QC permissions'
+  );
+  assert.ok(
+    ceoDashSrc.includes('RehabFactoryQcModule') && ceoDashSrc.includes('/management/rehab-qc'),
+    'CeoDashboard must route and gate RehabFactoryQcModule cleanly'
+  );
+  assert.ok(
+    appSrc.includes('path="/executive/rehab-qc"') && appSrc.includes('path="/management/rehab-qc"'),
+    'App.tsx must expose parity /executive/rehab-qc and /management/rehab-qc routes'
+  );
+  assert.ok(
+    commercialViewsSrc.includes("hasPermission('rehab.quotations.discount')"),
+    'CommercialCsView must gate quotation discounts on rehab.quotations.discount'
+  );
+  for (const rel of operatorFiles) {
+    assert.ok(!read(rel).includes('rehabQcService'), `Operator file ${rel} must not import rehabQcService`);
+  }
+  console.log('[PASS] 10. Phase 4 QC navigation gating, route parity, discount governance, and zero commercial leakage verified.');
 
   console.log('\n=== ALL REHAB GLOBAL SECURITY & WORKFLOW VERIFICATION CHECKS PASSED ===\n');
 }

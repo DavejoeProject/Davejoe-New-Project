@@ -498,8 +498,9 @@ CREATE INDEX IF NOT EXISTS idx_rehab_batches_status ON public.rehab_finished_bat
 CREATE INDEX IF NOT EXISTS idx_rehab_orders_cust ON public.rehab_sales_orders(customer_id, status);
 CREATE INDEX IF NOT EXISTS idx_rehab_tickets_status ON public.rehab_customer_tickets(status, priority);
 
--- Operator-scoped read-only BOM view (excludes unit cost & non-assigned jobs)
-CREATE OR REPLACE VIEW public.rehab_operator_job_bom_view AS
+-- Operator-scoped read-only BOM view (excludes unit cost & non-assigned jobs; enforces caller RLS)
+CREATE OR REPLACE VIEW public.rehab_operator_job_bom_view
+WITH (security_invoker = true) AS
 SELECT
   j.id AS job_id,
   j.job_number,
@@ -658,7 +659,7 @@ CREATE POLICY "rehab_machine_downtime_rw" ON public.rehab_machine_downtime_logs 
 DROP POLICY IF EXISTS "rehab_machine_maint_rw" ON public.rehab_machine_maintenance_requests;
 CREATE POLICY "rehab_machine_maint_rw" ON public.rehab_machine_maintenance_requests FOR ALL TO authenticated
   USING (public.auth_has_company_access('rehab_global', auth.uid()) AND (public.auth_has_permission_code('rehab.machines.view', auth.uid()) OR public.auth_has_permission_code('rehab.reports.view', auth.uid())))
-  WITH CHECK (public.auth_has_company_access('rehab_global', auth.uid()) AND public.auth_has_permission_code('rehab.machines.maintenance_request', auth.uid()));
+  WITH CHECK (public.auth_has_company_access('rehab_global', auth.uid()) AND public.auth_has_permission_code('rehab.machines.maintenance_request', auth.uid()) AND requested_by = auth.uid());
 
 DROP POLICY IF EXISTS "rehab_safety_checklists_rw" ON public.rehab_safety_checklists;
 CREATE POLICY "rehab_safety_checklists_rw" ON public.rehab_safety_checklists FOR ALL TO authenticated
@@ -685,6 +686,24 @@ CREATE POLICY "rehab_handovers_select" ON public.rehab_material_handover_request
 DROP POLICY IF EXISTS "rehab_discrepancies_select" ON public.rehab_material_handover_discrepancies;
 CREATE POLICY "rehab_discrepancies_select" ON public.rehab_material_handover_discrepancies FOR SELECT TO authenticated
   USING (public.auth_has_company_access('rehab_global', auth.uid()) AND public.auth_has_permission_code('rehab.handovers.view', auth.uid()));
+
+DROP POLICY IF EXISTS "rehab_discrepancies_update" ON public.rehab_material_handover_discrepancies;
+CREATE POLICY "rehab_discrepancies_update" ON public.rehab_material_handover_discrepancies FOR UPDATE TO authenticated
+  USING (
+    public.auth_has_company_access('rehab_global', auth.uid())
+    AND (
+      public.auth_has_permission_code('rehab.handovers.issue', auth.uid())
+      OR public.auth_has_permission_code('rehab.adjustments.approve', auth.uid())
+    )
+  )
+  WITH CHECK (
+    public.auth_has_company_access('rehab_global', auth.uid())
+    AND (
+      public.auth_has_permission_code('rehab.handovers.issue', auth.uid())
+      OR public.auth_has_permission_code('rehab.adjustments.approve', auth.uid())
+    )
+    AND (resolved_by IS NULL OR resolved_by = auth.uid())
+  );
 
 DROP POLICY IF EXISTS "rehab_consumptions_select" ON public.rehab_batch_consumptions;
 CREATE POLICY "rehab_consumptions_select" ON public.rehab_batch_consumptions FOR SELECT TO authenticated
@@ -764,6 +783,17 @@ CREATE POLICY "rehab_intercompany_insert" ON public.rehab_intercompany_requisiti
       OR public.auth_has_permission_code('rehab.intercompany.fulfill', auth.uid())
     )
     AND status = 'requested'
+  );
+
+DROP POLICY IF EXISTS "rehab_intercompany_update" ON public.rehab_intercompany_requisitions;
+CREATE POLICY "rehab_intercompany_update" ON public.rehab_intercompany_requisitions FOR UPDATE TO authenticated
+  USING (
+    public.auth_has_company_access('rehab_global', auth.uid())
+    AND public.auth_has_permission_code('rehab.intercompany.fulfill', auth.uid())
+  )
+  WITH CHECK (
+    public.auth_has_company_access('rehab_global', auth.uid())
+    AND public.auth_has_permission_code('rehab.intercompany.fulfill', auth.uid())
   );
 
 -- ------------------------------------------------------------------------------
@@ -1390,6 +1420,10 @@ BEGIN
   SELECT * INTO v_pr FROM public.rehab_purchase_requisitions WHERE id = p_pr_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Purchase requisition not found.'; END IF;
 
+  IF v_pr.status <> 'pending_approval' THEN
+    RAISE EXCEPTION 'Purchase requisition % is already processed (status: %).', v_pr.pr_number, v_pr.status;
+  END IF;
+
   IF v_pr.requested_by = v_uid THEN
     RAISE EXCEPTION 'Separation of Duties violation: requestor cannot approve their own purchase requisition.' USING ERRCODE = '42501';
   END IF;
@@ -1406,6 +1440,17 @@ BEGIN
       approved_by = v_uid,
       approved_at = now()
   WHERE id = p_pr_id;
+
+  INSERT INTO public.audit_logs (actor_id, action, module, table_name, record_id, old_values, new_values)
+  VALUES (
+    v_uid,
+    CASE WHEN p_approve THEN 'rehab.purchase_requisition_approved' ELSE 'rehab.purchase_requisition_rejected' END,
+    'rehab_global',
+    'rehab_purchase_requisitions',
+    p_pr_id::text,
+    jsonb_build_object('status', v_pr.status),
+    jsonb_build_object('status', v_next_status, 'po_number', COALESCE(NULLIF(trim(p_po_number), ''), v_pr.po_number))
+  );
 
   RETURN jsonb_build_object('success', true, 'status', v_next_status);
 END;

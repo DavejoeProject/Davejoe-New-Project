@@ -515,8 +515,12 @@ export const FinishedGoodsView: React.FC<ViewSharedProps> = ({ snapshot, onRefre
                       <p className="text-[11px] text-slate-500">{b.warehouse_location}</p>
                     </td>
                     <td className="px-4 py-3 text-right font-mono">
-                      <p className="font-bold text-slate-900">{b.quantity_produced} units</p>
-                      <p className="text-[11px] text-slate-500">Yield {b.yield_pct}%</p>
+                      <p className="font-bold text-slate-900">
+                        {b.approved_qty > 0 ? `${b.approved_qty} approved` : `${b.quantity_produced} produced`}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Yield {b.yield_pct}%{b.reject_qty > 0 || b.rework_qty > 0 ? ` • Rej ${b.reject_qty} / Rew ${b.rework_qty}` : ''}
+                      </p>
                     </td>
                     <td className="px-4 py-3">
                       <span

@@ -22,6 +22,9 @@
 
 BEGIN;
 
+-- Ensure profiles includes employee_code used by admin-manage-user user provisioning
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS employee_code text;
+
 -- ------------------------------------------------------------------------------
 -- 1. COMPANY ISOLATION SCHEMA (DAVEJOE INTERIORS VS REHAB GLOBAL)
 -- ------------------------------------------------------------------------------
@@ -97,7 +100,7 @@ CREATE POLICY "user_company_access_mutate_leadership_only" ON public.user_compan
     )
   );
 
--- Seed company access for existing internal Davejoe staff & leadership
+-- Seed company access for existing internal Davejoe staff, leadership, and Client/Project Partners
 INSERT INTO public.user_company_access (user_id, company_id, access_level, is_active)
 SELECT DISTINCT ur.user_id, c.id,
   CASE WHEN lower(r.slug) IN ('management', 'executive_director') THEN 'oversight' ELSE 'operational' END,
@@ -109,7 +112,7 @@ CROSS JOIN public.companies c
 WHERE c.slug = 'davejoe_interiors'
   AND lower(COALESCE(r.slug, '')) IN (
     'management', 'executive_director', 'admin', 'technical',
-    'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager'
+    'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager', 'client_partner'
   )
 ON CONFLICT (user_id, company_id) DO NOTHING;
 
@@ -184,7 +187,7 @@ BEGIN
       WHERE ur.user_id = v_uid
         AND lower(COALESCE(r.slug, '')) IN (
           'management', 'executive_director', 'admin', 'technical',
-          'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager'
+          'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager', 'client_partner'
         )
     );
   END IF;
@@ -206,9 +209,16 @@ CREATE TABLE IF NOT EXISTS public.user_permissions (
   is_active boolean NOT NULL DEFAULT true,
   granted_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
   granted_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  reason text,
   notes text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, permission_id)
 );
+
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS reason text;
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user_id ON public.user_permissions(user_id);
 
@@ -286,6 +296,7 @@ BEGIN
     JOIN public.permissions perm ON perm.id = up.permission_id
     WHERE up.user_id = v_uid
       AND up.is_active = true
+      AND (up.expires_at IS NULL OR up.expires_at > now())
       AND (
         lower(COALESCE(trim(perm.code), '')) = lower(trim(p_permission_code))
         OR lower(COALESCE(trim(perm.name), '')) = lower(trim(p_permission_code))
@@ -328,6 +339,7 @@ BEGIN
     JOIN public.permissions p ON p.id = up.permission_id
     WHERE up.user_id = v_user_id
       AND up.is_active = true
+      AND (up.expires_at IS NULL OR up.expires_at > now())
       AND (
         lower(COALESCE(trim(p.name), '')) = lower(trim(requested_permission))
         OR lower(COALESCE(trim(p.code), '')) = lower(trim(requested_permission))

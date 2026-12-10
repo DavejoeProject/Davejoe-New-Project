@@ -21,6 +21,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Camera,
+  FlaskConical,
   Inbox,
 } from 'lucide-react';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
@@ -32,24 +33,29 @@ import { ClientPortalOperationsModule } from '../client-portal/ClientPortalOpera
 import { EvidenceRegisterModule } from '../evidence/EvidenceRegisterModule';
 import { QcVerificationQueueModule } from '../evidence/QcVerificationQueueModule';
 import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
+import { RehabFactoryQcModule } from '../rehab/qc/RehabFactoryQcModule';
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
 
 export const TechnicalDashboard: React.FC = () => {
-  const { user, profile, logout, hasPermission, hasAnyPermission } = useAuth();
+  const { user, profile, logout, hasPermission, hasAnyPermission, hasCompanyAccess } = useAuth();
   const { getModuleUnreadCount } = useNotifications();
   const canViewInspections = hasAnyPermission(['qc.view', 'inspection.view', 'qc.inspect', 'inspection.create']);
   const canCreateInspection = hasAnyPermission(['qc.inspect', 'inspection.create']);
   const canVerifyEvidence = hasPermission('evidence.qc_verify');
   const canViewEvidenceRegister = hasAnyPermission(['evidence.upload', 'evidence.qc_verify', 'evidence.release']);
   const canReviewClientSubmissions = hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
+  const canAccessRehabQc =
+    hasCompanyAccess('rehab_global') &&
+    hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
   const [activeTab, setActiveTab] = useState<
     | 'inspections'
     | 'qc-verification'
     | 'evidence-register'
     | 'client-submissions'
     | 'client-qc'
+    | 'rehab-qc'
     | 'projects'
     | 'tasks'
     | 'tools'
@@ -61,11 +67,12 @@ export const TechnicalDashboard: React.FC = () => {
       (activeTab === 'inspections' && !canViewInspections) ||
       (activeTab === 'qc-verification' && !canVerifyEvidence) ||
       (activeTab === 'evidence-register' && !canViewEvidenceRegister) ||
-      (activeTab === 'client-submissions' && !canReviewClientSubmissions)
+      (activeTab === 'client-submissions' && !canReviewClientSubmissions) ||
+      (activeTab === 'rehab-qc' && !canAccessRehabQc)
     ) {
       setActiveTab('projects');
     }
-  }, [activeTab, canViewInspections, canVerifyEvidence, canViewEvidenceRegister, canReviewClientSubmissions]);
+  }, [activeTab, canViewInspections, canVerifyEvidence, canViewEvidenceRegister, canReviewClientSubmissions, canAccessRehabQc]);
   const [inspections, setInspections] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -274,6 +281,7 @@ export const TechnicalDashboard: React.FC = () => {
             { key: 'evidence-register', label: 'Evidence Register', icon: Camera, alertCount: 0, visible: canViewEvidenceRegister },
             { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox, alertCount: getModuleUnreadCount(['requests_complaints']), visible: canReviewClientSubmissions },
             { key: 'client-qc', label: 'Pre-Work & Area QC', icon: ShieldCheck, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'specifications', 'variations', 'client_portal']), visible: true },
+            { key: 'rehab-qc', label: 'Rehab Factory QC', icon: FlaskConical, alertCount: 0, visible: canAccessRehabQc },
             { key: 'projects', label: 'My Assigned Projects', icon: FolderKanban, alertCount: getModuleUnreadCount(['projects']), visible: true },
             { key: 'tasks', label: 'Task Verification & Handovers', icon: FileCheck, alertCount: getModuleUnreadCount(['tasks']), visible: true },
             { key: 'tools', label: 'Tools Return & Condition Audits', icon: Wrench, alertCount: 0, visible: true },
@@ -595,6 +603,9 @@ export const TechnicalDashboard: React.FC = () => {
 
         {/* Tab 8: Client-Submitted Evidence & Complaints Review */}
         {activeTab === 'client-submissions' && <ClientSubmissionsReviewModule />}
+
+        {/* Tab 9: Rehab Factory Paint QC Inspection & Release (Delegated Technical QC / Leadership) */}
+        {activeTab === 'rehab-qc' && canAccessRehabQc && <RehabFactoryQcModule />}
       </main>
 
       {/* Record Inspection Modal */}

@@ -24,6 +24,7 @@ import {
   DemoCustomerEnquiry,
   DemoCustomerTicket,
   DemoDispatchWaybill,
+  DemoEnquiryFollowUp,
   DemoFinishedBatch,
   DemoFinishedStockMovement,
   DemoFormula,
@@ -35,12 +36,76 @@ import {
   DemoProductionJob,
   DemoPurchaseRequisition,
   DemoQuotation,
+  DemoQuotationLineItem,
   DemoRawMaterial,
   DemoRawMaterialLot,
   DemoRawMaterialMovement,
   DemoSalesOrder,
   DemoSupplier,
 } from '../data/rehabDemoFixtures';
+
+function round2(n: number): number {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+export interface QuotationTotalsResult {
+  lineTotals: number[];
+  subtotal: number;
+  discountPct: number;
+  discountAmount: number;
+  taxableAmount: number;
+  taxRatePct: number;
+  taxAmount: number;
+  deliveryCharge: number;
+  totalAmount: number;
+}
+
+/**
+ * Pure quotation calculation helper.
+ * Does NOT invent company tax or discount defaults: taxRatePct=0 unless entered.
+ */
+export function computeQuotationTotals(params: {
+  items: Array<{ quantity: number; unit_price: number }>;
+  discountMode: 'none' | 'percent' | 'fixed';
+  discountValue: number;
+  taxRatePct: number;
+  deliveryCharge: number;
+}): QuotationTotalsResult {
+  const lineTotals = params.items.map((item) => {
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    const price = Math.max(0, Number(item.unit_price) || 0);
+    return round2(qty * price);
+  });
+  const subtotal = round2(lineTotals.reduce((acc, v) => acc + v, 0));
+
+  let discountPct = 0;
+  let discountAmount = 0;
+  if (subtotal > 0 && params.discountMode === 'percent') {
+    discountPct = Math.min(100, Math.max(0, round2(Number(params.discountValue) || 0)));
+    discountAmount = round2(subtotal * (discountPct / 100));
+  } else if (subtotal > 0 && params.discountMode === 'fixed') {
+    discountAmount = Math.min(subtotal, Math.max(0, round2(Number(params.discountValue) || 0)));
+    discountPct = round2((discountAmount / subtotal) * 100);
+  }
+
+  const taxableAmount = Math.max(0, round2(subtotal - discountAmount));
+  const taxRatePct = Math.min(100, Math.max(0, round2(Number(params.taxRatePct) || 0)));
+  const taxAmount = round2(taxableAmount * (taxRatePct / 100));
+  const deliveryCharge = Math.max(0, round2(Number(params.deliveryCharge) || 0));
+  const totalAmount = round2(taxableAmount + taxAmount + deliveryCharge);
+
+  return {
+    lineTotals,
+    subtotal,
+    discountPct,
+    discountAmount,
+    taxableAmount,
+    taxRatePct,
+    taxAmount,
+    deliveryCharge,
+    totalAmount,
+  };
+}
 
 export interface RehabInventoryCsSnapshot {
   mode: 'live' | 'demo';
@@ -190,6 +255,8 @@ export class RehabInventoryCsService {
         paintProducts: (prodRes.data || []) as DemoPaintProduct[],
         finishedBatches: ((batchRes.data || []) as any[]).map((b) => ({
           ...b,
+          approved_qty: Number(b.approved_qty ?? 0),
+          qc_started_at: b.qc_started_at || null,
           job_number: b.job?.job_number || '-',
           product_name: b.product?.name || 'Paint Product',
           product_sku: b.product?.sku || '-',
@@ -235,17 +302,72 @@ export class RehabInventoryCsService {
         machines: (macRes.data || []) as DemoMachine[],
         suppliers: (supRes.data || []) as DemoSupplier[],
         customers: (custRes.data || []) as DemoCustomer[],
-        enquiries: ((enqRes.data || []) as any[]).map((e) => ({
-          ...e,
-          requested_summary: Array.isArray(e.requested_items)
+        enquiries: ((enqRes.data || []) as any[]).map((e) => {
+          const itemSummary = Array.isArray(e.requested_items)
             ? e.requested_items.map((x: any) => `${x.quantity || 1}x ${x.name || 'Item'}`).join(', ')
-            : '',
-        })),
-        quotations: ((qtRes.data || []) as any[]).map((q) => ({
-          ...q,
-          customer_name: q.customer?.company_name || 'Customer',
-          summary: Array.isArray(q.items) ? `${q.items.length} line item(s)` : 'Standard Quote',
-        })),
+            : '';
+          const interestSummary = [
+            e.estimated_quantity ? `${e.estimated_quantity} units` : null,
+            e.product_interest || null,
+            e.colour_preference ? `Colour: ${e.colour_preference}` : null,
+          ]
+            .filter(Boolean)
+            .join(' • ');
+          return {
+            ...e,
+            contact_person: e.contact_person || null,
+            phone: e.phone || null,
+            email: e.email || null,
+            enquiry_date: e.enquiry_date || (e.created_at ? String(e.created_at).slice(0, 10) : ''),
+            enquiry_source: e.enquiry_source || null,
+            product_id: e.product_id || null,
+            product_interest: e.product_interest || null,
+            colour_preference: e.colour_preference || null,
+            finish_preference: e.finish_preference || null,
+            estimated_quantity: e.estimated_quantity != null ? Number(e.estimated_quantity) : null,
+            requirements: e.requirements || null,
+            assigned_to_name: e.assigned_to_name || null,
+            follow_up_activities: Array.isArray(e.follow_up_activities)
+              ? (e.follow_up_activities as DemoEnquiryFollowUp[])
+              : [],
+            converted_quotation_id: e.converted_quotation_id || null,
+            converted_order_id: e.converted_order_id || null,
+            requested_summary: itemSummary || interestSummary || e.requirements || '',
+          };
+        }),
+        quotations: ((qtRes.data || []) as any[]).map((q) => {
+          const items: DemoQuotationLineItem[] = Array.isArray(q.items)
+            ? q.items.map((x: any) => ({
+                product_id: String(x.product_id || ''),
+                sku: x.sku || undefined,
+                product_name: String(x.product_name || 'Paint Product'),
+                quantity: Number(x.quantity || 0),
+                unit_price: Number(x.unit_price || 0),
+                line_total: Number(x.line_total ?? Number(x.quantity || 0) * Number(x.unit_price || 0)),
+              }))
+            : [];
+          return {
+            ...q,
+            enquiry_id: q.enquiry_id || null,
+            customer_name: q.customer?.company_name || 'Customer',
+            items,
+            subtotal: Number(q.subtotal ?? 0),
+            discount_pct: Number(q.discount_pct ?? 0),
+            discount_amount: Number(q.discount_amount ?? 0),
+            discount_reason: q.discount_reason || null,
+            tax_rate_pct: Number(q.tax_rate_pct ?? 0),
+            tax_amount: Number(q.tax_amount ?? 0),
+            delivery_charge: Number(q.delivery_charge ?? 0),
+            total_amount: Number(q.total_amount ?? 0),
+            terms_conditions: q.terms_conditions || null,
+            prepared_by_name: q.prepared_by_name || null,
+            converted_order_id: q.converted_order_id || null,
+            summary:
+              items.length > 0
+                ? items.map((x) => `${x.quantity}x ${x.product_name}`).join(', ')
+                : 'Standard Quote',
+          };
+        }),
         salesOrders: ((soRes.data || []) as any[]).map((o) => {
           const firstItem = Array.isArray(o.items) ? o.items[0] : null;
           return {
@@ -423,25 +545,297 @@ export class RehabInventoryCsService {
     params: {
       customerId?: string;
       customerName: string;
-      channel: 'phone' | 'whatsapp' | 'email' | 'walk_in';
+      contactPerson?: string;
+      phone?: string;
+      email?: string;
+      enquiryDate?: string;
+      channel: 'phone' | 'whatsapp' | 'email' | 'walk_in' | 'referral' | 'website' | 'social_media' | 'other';
+      enquirySource?: string;
+      productId?: string;
+      productInterest?: string;
+      colourPreference?: string;
+      finishPreference?: string;
+      estimatedQuantity?: number | null;
       subject: string;
+      requirements?: string;
+      assignedTo?: string;
+      assignedToName?: string;
+      followUpDate?: string;
+      status?: 'open' | 'quoted' | 'won' | 'lost' | 'closed';
       notes?: string;
+      actorName?: string;
     }
   ): Promise<RehabMutationResult> {
     if (mode === 'demo' || !isSupabaseConfigured) {
       return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
     }
-    const num = 'ENQ-RHB-' + Math.floor(1000 + Math.random() * 9000);
+    const num = 'ENQ-RHB-' + new Date().getFullYear() + '-' + Math.floor(100 + Math.random() * 900);
+    const today = new Date().toISOString().slice(0, 10);
+    const initialActivities: DemoEnquiryFollowUp[] = [
+      {
+        date: params.enquiryDate || today,
+        note: params.notes?.trim() || `Enquiry logged (${params.subject})`,
+        actor: params.actorName || params.assignedToName || 'CS Officer',
+      },
+    ];
+    const requestedItems = params.productInterest
+      ? [{ name: params.productInterest, quantity: params.estimatedQuantity || 1 }]
+      : [];
+
     const { error } = await supabase.from('rehab_customer_enquiries').insert({
       enquiry_number: num,
       customer_id: params.customerId || null,
-      customer_name: params.customerName,
+      customer_name: params.customerName.trim(),
+      contact_person: params.contactPerson?.trim() || null,
+      phone: params.phone?.trim() || null,
+      email: params.email?.trim() || null,
+      enquiry_date: params.enquiryDate || today,
       channel: params.channel,
-      subject: params.subject,
-      notes: params.notes || null,
+      enquiry_source: params.enquirySource?.trim() || null,
+      product_id: params.productId || null,
+      product_interest: params.productInterest?.trim() || null,
+      colour_preference: params.colourPreference?.trim() || null,
+      finish_preference: params.finishPreference?.trim() || null,
+      estimated_quantity:
+        params.estimatedQuantity != null && Number(params.estimatedQuantity) > 0
+          ? Number(params.estimatedQuantity)
+          : null,
+      subject: params.subject.trim(),
+      requirements: params.requirements?.trim() || null,
+      requested_items: requestedItems,
+      status: params.status || 'open',
+      follow_up_date: params.followUpDate || null,
+      assigned_to: params.assignedTo || null,
+      assigned_to_name: params.assignedToName?.trim() || null,
+      follow_up_activities: initialActivities,
+      notes: params.notes?.trim() || null,
     });
     if (error) return { success: false, error: error.message };
     return { success: true, reference: num, error: null };
+  }
+
+  static async updateEnquiry(
+    mode: 'live' | 'demo',
+    params: {
+      enquiryId: string;
+      status?: 'open' | 'quoted' | 'won' | 'lost' | 'closed';
+      followUpDate?: string | null;
+      assignedToName?: string | null;
+      requirements?: string | null;
+      notes?: string | null;
+      convertedQuotationId?: string | null;
+      convertedOrderId?: string | null;
+    }
+  ): Promise<RehabMutationResult> {
+    if (mode === 'demo' || !isSupabaseConfigured) {
+      return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
+    }
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (params.status !== undefined) patch.status = params.status;
+    if (params.followUpDate !== undefined) patch.follow_up_date = params.followUpDate || null;
+    if (params.assignedToName !== undefined) patch.assigned_to_name = params.assignedToName || null;
+    if (params.requirements !== undefined) patch.requirements = params.requirements || null;
+    if (params.notes !== undefined) patch.notes = params.notes || null;
+    if (params.convertedQuotationId !== undefined) patch.converted_quotation_id = params.convertedQuotationId;
+    if (params.convertedOrderId !== undefined) patch.converted_order_id = params.convertedOrderId;
+
+    const { error } = await supabase.from('rehab_customer_enquiries').update(patch).eq('id', params.enquiryId);
+    if (error) return { success: false, error: error.message };
+    return { success: true, error: null };
+  }
+
+  static async addEnquiryFollowUp(
+    mode: 'live' | 'demo',
+    params: {
+      enquiryId: string;
+      existingActivities: DemoEnquiryFollowUp[];
+      note: string;
+      actor?: string;
+      nextFollowUpDate?: string;
+      status?: 'open' | 'quoted' | 'won' | 'lost' | 'closed';
+    }
+  ): Promise<RehabMutationResult> {
+    if (mode === 'demo' || !isSupabaseConfigured) {
+      return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
+    }
+    if (!params.note.trim()) {
+      return { success: false, error: 'Follow-up activity note cannot be empty.' };
+    }
+    const nextActivities: DemoEnquiryFollowUp[] = [
+      ...(params.existingActivities || []),
+      {
+        date: new Date().toISOString().slice(0, 10),
+        note: params.note.trim(),
+        actor: params.actor || 'CS Officer',
+      },
+    ];
+    const patch: Record<string, any> = {
+      follow_up_activities: nextActivities,
+      updated_at: new Date().toISOString(),
+    };
+    if (params.nextFollowUpDate !== undefined) {
+      patch.follow_up_date = params.nextFollowUpDate || null;
+    }
+    if (params.status !== undefined) {
+      patch.status = params.status;
+    }
+    const { error } = await supabase.from('rehab_customer_enquiries').update(patch).eq('id', params.enquiryId);
+    if (error) return { success: false, error: error.message };
+    return { success: true, error: null };
+  }
+
+  static async createQuotation(
+    mode: 'live' | 'demo',
+    params: {
+      customerId: string;
+      enquiryId?: string | null;
+      items: DemoQuotationLineItem[];
+      discountMode: 'none' | 'percent' | 'fixed';
+      discountValue: number;
+      discountReason?: string;
+      taxRatePct: number;
+      deliveryCharge: number;
+      validUntil?: string;
+      termsConditions?: string;
+      notes?: string;
+      status: 'draft' | 'sent';
+      preparedById?: string;
+      preparedByName?: string;
+    }
+  ): Promise<RehabMutationResult> {
+    if (mode === 'demo' || !isSupabaseConfigured) {
+      return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
+    }
+    if (!params.customerId) {
+      return { success: false, error: 'Please select a registered customer for the quotation.' };
+    }
+    if (!params.items.length) {
+      return { success: false, error: 'Quotation must include at least one paint line item.' };
+    }
+    const totals = computeQuotationTotals({
+      items: params.items,
+      discountMode: params.discountMode,
+      discountValue: params.discountValue,
+      taxRatePct: params.taxRatePct,
+      deliveryCharge: params.deliveryCharge,
+    });
+    const quoteNumber = 'QT-RHB-' + new Date().getFullYear() + '-' + Math.floor(100 + Math.random() * 900);
+
+    const { data, error } = await supabase
+      .from('rehab_quotations')
+      .insert({
+        quote_number: quoteNumber,
+        customer_id: params.customerId,
+        enquiry_id: params.enquiryId || null,
+        items: params.items.map((item, idx) => ({
+          ...item,
+          line_total: totals.lineTotals[idx],
+        })),
+        subtotal: totals.subtotal,
+        discount_pct: totals.discountPct,
+        discount_amount: totals.discountAmount,
+        discount_reason: params.discountReason?.trim() || null,
+        tax_rate_pct: totals.taxRatePct,
+        tax_amount: totals.taxAmount,
+        delivery_charge: totals.deliveryCharge,
+        total_amount: totals.totalAmount,
+        valid_until: params.validUntil || null,
+        terms_conditions: params.termsConditions?.trim() || null,
+        notes: params.notes?.trim() || null,
+        status: params.status,
+        prepared_by: params.preparedById || null,
+        prepared_by_name: params.preparedByName?.trim() || null,
+      })
+      .select('id')
+      .single();
+
+    if (error) return { success: false, error: error.message };
+
+    if (params.enquiryId && data?.id) {
+      await supabase
+        .from('rehab_customer_enquiries')
+        .update({
+          status: 'quoted',
+          converted_quotation_id: data.id,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', params.enquiryId);
+    }
+
+    return { success: true, reference: quoteNumber, error: null };
+  }
+
+  static async updateQuotation(
+    mode: 'live' | 'demo',
+    params: {
+      quotationId: string;
+      customerId?: string;
+      items?: DemoQuotationLineItem[];
+      discountMode?: 'none' | 'percent' | 'fixed';
+      discountValue?: number;
+      discountReason?: string | null;
+      taxRatePct?: number;
+      deliveryCharge?: number;
+      validUntil?: string | null;
+      termsConditions?: string | null;
+      notes?: string | null;
+      status?: 'draft' | 'sent' | 'accepted' | 'expired';
+    }
+  ): Promise<RehabMutationResult> {
+    if (mode === 'demo' || !isSupabaseConfigured) {
+      return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
+    }
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (params.customerId) patch.customer_id = params.customerId;
+    if (params.items && params.items.length > 0) {
+      const totals = computeQuotationTotals({
+        items: params.items,
+        discountMode: params.discountMode || 'none',
+        discountValue: params.discountValue || 0,
+        taxRatePct: params.taxRatePct || 0,
+        deliveryCharge: params.deliveryCharge || 0,
+      });
+      patch.items = params.items.map((item, idx) => ({
+        ...item,
+        line_total: totals.lineTotals[idx],
+      }));
+      patch.subtotal = totals.subtotal;
+      patch.discount_pct = totals.discountPct;
+      patch.discount_amount = totals.discountAmount;
+      patch.tax_rate_pct = totals.taxRatePct;
+      patch.tax_amount = totals.taxAmount;
+      patch.delivery_charge = totals.deliveryCharge;
+      patch.total_amount = totals.totalAmount;
+    }
+    if (params.discountReason !== undefined) patch.discount_reason = params.discountReason || null;
+    if (params.validUntil !== undefined) patch.valid_until = params.validUntil || null;
+    if (params.termsConditions !== undefined) patch.terms_conditions = params.termsConditions || null;
+    if (params.notes !== undefined) patch.notes = params.notes || null;
+    if (params.status !== undefined) patch.status = params.status;
+
+    const { error } = await supabase.from('rehab_quotations').update(patch).eq('id', params.quotationId);
+    if (error) return { success: false, error: error.message };
+    return { success: true, error: null };
+  }
+
+  static async convertQuotationToOrder(
+    mode: 'live' | 'demo',
+    params: {
+      quotationId: string;
+      deliveryDueDate?: string;
+      requestProductionIfShort?: boolean;
+    }
+  ): Promise<RehabMutationResult> {
+    if (mode === 'demo' || !isSupabaseConfigured) {
+      return { success: false, isDemoBlocked: true, error: DEMO_WRITE_ERROR };
+    }
+    const { data, error } = await supabase.rpc('rehab_convert_quotation_to_order', {
+      p_quotation_id: params.quotationId,
+      p_delivery_due_date: params.deliveryDueDate || null,
+      p_request_production_if_short: Boolean(params.requestProductionIfShort ?? true),
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true, reference: (data as any)?.order_number || null, error: null };
   }
 
   static async createSalesOrder(

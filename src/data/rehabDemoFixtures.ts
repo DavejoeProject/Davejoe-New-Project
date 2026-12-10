@@ -182,6 +182,7 @@ export interface DemoFinishedBatch {
   product_name: string;
   product_sku: string;
   quantity_produced: number;
+  approved_qty: number;
   containers_filled: number;
   containers_packaged: number;
   reject_qty: number;
@@ -192,6 +193,7 @@ export interface DemoFinishedBatch {
   warehouse_location: string;
   produced_by: string | null;
   produced_by_name: string;
+  qc_started_at?: string | null;
   qc_inspected_by_name: string | null;
   qc_inspected_at: string | null;
   accepted_at: string | null;
@@ -206,10 +208,15 @@ export interface DemoQcInspection {
   batch_id: string;
   batch_number: string;
   product_name: string;
-  status: 'pending' | 'passed' | 'rework_required' | 'failed';
+  status: 'pending' | 'under_inspection' | 'passed' | 'rework_required' | 'failed';
   viscosity_check: string | null;
   color_match_check: string | null;
   density_check: string | null;
+  approved_qty: number;
+  rejected_qty: number;
+  rework_qty: number;
+  inspection_findings: string | null;
+  evidence_paths?: string[];
   notes: string | null;
   inspected_at: string | null;
   created_at: string;
@@ -852,6 +859,7 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     product_name: 'Rehab WeatherShield Textured Exterior — Sandstone (20L)',
     product_sku: 'RHB-TEX-SND-20L',
     quantity_produced: 40,
+    approved_qty: 0,
     containers_filled: 40,
     containers_packaged: 40,
     reject_qty: 0,
@@ -862,6 +870,7 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     warehouse_location: 'QC Holding Cage',
     produced_by: 'demo-op-1',
     produced_by_name: 'Chinedu Okafor',
+    qc_started_at: null,
     qc_inspected_by_name: null,
     qc_inspected_at: null,
     accepted_at: null,
@@ -877,9 +886,10 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     product_name: 'Rehab Luxury Silk Emulsion — Brilliant White (20L)',
     product_sku: 'RHB-SLK-WHT-20L',
     quantity_produced: 30,
+    approved_qty: 29,
     containers_filled: 30,
     containers_packaged: 30,
-    reject_qty: 0,
+    reject_qty: 1,
     rework_qty: 0,
     qc_sample_qty: 1,
     yield_pct: 98.4,
@@ -887,10 +897,11 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     warehouse_location: 'Ready for Inventory Acceptance',
     produced_by: 'demo-op-1',
     produced_by_name: 'Chinedu Okafor',
+    qc_started_at: '2026-12-09T16:30:00.000Z',
     qc_inspected_by_name: 'Engr. Tunde Adebayo (Technical QC)',
     qc_inspected_at: '2026-12-09T17:10:00.000Z',
     accepted_at: null,
-    notes: 'QC Passed (Viscosity 99 KU, ΔE 0.21). Ready for Inventory Officer acceptance.',
+    notes: 'QC Passed (Viscosity 99 KU, ΔE 0.21; 29 saleable buckets approved, 1 sample/damaged bucket rejected). Ready for Inventory acceptance.',
     created_at: '2026-12-09T16:00:00.000Z',
   },
   {
@@ -902,6 +913,7 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     product_name: 'Rehab Architectural Matte Emulsion — Warm Ivory (20L)',
     product_sku: 'RHB-MAT-IVR-20L',
     quantity_produced: 48,
+    approved_qty: 47,
     containers_filled: 48,
     containers_packaged: 48,
     reject_qty: 1,
@@ -912,10 +924,11 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     warehouse_location: 'Finished Goods Bay B2',
     produced_by: 'demo-op-1',
     produced_by_name: 'Chinedu Okafor',
+    qc_started_at: '2026-12-08T13:15:00.000Z',
     qc_inspected_by_name: 'Engr. Tunde Adebayo (Technical QC)',
     qc_inspected_at: '2026-12-08T14:00:00.000Z',
     accepted_at: '2026-12-08T15:10:00.000Z',
-    notes: 'Accepted into sellable finished goods stock.',
+    notes: '47 QC-approved units accepted into sellable finished goods stock.',
     created_at: '2026-12-08T12:45:00.000Z',
   },
   {
@@ -927,6 +940,7 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     product_name: 'Rehab Alkali-Resistant Wall Primer Sealer (20L)',
     product_sku: 'RHB-PRM-ALK-20L',
     quantity_produced: 45,
+    approved_qty: 0,
     containers_filled: 45,
     containers_packaged: 0,
     reject_qty: 0,
@@ -937,6 +951,7 @@ export const DEMO_FINISHED_BATCHES: DemoFinishedBatch[] = [
     warehouse_location: 'QC Quarantine / Rework',
     produced_by: 'demo-op-1',
     produced_by_name: 'Chinedu Okafor',
+    qc_started_at: '2026-12-07T14:00:00.000Z',
     qc_inspected_by_name: 'Engr. Tunde Adebayo (Technical QC)',
     qc_inspected_at: '2026-12-07T15:30:00.000Z',
     accepted_at: null,
@@ -957,9 +972,34 @@ export const DEMO_QC_INSPECTIONS: DemoQcInspection[] = [
     viscosity_check: null,
     color_match_check: null,
     density_check: null,
+    approved_qty: 0,
+    rejected_qty: 0,
+    rework_qty: 0,
+    inspection_findings: null,
+    evidence_paths: [],
     notes: 'Submitted by operator into QC HOLD.',
     inspected_at: null,
     created_at: '2026-12-09T15:42:00.000Z',
+  },
+  {
+    id: 'demo-qci-3',
+    job_id: 'demo-job-014',
+    job_number: 'JOB-2026-014',
+    batch_id: 'demo-batch-087',
+    batch_number: 'BCH-20261209-087',
+    product_name: 'Rehab Luxury Silk Emulsion — Brilliant White (20L)',
+    status: 'passed',
+    viscosity_check: 'Pass (99 KU)',
+    color_match_check: 'Pass (ΔE 0.21)',
+    density_check: 'Pass (1.38 g/cm3)',
+    approved_qty: 29,
+    rejected_qty: 1,
+    rework_qty: 0,
+    inspection_findings: 'Film opacity 98.6%, Hegman grind <= 15um; 1 container rejected due to rim lid dent.',
+    evidence_paths: [],
+    notes: 'Released 29 saleable buckets to Finished Goods acceptance.',
+    inspected_at: '2026-12-09T17:10:00.000Z',
+    created_at: '2026-12-09T16:00:00.000Z',
   },
   {
     id: 'demo-qci-2',
@@ -972,6 +1012,11 @@ export const DEMO_QC_INSPECTIONS: DemoQcInspection[] = [
     viscosity_check: 'Fail (81 KU)',
     color_match_check: 'Pass',
     density_check: 'Pass (1.36 g/cm3)',
+    approved_qty: 0,
+    rejected_qty: 0,
+    rework_qty: 45,
+    inspection_findings: 'Viscosity below 92 KU tolerance; requires thickener correction.',
+    evidence_paths: [],
     notes: 'Add 1.8kg cellulosic thickener in Tank #2 and resubmit sample.',
     inspected_at: '2026-12-07T15:30:00.000Z',
     created_at: '2026-12-07T13:25:00.000Z',
@@ -1161,17 +1206,49 @@ export interface DemoCustomer {
   credit_status: 'good_standing' | 'cash_only' | 'credit_hold';
 }
 
+export interface DemoEnquiryFollowUp {
+  date: string;
+  note: string;
+  actor?: string;
+}
+
 export interface DemoCustomerEnquiry {
   id: string;
   enquiry_number: string;
   customer_id: string | null;
   customer_name: string;
-  channel: 'phone' | 'whatsapp' | 'email' | 'walk_in';
+  contact_person: string | null;
+  phone: string | null;
+  email: string | null;
+  enquiry_date: string;
+  channel: 'phone' | 'whatsapp' | 'email' | 'walk_in' | 'referral' | 'website' | 'social_media' | 'other';
+  enquiry_source: string | null;
+  product_id: string | null;
+  product_interest: string | null;
+  colour_preference: string | null;
+  finish_preference: string | null;
+  estimated_quantity: number | null;
   subject: string;
+  requirements: string | null;
   requested_summary: string;
   status: 'open' | 'quoted' | 'won' | 'lost' | 'closed';
   follow_up_date: string | null;
+  assigned_to: string | null;
+  assigned_to_name: string | null;
+  follow_up_activities: DemoEnquiryFollowUp[];
+  converted_quotation_id: string | null;
+  converted_order_id: string | null;
+  notes: string | null;
   created_at: string;
+}
+
+export interface DemoQuotationLineItem {
+  product_id: string;
+  sku?: string;
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
 }
 
 export interface DemoQuotation {
@@ -1179,10 +1256,23 @@ export interface DemoQuotation {
   quote_number: string;
   customer_id: string;
   customer_name: string;
+  enquiry_id: string | null;
+  items: DemoQuotationLineItem[];
+  subtotal: number;
+  discount_pct: number;
+  discount_amount: number;
+  discount_reason: string | null;
+  tax_rate_pct: number;
+  tax_amount: number;
+  delivery_charge: number;
   total_amount: number;
   valid_until: string | null;
+  terms_conditions: string | null;
+  prepared_by_name: string | null;
   status: 'draft' | 'sent' | 'accepted' | 'expired' | 'converted';
   summary: string;
+  notes: string | null;
+  converted_order_id: string | null;
   created_at: string;
 }
 
@@ -1324,11 +1414,34 @@ export const DEMO_CUSTOMER_ENQUIRIES: DemoCustomerEnquiry[] = [
     enquiry_number: 'ENQ-RHB-2026-088',
     customer_id: 'demo-cust-1',
     customer_name: 'Crescendo Real Estate & Developers Ltd',
+    contact_person: 'Arc. Femi Balogun',
+    phone: '+234 802 910 3341',
+    email: 'procurement@crescendodevelopers.ng',
+    enquiry_date: '2026-12-09',
     channel: 'whatsapp',
+    enquiry_source: 'Existing Developer Account',
+    product_id: 'demo-prod-silk-white',
+    product_interest: 'Rehab Luxury Silk Emulsion & Exterior WeatherShield',
+    colour_preference: 'Brilliant White / Sandstone',
+    finish_preference: 'Silk Sheen & Fine Texture',
+    estimated_quantity: 75,
     subject: 'Bulk Silk & Exterior Sandstone supply for Banana Island Terrace',
+    requirements: '75 x 20L buckets across Silk White & Sandstone with batch COA prior to site delivery.',
     requested_summary: '45 buckets Silk White 20L + 30 buckets Sandstone 20L',
     status: 'quoted',
     follow_up_date: '2026-12-11',
+    assigned_to: null,
+    assigned_to_name: 'Factory Inventory & CS Officer',
+    follow_up_activities: [
+      {
+        date: '2026-12-09',
+        note: 'Initial specification reviewed via WhatsApp; quotation QT-RHB-2026-052 prepared and dispatched.',
+        actor: 'Factory CS Desk',
+      },
+    ],
+    converted_quotation_id: 'demo-qt-1',
+    converted_order_id: null,
+    notes: 'Customer requested staggered morning delivery slot once PO is signed.',
     created_at: '2026-12-09T10:20:00.000Z',
   },
 ];
@@ -1339,10 +1452,40 @@ export const DEMO_QUOTATIONS: DemoQuotation[] = [
     quote_number: 'QT-RHB-2026-052',
     customer_id: 'demo-cust-1',
     customer_name: 'Crescendo Real Estate & Developers Ltd',
+    enquiry_id: 'demo-enq-1',
+    items: [
+      {
+        product_id: 'demo-prod-silk-white',
+        sku: 'RHB-SLK-WHT-20L',
+        product_name: 'Rehab Luxury Silk Emulsion — Brilliant White (20L)',
+        quantity: 45,
+        unit_price: 46500,
+        line_total: 2092500,
+      },
+      {
+        product_id: 'demo-prod-texcote-sand',
+        sku: 'RHB-TEX-SND-20L',
+        product_name: 'Rehab WeatherShield Textured Exterior — Sandstone (20L)',
+        quantity: 30,
+        unit_price: 49500,
+        line_total: 1485000,
+      },
+    ],
+    subtotal: 3577500,
+    discount_pct: 0,
+    discount_amount: 0,
+    discount_reason: null,
+    tax_rate_pct: 0,
+    tax_amount: 0,
+    delivery_charge: 0,
     total_amount: 3577500,
     valid_until: '2026-12-18',
+    terms_conditions: 'Payment before dispatch; batch COA provided upon factory release.',
+    prepared_by_name: 'Factory Inventory & CS Officer',
     status: 'sent',
     summary: '45x Silk White (20L) + 30x WeatherShield Sandstone (20L)',
+    notes: 'Prepared against ENQ-RHB-2026-088.',
+    converted_order_id: null,
     created_at: '2026-12-09T12:00:00.000Z',
   },
 ];

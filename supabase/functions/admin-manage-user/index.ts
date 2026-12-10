@@ -1,9 +1,16 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const defaultAllowedOrigins = [
+  "https://davejoe-new-project.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+];
+
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
-  "https://davejoe-new-project.vercel.app"
+  defaultAllowedOrigins.join(",")
 )
   .split(",")
   .map((origin) => origin.trim())
@@ -19,10 +26,11 @@ const baseCorsHeaders = {
 function getCorsHeaders(origin: string | null): Record<string, string> {
   const headers: Record<string, string> = { ...baseCorsHeaders };
 
-  if (origin) {
+  if (origin && allowedOrigins.includes(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
   } else {
-    headers["Access-Control-Allow-Origin"] = "*";
+    headers["Access-Control-Allow-Origin"] =
+      allowedOrigins[0] ?? "https://davejoe-new-project.vercel.app";
   }
 
   return headers;
@@ -111,7 +119,7 @@ Deno.serve(async (req: Request) => {
   const { data: requesterRoles, error: rolesError } =
     await adminClient
       .from("user_roles")
-      .select("roles(slug)")
+      .select("role_id, roles(id, slug)")
       .eq("user_id", requester.id);
 
   if (rolesError) {
@@ -604,6 +612,19 @@ if (userId === requester.id) {
       return response({ error: "Could not assign the selected role." }, 500);
     }
 
+    try {
+      await adminClient.from("audit_logs").insert({
+        actor_id: requester.id,
+        action: "admin.role_assigned",
+        module: "administration",
+        table_name: "user_roles",
+        record_id: `${userId}_${targetRole.id}`,
+        new_values: { user_id: userId, role_id: targetRole.id, role_slug: targetRole.slug },
+      });
+    } catch {
+      // Non-fatal audit write
+    }
+
     return response({ success: true, message: "Role assigned." });
   }
 
@@ -666,6 +687,19 @@ if (userId === requester.id) {
 
   if (deleteError) {
     return response({ error: "Could not remove the selected role." }, 500);
+  }
+
+  try {
+    await adminClient.from("audit_logs").insert({
+      actor_id: requester.id,
+      action: "admin.role_removed",
+      module: "administration",
+      table_name: "user_roles",
+      record_id: `${userId}_${targetRole.id}`,
+      old_values: { user_id: userId, role_id: targetRole.id, role_slug: targetRole.slug },
+    });
+  } catch {
+    // Non-fatal audit write
   }
 
   return response({ success: true, message: "Role removed." });
@@ -1007,13 +1041,17 @@ if (
   }
 
   const nextActive = action === "grant_company_access";
+  const nowIso = new Date().toISOString();
   const { error: accessErr } = await adminClient
     .from("user_company_access")
     .upsert({
       user_id: userId,
       company_id: companyRow.id,
       is_active: nextActive,
-      granted_by: requester.id,
+      granted_by: nextActive ? requester.id : undefined,
+      granted_at: nextActive ? nowIso : undefined,
+      revoked_by: nextActive ? null : requester.id,
+      revoked_at: nextActive ? null : nowIso,
     }, { onConflict: "user_id,company_id" });
 
   if (accessErr) {
@@ -1338,6 +1376,27 @@ if (action === "create_client_partner") {
       await adminClient.auth.admin.deleteUser(targetUserId);
     }
     return response({ error: linkErr.message || "Failed to initialize Client/Project Partner portal records." }, 400);
+  }
+
+  try {
+    const { data: djComp } = await adminClient
+      .from("companies")
+      .select("id")
+      .eq("slug", "davejoe_interiors")
+      .maybeSingle();
+    if (djComp?.id && targetUserId) {
+      await adminClient
+        .from("user_company_access")
+        .upsert({
+          user_id: targetUserId,
+          company_id: djComp.id,
+          access_level: "operational",
+          is_active: status !== "suspended" && status !== "inactive",
+          granted_by: requester.id,
+        }, { onConflict: "user_id,company_id" });
+    }
+  } catch {
+    // Non-fatal if multi-company migration is not yet applied
   }
 
   return response(linkRes, createdFreshAuth ? 201 : 200);

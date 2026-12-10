@@ -333,6 +333,14 @@ export default function App() {
             }
           />
           <Route
+            path="/executive/rehab-qc"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="rehab-qc" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
             path="/executive/client-release"
             element={
               <ExecutiveRouteGuard>
@@ -835,6 +843,14 @@ export default function App() {
             element={
               <ManagementRouteGuard>
                 <CeoDashboard initialModule="qc-verification" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/rehab-qc"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="rehab-qc" />
               </ManagementRouteGuard>
             }
           />

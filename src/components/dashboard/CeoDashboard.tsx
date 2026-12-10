@@ -67,16 +67,21 @@ import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsRevi
 import { AppNotification } from '../../services/notificationService';
 import { AccessDenied } from '../AccessDenied';
 import { getManagementBasePath } from '../../lib/routeUtils';
+import { RehabFactoryQcModule } from '../rehab/qc/RehabFactoryQcModule';
 
 interface CeoDashboardProps {
   initialModule?: DashboardNavKey;
 }
 
 export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'overview' }) => {
-  const { user, profile, currentRoleKey, logout, hasAnyPermission } = useAuth();
+  const { user, profile, currentRoleKey, logout, hasAnyPermission, hasCompanyAccess } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const basePath = getManagementBasePath(location.pathname);
+
+  const canAccessRehabQc =
+    hasCompanyAccess('rehab_global') &&
+    hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
 
   const normalizeWorkspacePath = (pathname: string): string => {
     if (pathname === '/executive') return '/management';
@@ -154,6 +159,9 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     }
     if (normalizedPath === '/management/qc-verification' || normalizedPath.startsWith('/management/qc-verification/')) {
       return 'qc-verification';
+    }
+    if (normalizedPath === '/management/rehab-qc' || normalizedPath.startsWith('/management/rehab-qc/')) {
+      return 'rehab-qc';
     }
     if (normalizedPath === '/management/work-packages' || normalizedPath.startsWith('/management/work-packages/')) {
       return 'work-packages';
@@ -340,6 +348,8 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       setCurrentModule('evidence-register');
     } else if (normalizedPath === '/management/qc-verification' || normalizedPath.startsWith('/management/qc-verification/')) {
       setCurrentModule('qc-verification');
+    } else if (normalizedPath === '/management/rehab-qc' || normalizedPath.startsWith('/management/rehab-qc/')) {
+      setCurrentModule('rehab-qc');
     } else if (normalizedPath === '/management/planning' || normalizedPath.startsWith('/management/planning/')) {
       setCurrentModule('planning');
     } else if (normalizedPath === '/management/work-packages' || normalizedPath.startsWith('/management/work-packages/')) {
@@ -466,6 +476,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       'client-submissions': `${basePath}/client-submissions`,
       'evidence-register': `${basePath}/evidence-register`,
       'qc-verification': `${basePath}/qc-verification`,
+      'rehab-qc': `${basePath}/rehab-qc`,
       'work-packages': `${basePath}/work-packages`,
       'all-projects': `${basePath}/projects`,
       workforce: `${basePath}/workforce`,
@@ -749,6 +760,17 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                 <EvidenceRegisterModule />
               ) : currentModule === 'qc-verification' ? (
                 <QcVerificationQueueModule />
+              ) : currentModule === 'rehab-qc' ? (
+                canAccessRehabQc ? (
+                  <RehabFactoryQcModule />
+                ) : (
+                  <AccessDenied
+                    isModuleRestricted
+                    title="Rehab Factory QC Access Restricted"
+                    message="You require rehab_global company access and Rehab QC inspection or release permissions to open the Factory QC queue."
+                    onBack={() => handleSelectModule('overview')}
+                  />
+                )
               ) : currentModule === 'client-release' ? (
                 <ClientReleaseQueueModule />
               ) : currentModule === 'client-submissions' ? (
