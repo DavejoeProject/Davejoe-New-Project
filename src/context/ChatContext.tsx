@@ -191,6 +191,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     conversationsRef.current = conversations;
   }, [conversations]);
 
+  const companyAccessKey = companyAccess.join(',');
+  useEffect(() => {
+    setDirectoryLoaded(false);
+  }, [currentRoleKey, companyAccessKey]);
+
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
@@ -314,10 +319,18 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveConversationId(conversationId);
       activeConvRef.current = conversationId;
       if (conversationId) {
-        await loadConversationMessages(conversationId, true);
+        const convKnown = conversationsRef.current.some((c) => c.id === conversationId);
+        if (!convKnown) {
+          await Promise.all([
+            refreshConversations(),
+            loadConversationMessages(conversationId, true),
+          ]);
+        } else {
+          await loadConversationMessages(conversationId, true);
+        }
       }
     },
-    [loadConversationMessages]
+    [loadConversationMessages, refreshConversations]
   );
 
   const openWidget = useCallback(
@@ -615,11 +628,21 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ? conv.participants.find((p) => p.user_id === incomingMsg.sender_id) ||
                   getConversationCounterpart(conv, user.id)
                 : null;
+              const metaSenderName =
+                typeof incomingMsg.metadata?.sender_name === 'string' &&
+                incomingMsg.metadata.sender_name.trim()
+                  ? incomingMsg.metadata.sender_name.trim()
+                  : undefined;
+              const metaSenderRole =
+                typeof incomingMsg.metadata?.sender_role === 'string' &&
+                incomingMsg.metadata.sender_role.trim()
+                  ? incomingMsg.metadata.sender_role.trim()
+                  : undefined;
               showToast({
                 id: incomingMsg.id,
                 conversationId: incomingMsg.conversation_id,
-                senderName: sender?.full_name || 'New message',
-                senderRole: sender?.role_name || undefined,
+                senderName: sender?.full_name || metaSenderName || 'New message',
+                senderRole: sender?.role_name || metaSenderRole || undefined,
                 preview,
                 createdAt: incomingMsg.created_at,
               });

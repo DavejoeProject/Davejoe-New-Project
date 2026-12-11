@@ -18,8 +18,9 @@ const allowedOrigins = (
 
 const baseCorsHeaders = {
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+    "authorization, x-client-info, apikey, content-type, x-application-name, x-supabase-api-version, x-region",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Max-Age": "86400",
   "Vary": "Origin",
 };
 
@@ -51,28 +52,33 @@ Deno.serve(async (req: Request) => {
 
   // Handle preflight OPTIONS request
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { status: 200, headers: corsHeaders });
   }
 
-  if (req.method !== "POST") {
-    return response({ error: "Method not allowed." }, 405);
-  }
+  try {
+    if (req.method !== "POST") {
+      return response({ error: "Method not allowed." }, 405);
+    }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
-  if (!supabaseUrl || !anonKey || !serviceKey) {
-    return response({ error: "Server configuration is incomplete." }, 500);
-  }
+    if (!supabaseUrl || !anonKey || !serviceKey) {
+      return response({ error: "Server configuration is incomplete." }, 500);
+    }
 
-  const authorization = req.headers.get("Authorization");
+    const authorization =
+      req.headers.get("Authorization") ?? req.headers.get("authorization");
 
-  if (!authorization?.startsWith("Bearer ")) {
-    return response({ error: "Authentication required." }, 401);
-  }
+    if (!authorization || !/^Bearer\s+/i.test(authorization)) {
+      return response({ error: "Authentication required." }, 401);
+    }
 
-  const token = authorization.slice("Bearer ".length);
+    const token = authorization.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      return response({ error: "Authentication required." }, 401);
+    }
 
   // Validate the caller's JWT using Supabase Auth.
   const authClient = createClient(supabaseUrl, anonKey, {
@@ -1471,7 +1477,7 @@ if (action !== "create_user" && action !== "invite_user") {
   const { data: existingProfile, error: existingProfileError } = await adminClient
     .from("profiles")
     .select("id, email")
-    .eq("email", email)
+    .ilike("email", email)
     .maybeSingle();
 
   if (existingProfileError) {
@@ -1647,13 +1653,15 @@ if (action !== "create_user" && action !== "invite_user") {
   }
 
   if (targetCompanySlugs.length > 0) {
-    const { data: companyRows } = await adminClient
+    const { data: companyRows, error: companyLookupError } = await adminClient
       .from("companies")
       .select("id, slug")
       .in("slug", targetCompanySlugs);
 
-    if (companyRows && companyRows.length > 0) {
-      await adminClient
+    if (companyLookupError) {
+      console.warn("[admin-manage-user] Company lookup notice (non-fatal):", companyLookupError.message);
+    } else if (companyRows && companyRows.length > 0) {
+      const { error: companyAccessError } = await adminClient
         .from("user_company_access")
         .upsert(
           companyRows.map((c: any) => ({
@@ -1664,6 +1672,10 @@ if (action !== "create_user" && action !== "invite_user") {
           })),
           { onConflict: "user_id,company_id" },
         );
+
+      if (companyAccessError) {
+        console.warn("[admin-manage-user] Company access assignment notice (non-fatal):", companyAccessError.message);
+      }
     }
   }
 
@@ -1703,4 +1715,8 @@ if (action !== "create_user" && action !== "invite_user") {
       roles: assignedRoleSlugs,
     },
   }, 201);
+  } catch (unexpectedError) {
+    console.error("[admin-manage-user] Unhandled request error:", unexpectedError);
+    return response({ error: "An unexpected administration server error occurred." }, 500);
+  }
 });

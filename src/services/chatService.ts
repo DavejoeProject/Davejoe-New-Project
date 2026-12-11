@@ -209,6 +209,9 @@ export function sanitizeChatError(error: any, fallback = 'Unable to complete cha
   if (lower.includes('cross-company direct messaging')) {
     return 'This employee is outside your authorized company workspace.';
   }
+  if (lower.includes('shared project assignment')) {
+    return 'You can only start a direct chat with colleagues assigned to the same project or company leadership.';
+  }
   if (lower.includes('project ownership verification failed')) {
     return 'Project access verification failed for this client thread.';
   }
@@ -231,6 +234,14 @@ export function sanitizeChatError(error: any, fallback = 'Unable to complete cha
     return 'Your session needs to be refreshed. Sign in again if this persists.';
   }
   return raw.length > 220 ? fallback : raw;
+}
+
+export function isSeniorManagementRole(roleKey?: StandardRoleKey | null): boolean {
+  return (
+    roleKey === 'management' ||
+    roleKey === 'executive_director' ||
+    roleKey === 'admin'
+  );
 }
 
 export function canUserAccessChatWidget(params: {
@@ -392,6 +403,10 @@ export function deriveEffectiveCompanyAccess(
   companyAccess: string[],
   currentRoleKey?: StandardRoleKey | null
 ): string[] {
+  if (isSeniorManagementRole(currentRoleKey)) {
+    return ['davejoe_interiors', 'rehab_global'];
+  }
+
   const normalized = companyAccess
     .map((s) => String(s || '').toLowerCase().trim())
     .filter((s) => s === 'davejoe_interiors' || s === 'rehab_global');
@@ -402,9 +417,6 @@ export function deriveEffectiveCompanyAccess(
 
   if (currentRoleKey === 'rehab_inventory_cs' || currentRoleKey === 'rehab_machine_operator') {
     return ['rehab_global'];
-  }
-  if (currentRoleKey === 'management' || currentRoleKey === 'executive_director') {
-    return ['davejoe_interiors', 'rehab_global'];
   }
   if (currentRoleKey) {
     return ['davejoe_interiors'];
@@ -418,6 +430,7 @@ export function buildAuthorizedRoleOptions(params: {
   companyAccess: string[];
   currentRoleKey?: StandardRoleKey | null;
 }): ChatRoleOption[] {
+  const callerIsSeniorManagement = isSeniorManagementRole(params.currentRoleKey);
   const effectiveCompanies = deriveEffectiveCompanyAccess(
     params.companyAccess,
     params.currentRoleKey
@@ -458,7 +471,7 @@ export function buildAuthorizedRoleOptions(params: {
     const isRehabOnlyRole = slug === 'rehab_inventory_cs' || slug === 'rehab_machine_operator';
     const isCrossCompanyLeadership = slug === 'management' || slug === 'executive_director';
 
-    if (effectiveCompanies.length > 0) {
+    if (!callerIsSeniorManagement && effectiveCompanies.length > 0) {
       if (isRehabOnlyRole && !hasRehab) continue;
       if (!isRehabOnlyRole && !isCrossCompanyLeadership && !hasDavejoe) continue;
     }

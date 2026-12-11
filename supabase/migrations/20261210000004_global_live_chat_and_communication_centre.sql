@@ -539,7 +539,126 @@ CREATE TRIGGER trg_chat_messages_immutable
 -- 5. DIRECTORY RPCs (SAFE NON-SENSITIVE PROFILES, ROLE & COMPANY BOUNDED)
 -- ------------------------------------------------------------------------------
 
+-- 5A-0. Senior management & shared-project helpers for live chat visibility
+CREATE OR REPLACE FUNCTION public.chat_user_is_senior_management(
+  p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    p_user_id IS NOT NULL
+    AND public.auth_is_active(p_user_id)
+    AND EXISTS (
+      SELECT 1
+      FROM public.user_roles ur
+      JOIN public.roles r ON r.id = ur.role_id
+      WHERE ur.user_id = p_user_id
+        AND lower(trim(COALESCE(r.slug, ''))) IN ('management', 'executive_director', 'admin')
+    ),
+    false
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.chat_user_is_senior_management(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.chat_user_is_senior_management(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.chat_users_share_project(
+  p_user_a uuid,
+  p_user_b uuid
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_has_pm boolean := to_regclass('public.project_members') IS NOT NULL;
+  v_has_pwa boolean := (
+    to_regclass('public.project_workforce_assignments') IS NOT NULL
+    AND to_regclass('public.workforce_members') IS NOT NULL
+  );
+  v_shared boolean := false;
+BEGIN
+  IF p_user_a IS NULL OR p_user_b IS NULL OR p_user_a = p_user_b THEN
+    RETURN false;
+  END IF;
+
+  IF v_has_pm AND v_has_pwa THEN
+    EXECUTE $q$
+      WITH user_projects_a AS (
+        SELECT pm.project_id
+        FROM public.project_members pm
+        WHERE pm.user_id = $1
+        UNION
+        SELECT pwa.project_id
+        FROM public.project_workforce_assignments pwa
+        JOIN public.workforce_members wm ON wm.id = pwa.workforce_member_id
+        WHERE wm.profile_id = $1
+          AND COALESCE((to_jsonb(pwa)->>'is_active')::boolean, true) = true
+      ),
+      user_projects_b AS (
+        SELECT pm.project_id
+        FROM public.project_members pm
+        WHERE pm.user_id = $2
+        UNION
+        SELECT pwa.project_id
+        FROM public.project_workforce_assignments pwa
+        JOIN public.workforce_members wm ON wm.id = pwa.workforce_member_id
+        WHERE wm.profile_id = $2
+          AND COALESCE((to_jsonb(pwa)->>'is_active')::boolean, true) = true
+      )
+      SELECT EXISTS (
+        SELECT 1
+        FROM user_projects_a a
+        JOIN user_projects_b b ON b.project_id = a.project_id
+      )
+    $q$
+    INTO v_shared
+    USING p_user_a, p_user_b;
+  ELSIF v_has_pm THEN
+    EXECUTE $q$
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.project_members a
+        JOIN public.project_members b ON b.project_id = a.project_id
+        WHERE a.user_id = $1 AND b.user_id = $2
+      )
+    $q$
+    INTO v_shared
+    USING p_user_a, p_user_b;
+  ELSIF v_has_pwa THEN
+    EXECUTE $q$
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.project_workforce_assignments pwa_a
+        JOIN public.workforce_members wm_a ON wm_a.id = pwa_a.workforce_member_id
+        JOIN public.project_workforce_assignments pwa_b ON pwa_b.project_id = pwa_a.project_id
+        JOIN public.workforce_members wm_b ON wm_b.id = pwa_b.workforce_member_id
+        WHERE wm_a.profile_id = $1
+          AND wm_b.profile_id = $2
+          AND COALESCE((to_jsonb(pwa_a)->>'is_active')::boolean, true) = true
+          AND COALESCE((to_jsonb(pwa_b)->>'is_active')::boolean, true) = true
+      )
+    $q$
+    INTO v_shared
+    USING p_user_a, p_user_b;
+  END IF;
+
+  RETURN COALESCE(v_shared, false);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.chat_users_share_project(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.chat_users_share_project(uuid, uuid) TO authenticated;
+
 -- 5A. Staff-to-staff authorized employee directory (excludes client_partner & inactive accounts)
+--     Senior Management (management, executive_director, admin) sees ALL eligible internal staff org-wide.
+--     Other internal staff only see active colleagues sharing at least one assigned project.
 CREATE OR REPLACE FUNCTION public.chat_get_authorized_staff_directory()
 RETURNS TABLE (
   user_id uuid,
@@ -559,7 +678,8 @@ AS $$
 #variable_conflict use_column
 DECLARE
   v_uid uuid := auth.uid();
-  v_is_client boolean := false;
+  v_is_senior_management boolean := false;
+  v_has_internal_role boolean := false;
   v_has_davejoe boolean := false;
   v_has_rehab boolean := false;
 BEGIN
@@ -567,38 +687,44 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Clients must NEVER access the internal staff directory
+  v_is_senior_management := public.chat_user_is_senior_management(v_uid);
+
   SELECT EXISTS (
     SELECT 1
     FROM public.user_roles ur
     JOIN public.roles r ON r.id = ur.role_id
     WHERE ur.user_id = v_uid
-      AND lower(COALESCE(r.slug, '')) = 'client_partner'
-  ) INTO v_is_client;
+      AND lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+      AND trim(COALESCE(r.slug, '')) <> ''
+  ) INTO v_has_internal_role;
 
-  IF v_is_client THEN
+  -- Clients must NEVER access the internal staff directory
+  IF NOT v_has_internal_role THEN
     RETURN;
   END IF;
 
-  v_has_davejoe := public.chat_user_has_company_access('davejoe_interiors', v_uid);
-  v_has_rehab := public.chat_user_has_company_access('rehab_global', v_uid);
+  IF NOT v_is_senior_management THEN
+    v_has_davejoe := public.chat_user_has_company_access('davejoe_interiors', v_uid);
+    v_has_rehab := public.chat_user_has_company_access('rehab_global', v_uid);
 
-  IF NOT v_has_davejoe AND NOT v_has_rehab THEN
-    RETURN;
+    IF NOT v_has_davejoe AND NOT v_has_rehab THEN
+      RETURN;
+    END IF;
   END IF;
 
   RETURN QUERY
   WITH ranked_roles AS (
     SELECT DISTINCT ON (ur.user_id)
       ur.user_id,
-      lower(COALESCE(r.slug, '')) AS role_slug,
+      lower(trim(COALESCE(r.slug, ''))) AS role_slug,
       r.name AS role_name
     FROM public.user_roles ur
     JOIN public.roles r ON r.id = ur.role_id
-    WHERE lower(COALESCE(r.slug, '')) <> 'client_partner'
+    WHERE lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+      AND trim(COALESCE(r.slug, '')) <> ''
     ORDER BY
       ur.user_id,
-      CASE lower(COALESCE(r.slug, ''))
+      CASE lower(trim(COALESCE(r.slug, '')))
         WHEN 'management' THEN 1
         WHEN 'executive_director' THEN 2
         WHEN 'admin' THEN 3
@@ -619,7 +745,14 @@ BEGIN
     FROM public.profiles p
     JOIN ranked_roles rr ON rr.user_id = p.id
     WHERE p.id <> v_uid
-      AND lower(p.status::text) = 'active'
+      AND lower(trim(p.status::text)) = 'active'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.user_roles ur_c
+        JOIN public.roles r_c ON r_c.id = ur_c.role_id
+        WHERE ur_c.user_id = p.id
+          AND lower(trim(COALESCE(r_c.slug, ''))) = 'client_partner'
+      )
   ),
   filtered_staff AS (
     SELECT
@@ -638,10 +771,22 @@ BEGIN
         ELSE 'Davejoe Interiors'
       END AS primary_company
     FROM staff_with_companies sc
-    WHERE (
-      (v_has_davejoe AND 'davejoe_interiors' = ANY(sc.resolved_slugs))
-      OR (v_has_rehab AND 'rehab_global' = ANY(sc.resolved_slugs))
-    )
+    WHERE
+      v_is_senior_management
+      OR (
+        (
+          (v_has_davejoe AND 'davejoe_interiors' = ANY(sc.resolved_slugs))
+          OR (v_has_rehab AND 'rehab_global' = ANY(sc.resolved_slugs))
+        )
+        AND (
+          public.chat_users_share_project(v_uid, sc.user_id)
+          OR (
+            v_has_rehab
+            AND NOT v_has_davejoe
+            AND sc.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator')
+          )
+        )
+      )
   )
   SELECT
     fs.user_id,
@@ -874,13 +1019,19 @@ DECLARE
   v_uid uuid := auth.uid();
   v_pair_key text;
   v_conv_id uuid;
-  v_sender_is_client boolean;
-  v_target_is_client boolean;
-  v_target_active boolean;
+  v_is_senior_management boolean := false;
+  v_has_internal_role boolean := false;
+  v_target_is_client boolean := false;
+  v_target_active boolean := false;
+  v_target_has_internal_role boolean := false;
   v_shared_company text;
   v_company_id uuid;
   v_sender_role text;
   v_target_role text;
+  v_caller_davejoe boolean := false;
+  v_caller_rehab boolean := false;
+  v_target_davejoe boolean := false;
+  v_target_rehab boolean := false;
 BEGIN
   IF v_uid IS NULL OR NOT public.auth_is_active(v_uid) THEN
     RAISE EXCEPTION 'Authentication required with an active account.' USING ERRCODE = '42501';
@@ -894,14 +1045,18 @@ BEGIN
   SELECT EXISTS (
     SELECT 1 FROM public.user_roles ur
     JOIN public.roles r ON r.id = ur.role_id
-    WHERE ur.user_id = v_uid AND lower(r.slug) = 'client_partner'
-  ) INTO v_sender_is_client;
+    WHERE ur.user_id = v_uid
+      AND lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+      AND trim(COALESCE(r.slug, '')) <> ''
+  ) INTO v_has_internal_role;
 
-  IF v_sender_is_client THEN
+  IF NOT v_has_internal_role THEN
     RAISE EXCEPTION 'Client portal accounts must start conversations from their project team directory.' USING ERRCODE = '42501';
   END IF;
 
-  SELECT lower(p.status::text) = 'active'
+  v_is_senior_management := public.chat_user_is_senior_management(v_uid);
+
+  SELECT lower(trim(p.status::text)) = 'active'
   INTO v_target_active
   FROM public.profiles p
   WHERE p.id = p_recipient_user_id;
@@ -920,20 +1075,88 @@ BEGIN
     RAISE EXCEPTION 'Use a project-linked conversation to communicate with client partners.' USING ERRCODE = '42501';
   END IF;
 
-  -- Verify shared authorized company scope
-  IF public.chat_user_has_company_access('davejoe_interiors', v_uid)
-     AND public.chat_user_has_company_access('davejoe_interiors', p_recipient_user_id)
-  THEN
-    v_shared_company := 'davejoe_interiors';
-  ELSIF public.chat_user_has_company_access('rehab_global', v_uid)
-     AND public.chat_user_has_company_access('rehab_global', p_recipient_user_id)
-  THEN
-    v_shared_company := 'rehab_global';
-  ELSE
-    RAISE EXCEPTION 'Cross-company direct messaging is not authorized for this recipient.' USING ERRCODE = '42501';
+  SELECT EXISTS (
+    SELECT 1 FROM public.user_roles ur
+    JOIN public.roles r ON r.id = ur.role_id
+    WHERE ur.user_id = p_recipient_user_id
+      AND lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+      AND trim(COALESCE(r.slug, '')) <> ''
+  ) INTO v_target_has_internal_role;
+
+  IF NOT v_target_has_internal_role THEN
+    RAISE EXCEPTION 'Selected user does not have an eligible internal staff role.' USING ERRCODE = '42501';
   END IF;
 
-  IF to_regclass('public.companies') IS NOT NULL THEN
+  SELECT lower(trim(r.slug)) INTO v_sender_role
+  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = v_uid
+    AND lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+  ORDER BY
+    CASE lower(trim(COALESCE(r.slug, '')))
+      WHEN 'management' THEN 1
+      WHEN 'executive_director' THEN 2
+      WHEN 'admin' THEN 3
+      WHEN 'rehab_inventory_cs' THEN 4
+      WHEN 'rehab_machine_operator' THEN 5
+      ELSE 10
+    END
+  LIMIT 1;
+
+  SELECT lower(trim(r.slug)) INTO v_target_role
+  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = p_recipient_user_id
+    AND lower(trim(COALESCE(r.slug, ''))) <> 'client_partner'
+  ORDER BY
+    CASE lower(trim(COALESCE(r.slug, '')))
+      WHEN 'management' THEN 1
+      WHEN 'executive_director' THEN 2
+      WHEN 'admin' THEN 3
+      WHEN 'rehab_inventory_cs' THEN 4
+      WHEN 'rehab_machine_operator' THEN 5
+      ELSE 10
+    END
+  LIMIT 1;
+
+  v_caller_davejoe := public.chat_user_has_company_access('davejoe_interiors', v_uid);
+  v_caller_rehab   := public.chat_user_has_company_access('rehab_global', v_uid);
+  v_target_davejoe := public.chat_user_has_company_access('davejoe_interiors', p_recipient_user_id);
+  v_target_rehab   := public.chat_user_has_company_access('rehab_global', p_recipient_user_id);
+
+  IF v_is_senior_management THEN
+    IF v_caller_davejoe AND v_target_davejoe AND NOT v_target_rehab THEN
+      v_shared_company := 'davejoe_interiors';
+    ELSIF v_caller_rehab AND v_target_rehab AND NOT v_target_davejoe THEN
+      v_shared_company := 'rehab_global';
+    ELSIF v_target_rehab AND NOT v_target_davejoe THEN
+      v_shared_company := CASE WHEN v_caller_rehab THEN 'rehab_global' ELSE 'cross_company' END;
+    ELSIF v_target_davejoe THEN
+      v_shared_company := 'davejoe_interiors';
+    ELSE
+      v_shared_company := 'cross_company';
+    END IF;
+  ELSE
+    -- Verify shared authorized company scope + shared project assignment
+    IF v_caller_davejoe AND v_target_davejoe THEN
+      v_shared_company := 'davejoe_interiors';
+    ELSIF v_caller_rehab AND v_target_rehab THEN
+      v_shared_company := 'rehab_global';
+    ELSE
+      RAISE EXCEPTION 'Cross-company direct messaging is not authorized for this recipient.' USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT (
+      public.chat_users_share_project(v_uid, p_recipient_user_id)
+      OR (
+        v_caller_rehab
+        AND NOT v_caller_davejoe
+        AND v_target_role IN ('rehab_inventory_cs', 'rehab_machine_operator')
+      )
+    ) THEN
+      RAISE EXCEPTION 'Direct messaging requires a shared project assignment with this colleague.' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF to_regclass('public.companies') IS NOT NULL AND v_shared_company <> 'cross_company' THEN
     EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
     INTO v_company_id
     USING v_shared_company;
@@ -953,14 +1176,6 @@ BEGIN
     WHERE conversation_id = v_conv_id AND user_id IN (v_uid, p_recipient_user_id);
     RETURN v_conv_id;
   END IF;
-
-  SELECT lower(r.slug) INTO v_sender_role
-  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
-  WHERE ur.user_id = v_uid LIMIT 1;
-
-  SELECT lower(r.slug) INTO v_target_role
-  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
-  WHERE ur.user_id = p_recipient_user_id LIMIT 1;
 
   INSERT INTO public.chat_conversations (
     conversation_type,
@@ -1327,19 +1542,40 @@ BEGIN
     RAISE EXCEPTION 'Conversation not found.' USING ERRCODE = 'P0002';
   END IF;
 
+  SELECT public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email)
+  INTO v_sender_name
+  FROM public.profiles p WHERE p.id = v_uid;
+
+  SELECT r.name INTO v_sender_role
+  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = v_uid
+  ORDER BY
+    CASE lower(trim(COALESCE(r.slug, '')))
+      WHEN 'management' THEN 1
+      WHEN 'executive_director' THEN 2
+      WHEN 'admin' THEN 3
+      ELSE 10
+    END
+  LIMIT 1;
+
   INSERT INTO public.chat_messages (
     conversation_id,
     sender_id,
     message_type,
     message_text,
-    reply_to_message_id
+    reply_to_message_id,
+    metadata
   )
   VALUES (
     p_conversation_id,
     v_uid,
     'text',
     v_clean,
-    p_reply_to_message_id
+    p_reply_to_message_id,
+    jsonb_build_object(
+      'sender_name', COALESCE(v_sender_name, 'Team Member'),
+      'sender_role', COALESCE(v_sender_role, '')
+    )
   )
   RETURNING * INTO v_msg;
 
@@ -1359,14 +1595,6 @@ BEGIN
   WHERE conversation_id = p_conversation_id
     AND user_id = v_uid;
 
-  SELECT public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email)
-  INTO v_sender_name
-  FROM public.profiles p WHERE p.id = v_uid;
-
-  SELECT r.name INTO v_sender_role
-  FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
-  WHERE ur.user_id = v_uid LIMIT 1;
-
   -- Create per-recipient delivery receipt placeholders and notify authorized recipients
   FOR v_recipient IN
     SELECT cp.user_id, cp.participant_type, cp.role_slug
@@ -1375,15 +1603,16 @@ BEGIN
     WHERE cp.conversation_id = p_conversation_id
       AND cp.user_id <> v_uid
       AND cp.is_active = true
-      AND lower(prof.status::text) = 'active'
+      AND lower(trim(prof.status::text)) = 'active'
   LOOP
     INSERT INTO public.chat_message_receipts (message_id, conversation_id, user_id)
     VALUES (v_msg.id, p_conversation_id, v_recipient.user_id)
     ON CONFLICT (message_id, user_id) DO NOTHING;
 
     v_action_route := CASE
-      WHEN v_recipient.role_slug = 'client_partner' THEN '/client-portal/dashboard'
-      ELSE '/chat'
+      WHEN v_recipient.role_slug = 'client_partner'
+        THEN '/client-portal/dashboard?chatConversationId=' || p_conversation_id::text
+      ELSE '/chat?conversationId=' || p_conversation_id::text
     END;
 
     IF to_regclass('public.notifications') IS NOT NULL THEN

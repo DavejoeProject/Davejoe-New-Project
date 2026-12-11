@@ -24,15 +24,14 @@ async function callAdminManageUser<T = unknown>(
   action: AdminManageUserAction,
   payload: Record<string, unknown>
 ): Promise<T> {
-  const { data: sessionData, error: sessionError } =
-    await supabase.auth.getSession();
+  const { session, error: sessionError } = await ensureValidSession();
 
   if (sessionError) {
     console.error('[AdminService] Session retrieval error before Edge Function invocation:', sessionError);
-    throw sessionError;
+    throw new Error('Your session has expired. Please sign in again.');
   }
 
-  const accessToken = sessionData.session?.access_token;
+  const accessToken = session?.access_token;
 
   if (!accessToken) {
     throw new Error('Your session has expired. Please sign in again.');

@@ -49,9 +49,4 @@ export const supabase = createClient(clientUrl, clientKey, {
     storage: typeof window !== 'undefined' ? window.localStorage : undefined,
     flowType: 'pkce', // Use Proof Key for Code Exchange (PKCE) for OAuth and auth flows
   },
-  global: {
-    headers: {
-      'x-application-name': 'davejoe-management-tool',
-    },
-  },
 });

@@ -9,6 +9,7 @@ import {
   computeMessageDeliveryStatus,
   formatChatDateSeparator,
   isChatSchemaPendingError,
+  isSeniorManagementRole,
   sanitizeChatError,
   validateOutgoingMessage,
 } from '../src/services/chatService';
@@ -250,8 +251,44 @@ assert.ok(
   'Davejoe-only accounts must not see Rehab-exclusive roles'
 );
 
+assert.equal(isSeniorManagementRole('management'), true);
+assert.equal(isSeniorManagementRole('executive_director'), true);
+assert.equal(isSeniorManagementRole('admin'), true);
+for (const nonSeniorRole of [
+  'supervisor',
+  'artisan',
+  'technical',
+  'procurement',
+  'accounts',
+  'social_media_manager',
+  'client_partner',
+  'rehab_inventory_cs',
+  'rehab_machine_operator',
+] as StandardRoleKey[]) {
+  assert.equal(
+    isSeniorManagementRole(nonSeniorRole),
+    false,
+    `${nonSeniorRole} must remain project/company-scoped rather than senior org-wide`
+  );
+}
+
+const adminOrgRoles = buildAuthorizedRoleOptions({
+  availableRoles: [],
+  staff: [],
+  companyAccess: ['davejoe_interiors'],
+  currentRoleKey: 'admin',
+});
+assert.ok(
+  adminOrgRoles.length === 11 &&
+    !adminOrgRoles.some((r) => r.slug === 'client_partner') &&
+    adminOrgRoles.some((r) => r.slug === 'rehab_inventory_cs') &&
+    adminOrgRoles.some((r) => r.slug === 'rehab_machine_operator') &&
+    adminOrgRoles.some((r) => r.slug === 'supervisor'),
+  'Admin must see all 11 Davejoe + Rehab internal staff roles in live chat even when Rehab operational access is restricted'
+);
+
 assert.deepEqual([...COMPULSORY_CLIENT_LEADERSHIP_ROLES], ['management', 'executive_director', 'admin']);
-console.log('[PASS] 3. Message validation, status transitions, tightened error checks, company-isolated role list building, and 3 compulsory leadership roles verified.');
+console.log('[PASS] 3. Message validation, status transitions, tightened error checks, senior-management org-wide vs project/company-isolated role list building, and 3 compulsory leadership roles verified.');
 
 // ---------------------------------------------------------------------------
 // 4. FRONTEND ARCHITECTURAL, UI SECURITY & ISOLATION CHECKS
@@ -266,13 +303,16 @@ const ceoSrc = read('src/components/dashboard/CeoDashboard.tsx');
 const bellSrc = read('src/components/common/NotificationBell.tsx');
 const portalCommSrc = read('src/components/client-portal/portal/PortalCommunicationCompletionViews.tsx');
 
-// Two-step staff flow & Client project contacts UI
+// Two-step staff flow, direct name search & Client project contacts UI
 assert.ok(
   widgetSrc.includes('new_staff_role') &&
     widgetSrc.includes('new_staff_users') &&
     widgetSrc.includes('Step 1: Select Staff Role') &&
+    widgetSrc.includes('Matching Staff') &&
+    widgetSrc.includes('Search staff by name or select role...') &&
+    widgetSrc.includes('Opening conversation...') &&
     widgetSrc.includes('new_client_team'),
-  'FloatingChatWidget must implement 2-step role-first staff flow and client project-team flow'
+  'FloatingChatWidget must implement role-first flow, direct staff name search, resilient notification thread opening, and client project-team flow'
 );
 
 // Route-aware mobile operator offset (no overlap with bottom nav bar)
@@ -294,20 +334,27 @@ for (const [label, src] of [
   assert.ok(!/localStorage/i.test(src), `${label} must never use localStorage as message storage`);
 }
 
-// Notification integration
+// Notification integration & metadata refresh for new conversations
 assert.equal(MODULE_LABELS.chat, 'Live Chat', 'MODULE_LABELS must register chat module');
 assert.ok(
-  bellSrc.includes("notification.source_module === 'chat'") && bellSrc.includes('openWidget'),
+  bellSrc.includes("notification.source_module === 'chat'") &&
+    bellSrc.includes("notification.related_table === 'chat_conversations'") &&
+    bellSrc.includes('openWidget'),
   'NotificationBell must open FloatingChatWidget directly when clicking chat notifications'
 );
+assert.ok(
+  contextSrc.includes('!convKnown') && contextSrc.includes('refreshConversations()'),
+  'ChatContext.selectConversation must refresh conversation metadata when deep-linking to an unseen conversation'
+);
 
-// Global mount, route parity & sidebar guard
+// Global mount, deep-link route, route parity & sidebar guard
 assert.ok(
   appSrc.includes('<ChatProvider>') &&
     appSrc.includes('<FloatingChatWidget />') &&
+    appSrc.includes('path="/chat"') &&
     appSrc.includes('path="/management/communication-centre"') &&
     appSrc.includes('path="/executive/communication-centre"'),
-  'App.tsx must mount ChatProvider/FloatingChatWidget globally and provide management/executive Communication Centre routes'
+  'App.tsx must mount ChatProvider/FloatingChatWidget globally and provide /chat deep-link + management/executive Communication Centre routes'
 );
 assert.ok(
   sidebarSrc.includes("'communication-centre'") &&
@@ -322,7 +369,7 @@ assert.ok(
     portalCommSrc.includes('openProjectChat(bundle.project.id'),
   'Client Portal must allow starting project-scoped live chats with assigned team and 3 compulsory leadership contacts'
 );
-console.log('[PASS] 4. Frontend flows, XSS safety, zero localStorage message DB, notification deep-link, Client Portal, and ED/Management parity verified.');
+console.log('[PASS] 4. Frontend flows, name search, XSS safety, zero localStorage message DB, notification deep-link, Client Portal, and ED/Management parity verified.');
 
 // ---------------------------------------------------------------------------
 // 5. SQL MIGRATION SECURITY, RBAC & REALTIME INVARIANTS
@@ -377,6 +424,26 @@ assert.ok(
   chatSql.includes("NOTIFY pgrst, 'reload schema';"),
   'Chat migration must reload PostgREST schema cache on commit'
 );
-console.log('[PASS] 5. SQL migration security invariants (RLS, search_path, 42702 guard, PostgREST reload, duplicate indexes, immutability, notifications, audit log, Realtime) verified.');
+
+const chatFixSql = read('supabase/migrations/20261210000005_fix_live_chat_visibility_and_rbac.sql');
+const chatFixSqlNoComments = chatFixSql
+  .replace(/--.*$/gm, '')
+  .replace(/\/\*[\s\S]*?\*\//g, '');
+
+for (const [label, sqlText, strippedSql] of [
+  ['20261210000004', chatSql, chatSqlNoComments],
+  ['20261210000005', chatFixSql, chatFixSqlNoComments],
+]) {
+  assert.ok(sqlText.includes('BEGIN;') && sqlText.includes('COMMIT;'), `${label} must be transactional`);
+  assert.ok(!/USING\s*\(\s*true\s*\)/i.test(strippedSql), `${label} must have zero permissive USING (true) RLS`);
+  assert.ok(!/WITH CHECK\s*\(\s*true\s*\)/i.test(strippedSql), `${label} must have zero permissive WITH CHECK (true) RLS`);
+  assert.ok(sqlText.includes('SET search_path = public, pg_temp'), `${label} RPCs must pin search_path`);
+  assert.ok(sqlText.includes('chat_user_is_senior_management'), `${label} must define chat_user_is_senior_management`);
+  assert.ok(sqlText.includes('chat_users_share_project'), `${label} must define chat_users_share_project`);
+  assert.ok(sqlText.includes('v_is_senior_management'), `${label} must distinguish senior management from project-scoped staff`);
+  assert.ok(sqlText.includes("NOTIFY pgrst, 'reload schema';"), `${label} must reload PostgREST schema cache`);
+}
+
+console.log('[PASS] 5. SQL migration & RBAC visibility fix security invariants (RLS, search_path, senior management vs project-scoping, 42702 guard, PostgREST reload, duplicate indexes, immutability, notifications, audit log, Realtime) verified.');
 
 console.log('\n=== ALL GLOBAL LIVE CHAT & COMMUNICATION CENTRE VERIFICATION CHECKS PASSED ===');

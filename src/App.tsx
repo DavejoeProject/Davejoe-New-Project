@@ -1,9 +1,10 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
-import { ChatProvider } from './context/ChatContext';
+import { ChatProvider, useOptionalChat } from './context/ChatContext';
 import { FloatingChatWidget } from './components/chat/FloatingChatWidget';
+import { ROLE_CONFIGS } from './services/authService';
 import { LoginPage } from './components/LoginPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { ManagementRouteGuard } from './components/ManagementRouteGuard';
@@ -141,6 +142,43 @@ const RootRedirect: React.FC = () => {
   return <Navigate to="/login" replace />;
 };
 
+const ChatDeepLinkRedirect: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const { user, currentRoleKey, isInitialized, isLoading } = useAuth();
+  const optionalChat = useOptionalChat();
+
+  const conversationId =
+    searchParams.get('conversationId') || searchParams.get('chatConversationId');
+
+  useEffect(() => {
+    if (optionalChat?.canUseChat) {
+      optionalChat.openWidget(conversationId || null);
+    }
+  }, [conversationId, optionalChat]);
+
+  if (isLoading || !isInitialized) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#f8faf9] gap-3">
+        <div className="w-10 h-10 border-3 border-[#18b892]/20 border-t-[#18b892] rounded-full animate-spin" />
+        <p className="text-xs font-semibold text-slate-500 tracking-wide">
+          Opening conversation...
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  const targetRoute =
+    currentRoleKey && ROLE_CONFIGS[currentRoleKey]
+      ? ROLE_CONFIGS[currentRoleKey].route
+      : '/';
+
+  return <Navigate to={targetRoute} replace />;
+};
+
 export default function App() {
   return (
     <AuthProvider>
@@ -149,6 +187,7 @@ export default function App() {
         <ChatProvider>
         <Routes>
           <Route path="/" element={<RootRedirect />} />
+          <Route path="/chat" element={<ChatDeepLinkRedirect />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/access-denied" element={<AccessDenied />} />
 

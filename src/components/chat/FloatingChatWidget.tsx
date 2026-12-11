@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -40,6 +40,7 @@ import {
   formatRoleLabel,
   getConversationCounterpart,
   getInitials,
+  isSeniorManagementRole,
   normalizeCompanyLabel,
 } from '../../services/chatService';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
@@ -88,6 +89,8 @@ function groupMessagesWithSeparators(
 export const FloatingChatWidget: React.FC = () => {
   const { user, currentRoleKey } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     canUseChat,
     isOpen,
@@ -153,6 +156,7 @@ export const FloatingChatWidget: React.FC = () => {
   const emojiWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const isClientPartner = currentRoleKey === 'client_partner';
+  const isSeniorMgmt = isSeniorManagementRole(currentRoleKey);
 
   // Position launcher safely above Machine Operator mobile bottom navigation bar
   const isOperatorRoute = location.pathname.startsWith('/rehab/operator');
@@ -166,6 +170,28 @@ export const FloatingChatWidget: React.FC = () => {
       setViewMode('thread');
     }
   }, [activeConversationId, isOpen]);
+
+  // Open chat directly when deep-linked with ?chatConversationId=...
+  useEffect(() => {
+    const deepLinkConvId = searchParams.get('chatConversationId');
+    if (!canUseChat || !deepLinkConvId) return;
+    openWidget(deepLinkConvId);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('chatConversationId');
+    const nextSearch = nextParams.toString();
+    navigate(
+      `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}`,
+      { replace: true }
+    );
+  }, [canUseChat, location.pathname, navigate, openWidget, searchParams]);
+
+  // Preload authorized staff directory when searching by name in inbox
+  useEffect(() => {
+    if (!canUseChat || isClientPartner || !isOpen) return;
+    if (searchQuery.trim().length >= 2) {
+      void loadStaffDirectory(false);
+    }
+  }, [canUseChat, isClientPartner, isOpen, loadStaffDirectory, searchQuery]);
 
   // Outside click closes emoji picker
   useEffect(() => {
@@ -261,6 +287,40 @@ export const FloatingChatWidget: React.FC = () => {
       (r) => r.name.toLowerCase().includes(q) || r.slug.toLowerCase().includes(q)
     );
   }, [roleSearch, staffRoles]);
+
+  const directStaffMatches = useMemo(() => {
+    const q = roleSearch.trim().toLowerCase();
+    if (!q) return [];
+    return staffDirectory.filter(
+      (s) =>
+        s.full_name.toLowerCase().includes(q) ||
+        (s.job_title || '').toLowerCase().includes(q) ||
+        s.role_name.toLowerCase().includes(q) ||
+        s.role_slug.toLowerCase().includes(q) ||
+        s.primary_company.toLowerCase().includes(q)
+    );
+  }, [roleSearch, staffDirectory]);
+
+  const inboxStaffMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (isClientPartner || q.length < 2) return [];
+    const existingDirectUserIds = new Set<string>();
+    for (const conv of filteredConversations) {
+      if (conv.conversation_type === 'direct' && user?.id) {
+        const cp = getConversationCounterpart(conv, user.id);
+        if (cp?.user_id) existingDirectUserIds.add(cp.user_id);
+      }
+    }
+    return staffDirectory.filter((s) => {
+      if (existingDirectUserIds.has(s.user_id)) return false;
+      return (
+        s.full_name.toLowerCase().includes(q) ||
+        (s.job_title || '').toLowerCase().includes(q) ||
+        s.role_name.toLowerCase().includes(q) ||
+        s.primary_company.toLowerCase().includes(q)
+      );
+    });
+  }, [filteredConversations, isClientPartner, searchQuery, staffDirectory, user?.id]);
 
   const staffForSelectedRole = useMemo(() => {
     if (!selectedRole) return [];
@@ -477,6 +537,7 @@ export const FloatingChatWidget: React.FC = () => {
 
   const renderLeftPaneContent = () => {
     if (viewMode === 'new_staff_role') {
+      const hasNameQuery = roleSearch.trim().length > 0;
       return (
         <div className="flex flex-col h-full bg-white">
           <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
@@ -491,7 +552,11 @@ export const FloatingChatWidget: React.FC = () => {
               </button>
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900">Step 1: Select Staff Role</p>
-                <p className="text-[10.5px] text-slate-500">Choose department or role first</p>
+                <p className="text-[10.5px] text-slate-500 truncate">
+                  {isSeniorMgmt
+                    ? 'Search any staff member by name or choose role'
+                    : 'Search project colleagues by name or choose role'}
+                </p>
               </div>
             </div>
             <button
@@ -506,18 +571,40 @@ export const FloatingChatWidget: React.FC = () => {
             </button>
           </div>
 
-          <div className="p-3 border-b border-slate-100">
+          <div className="p-3 border-b border-slate-100 space-y-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={roleSearch}
                 onChange={(e) => setRoleSearch(e.target.value)}
-                placeholder="Search roles..."
-                className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#18b892]"
+                placeholder="Search staff by name or select role..."
+                aria-label="Search staff by name or role"
+                className="w-full h-9 pl-8 pr-7 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#18b892]"
               />
+              {roleSearch && (
+                <button
+                  type="button"
+                  onClick={() => setRoleSearch('')}
+                  aria-label="Clear staff search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+            <p className="text-[10px] text-slate-500">
+              {isSeniorMgmt
+                ? 'Organization-wide directory — all active Davejoe & Rehab staff'
+                : 'Project-scoped directory — colleagues sharing your active projects'}
+            </p>
           </div>
+
+          {composerError && (
+            <div className="mx-3 mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700">
+              {composerError}
+            </div>
+          )}
 
           {directoryError && (
             <div className="mx-3 mt-2.5 p-2.5 text-[11px] text-amber-900 bg-amber-50 rounded-xl border border-amber-200 flex items-start justify-between gap-2">
@@ -532,33 +619,100 @@ export const FloatingChatWidget: React.FC = () => {
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-            {loadingDirectory && filteredRoles.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">Loading authorized roles...</div>
-            ) : filteredRoles.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">No roles match your search.</div>
-            ) : (
-              filteredRoles.map((role) => (
-                <button
-                  key={role.slug}
-                  type="button"
-                  onClick={() => handleSelectRoleStep(role)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 cursor-pointer transition-colors"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate">{role.name}</p>
-                    <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                      {directoryError
-                        ? 'Department available · directory sync pending'
-                        : role.staffCount === 1
-                        ? '1 active colleague'
-                        : `${role.staffCount} active colleagues`}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                </button>
-              ))
+          <div className="flex-1 overflow-y-auto">
+            {hasNameQuery && directStaffMatches.length > 0 && (
+              <div className="border-b border-slate-200">
+                <p className="px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-100">
+                  Matching Staff ({directStaffMatches.length})
+                </p>
+                <div className="divide-y divide-slate-100">
+                  {directStaffMatches.map((member) => {
+                    const isOnline = onlineUserIds.has(member.user_id);
+                    const busy = startingChatForUserId === member.user_id;
+                    return (
+                      <button
+                        key={member.user_id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handlePickStaffMember(member)}
+                        className="w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-emerald-50/50 cursor-pointer disabled:opacity-60 transition-colors"
+                      >
+                        <div className="relative shrink-0">
+                          {member.avatar_url ? (
+                            <img
+                              src={member.avatar_url}
+                              alt={member.full_name}
+                              className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-[#22372a] text-white text-[11px] font-bold flex items-center justify-center">
+                              {getInitials(member.full_name)}
+                            </div>
+                          )}
+                          <span
+                            className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+                              isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                            }`}
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {member.full_name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {member.role_name} · {member.primary_company}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-semibold shrink-0 ${
+                            isOnline ? 'text-emerald-600' : 'text-slate-400'
+                          }`}
+                        >
+                          {busy ? 'Opening...' : isOnline ? 'Online' : 'Message'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
+
+            {hasNameQuery && filteredRoles.length > 0 && (
+              <p className="px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-100">
+                Roles &amp; Departments
+              </p>
+            )}
+
+            <div className="divide-y divide-slate-100">
+              {loadingDirectory && filteredRoles.length === 0 && directStaffMatches.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">Loading authorized roles...</div>
+              ) : filteredRoles.length === 0 && directStaffMatches.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-slate-400">
+                  No staff members or roles match &ldquo;{roleSearch.trim()}&rdquo;.
+                </div>
+              ) : (
+                filteredRoles.map((role) => (
+                  <button
+                    key={role.slug}
+                    type="button"
+                    onClick={() => handleSelectRoleStep(role)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{role.name}</p>
+                      <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                        {directoryError
+                          ? 'Department available · directory sync pending'
+                          : role.staffCount === 1
+                          ? '1 active colleague'
+                          : `${role.staffCount} active colleagues`}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                ))
+              )}
+            </div>
           </div>
         </div>
       );
@@ -917,7 +1071,7 @@ export const FloatingChatWidget: React.FC = () => {
         <div className="flex-1 overflow-y-auto">
           {loadingConversations && conversations.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400">Loading conversations...</div>
-          ) : filteredConversations.length === 0 ? (
+          ) : filteredConversations.length === 0 && inboxStaffMatches.length === 0 ? (
             <div className="py-12 px-6 text-center space-y-3">
               <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                 <MessageSquare className="w-5 h-5" />
@@ -929,6 +1083,8 @@ export const FloatingChatWidget: React.FC = () => {
                 <p className="text-[11px] text-slate-500">
                   {isClientPartner
                     ? 'Start a project conversation with your assigned team or leadership.'
+                    : isSeniorMgmt
+                    ? 'Search any colleague by name or click New to start a direct conversation.'
                     : 'Select a colleague role to start a direct operational conversation.'}
                 </p>
               </div>
@@ -951,6 +1107,51 @@ export const FloatingChatWidget: React.FC = () => {
                 </p>
               )}
               {filteredConversations.map(renderConversationRow)}
+
+              {inboxStaffMatches.length > 0 && (
+                <div className="border-t border-slate-200">
+                  <p className="px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-100">
+                    Start Conversation with Staff
+                  </p>
+                  <div className="divide-y divide-slate-100">
+                    {inboxStaffMatches.map((member) => {
+                      const isOnline = onlineUserIds.has(member.user_id);
+                      const busy = startingChatForUserId === member.user_id;
+                      return (
+                        <button
+                          key={member.user_id}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handlePickStaffMember(member)}
+                          className="w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-emerald-50/50 cursor-pointer disabled:opacity-60 transition-colors"
+                        >
+                          <div className="relative shrink-0">
+                            <div className="w-8 h-8 rounded-full bg-[#22372a] text-white text-[11px] font-bold flex items-center justify-center">
+                              {getInitials(member.full_name)}
+                            </div>
+                            <span
+                              className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+                                isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                              }`}
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {member.full_name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {member.role_name} · {member.primary_company}
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-semibold text-[#149f7e] shrink-0">
+                            {busy ? 'Opening...' : 'Chat'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -959,7 +1160,7 @@ export const FloatingChatWidget: React.FC = () => {
   };
 
   const renderThreadPane = () => {
-    if (!activeConversation) {
+    if (!activeConversationId) {
       return (
         <div className="flex-1 flex flex-col items-center justify-center bg-slate-50/70 p-6 text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-[#18b892]">
@@ -973,12 +1174,94 @@ export const FloatingChatWidget: React.FC = () => {
       );
     }
 
-    const counterpart = getConversationCounterpart(activeConversation, user.id);
+    const isSyncingMetadata =
+      !activeConversation &&
+      (loadingConversations || loadingMessagesFor === activeConversationId);
+
+    if (!activeConversation && isSyncingMetadata && activeMessages.length === 0) {
+      return (
+        <div className="flex-1 flex flex-col h-full bg-[#f6f8f7]">
+          <div className="px-3.5 py-2.5 bg-white border-b border-slate-200/80 flex items-center gap-2.5">
+            {!isExpanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('conversations');
+                  void selectConversation(null);
+                }}
+                aria-label="Back to conversations"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <p className="text-xs font-bold text-slate-900">Opening conversation...</p>
+          </div>
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <div className="w-8 h-8 border-2 border-[#18b892]/20 border-t-[#18b892] rounded-full animate-spin" />
+            <p className="text-xs text-slate-500">Loading messages and thread details...</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!activeConversation && activeMessages.length === 0) {
+      return (
+        <div className="flex-1 flex flex-col h-full bg-slate-50/70">
+          <div className="px-3.5 py-2.5 bg-white border-b border-slate-200/80 flex items-center gap-2.5">
+            {!isExpanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('conversations');
+                  void selectConversation(null);
+                }}
+                aria-label="Back to conversations"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <p className="text-xs font-bold text-slate-900">Conversation</p>
+          </div>
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <p className="text-xs font-bold text-slate-800">
+              Conversation unavailable or still syncing
+            </p>
+            <button
+              type="button"
+              onClick={() => void selectConversation(activeConversationId)}
+              className="px-3 py-1.5 rounded-lg bg-[#18b892] hover:bg-[#149f7e] text-white text-xs font-semibold cursor-pointer"
+            >
+              Retry Opening Thread
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const counterpart = activeConversation
+      ? getConversationCounterpart(activeConversation, user.id)
+      : null;
+    const fallbackSenderMsg = !counterpart
+      ? activeMessages.find((m) => m.sender_id !== user.id)
+      : undefined;
+    const headerName =
+      counterpart?.full_name ||
+      (typeof fallbackSenderMsg?.metadata?.sender_name === 'string' &&
+      fallbackSenderMsg.metadata.sender_name.trim()
+        ? fallbackSenderMsg.metadata.sender_name.trim()
+        : 'Live Conversation');
+    const headerRoleLabel = counterpart
+      ? formatRoleLabel(counterpart.role_slug, counterpart.role_name)
+      : typeof fallbackSenderMsg?.metadata?.sender_role === 'string'
+      ? formatRoleLabel(fallbackSenderMsg.metadata.sender_role, null)
+      : 'Team Member';
     const isOnline = counterpart ? onlineUserIds.has(counterpart.user_id) : false;
-    const isLoadingThread = loadingMessagesFor === activeConversation.id && activeMessages.length === 0;
-    const hasMore = Boolean(hasMoreByConversation[activeConversation.id]);
-    const isLoadingOlder = loadingOlderFor === activeConversation.id;
-    const unreadMarkerId = unreadMarkerMessageIdByConv[activeConversation.id];
+    const isLoadingThread = loadingMessagesFor === activeConversationId && activeMessages.length === 0;
+    const hasMore = Boolean(hasMoreByConversation[activeConversationId]);
+    const isLoadingOlder = loadingOlderFor === activeConversationId;
+    const unreadMarkerId = unreadMarkerMessageIdByConv[activeConversationId];
     const items = groupMessagesWithSeparators(activeMessages, unreadMarkerId);
 
     return (
@@ -1001,7 +1284,7 @@ export const FloatingChatWidget: React.FC = () => {
 
           <div className="relative shrink-0">
             <div className="w-9 h-9 rounded-full bg-[#22372a] text-white text-xs font-bold flex items-center justify-center">
-              {getInitials(counterpart?.full_name)}
+              {getInitials(headerName)}
             </div>
             <span
               className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
@@ -1012,7 +1295,7 @@ export const FloatingChatWidget: React.FC = () => {
 
           <div className="flex-1 min-w-0">
             <p className="text-xs font-bold text-slate-900 truncate">
-              {counterpart?.full_name || 'Conversation'}
+              {headerName}
             </p>
             <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 truncate">
               <span className={isOnline ? 'text-emerald-600 font-semibold' : 'text-slate-400'}>
@@ -1020,20 +1303,22 @@ export const FloatingChatWidget: React.FC = () => {
               </span>
               <span>·</span>
               <span className="truncate">
-                {formatRoleLabel(counterpart?.role_slug, counterpart?.role_name)}
+                {headerRoleLabel}
               </span>
             </div>
-            {activeConversation.conversation_type === 'project' && activeConversation.project_name && (
+            {activeConversation?.conversation_type === 'project' && activeConversation.project_name && (
               <p className="text-[10px] font-semibold text-[#149f7e] truncate">
                 Project: {activeConversation.project_name}
               </p>
             )}
           </div>
 
-          <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-slate-400 shrink-0">
-            <Building2 className="w-3 h-3" />
-            <span>{normalizeCompanyLabel(activeConversation.company_slug)}</span>
-          </span>
+          {activeConversation && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-slate-400 shrink-0">
+              <Building2 className="w-3 h-3" />
+              <span>{normalizeCompanyLabel(activeConversation.company_slug)}</span>
+            </span>
+          )}
         </div>
 
         {/* Messages Feed */}
@@ -1043,7 +1328,7 @@ export const FloatingChatWidget: React.FC = () => {
               <button
                 type="button"
                 disabled={isLoadingOlder}
-                onClick={() => void loadOlderMessages(activeConversation.id)}
+                onClick={() => void loadOlderMessages(activeConversationId)}
                 className="px-3 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
               >
                 {isLoadingOlder ? 'Loading earlier messages...' : 'Load earlier messages'}
@@ -1085,7 +1370,7 @@ export const FloatingChatWidget: React.FC = () => {
               const isMine = msg.sender_id === user.id;
               const deliveryStatus = computeMessageDeliveryStatus(
                 msg,
-                activeConversation,
+                activeConversation || undefined,
                 user.id
               );
 
@@ -1136,7 +1421,7 @@ export const FloatingChatWidget: React.FC = () => {
                       <button
                         type="button"
                         onClick={() =>
-                          void retryFailedMessage(activeConversation.id, msg.client_temp_id!)
+                          void retryFailedMessage(activeConversationId, msg.client_temp_id!)
                         }
                         className="inline-flex items-center gap-1 font-bold hover:underline cursor-pointer"
                       >
@@ -1146,7 +1431,7 @@ export const FloatingChatWidget: React.FC = () => {
                       <button
                         type="button"
                         onClick={() =>
-                          discardFailedMessage(activeConversation.id, msg.client_temp_id!)
+                          discardFailedMessage(activeConversationId, msg.client_temp_id!)
                         }
                         className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 cursor-pointer"
                         title="Discard failed message"
@@ -1386,6 +1671,50 @@ export const FloatingChatWidget: React.FC = () => {
                       </div>
                       <div className="flex-1 overflow-y-auto">
                         {filteredConversations.map(renderConversationRow)}
+                        {inboxStaffMatches.length > 0 && (
+                          <div className="border-t border-slate-200">
+                            <p className="px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-100">
+                              Start Conversation with Staff
+                            </p>
+                            <div className="divide-y divide-slate-100">
+                              {inboxStaffMatches.map((member) => {
+                                const isOnline = onlineUserIds.has(member.user_id);
+                                const busy = startingChatForUserId === member.user_id;
+                                return (
+                                  <button
+                                    key={member.user_id}
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePickStaffMember(member)}
+                                    className="w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-emerald-50/50 cursor-pointer disabled:opacity-60 transition-colors"
+                                  >
+                                    <div className="relative shrink-0">
+                                      <div className="w-8 h-8 rounded-full bg-[#22372a] text-white text-[11px] font-bold flex items-center justify-center">
+                                        {getInitials(member.full_name)}
+                                      </div>
+                                      <span
+                                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+                                          isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                                        }`}
+                                      />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                      <p className="text-xs font-bold text-slate-900 truncate">
+                                        {member.full_name}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        {member.role_name} · {member.primary_company}
+                                      </p>
+                                    </div>
+                                    <span className="text-[10px] font-semibold text-[#149f7e] shrink-0">
+                                      {busy ? 'Opening...' : 'Chat'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ) : (

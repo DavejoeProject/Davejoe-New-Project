@@ -134,6 +134,11 @@ function resolveDefaultRoute(notification: AppNotification, roleKey: string | nu
   const mod = notification.source_module;
   const projQuery = notification.project_id ? `?projectId=${notification.project_id}` : '';
 
+  if (mod === 'chat' || notification.related_table === 'chat_conversations') {
+    const convId = notification.metadata?.conversation_id || notification.related_record_id || '';
+    return convId ? `/chat?conversationId=${encodeURIComponent(String(convId))}` : '/chat';
+  }
+
   if (roleKey === 'client_partner') {
     const sectionMap: Record<string, string> = {
       work_packages: 'work-packages',
@@ -292,7 +297,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     setDropdownOpen(false);
     setModalOpen(false);
 
-    if (notification.source_module === 'chat' && optionalChat?.canUseChat) {
+    if (
+      (notification.source_module === 'chat' ||
+        notification.related_table === 'chat_conversations') &&
+      optionalChat?.canUseChat
+    ) {
       const targetConvId =
         notification.metadata?.conversation_id || notification.related_record_id || null;
       optionalChat.openWidget(targetConvId ? String(targetConvId) : null);

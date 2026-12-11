@@ -30,17 +30,36 @@ BEGIN;
 -- ------------------------------------------------------------------------------
 -- 1. GRANULAR PERMISSION SCOPING (QC DELEGATION & QUOTATION DISCOUNT CONTROL)
 -- ------------------------------------------------------------------------------
-INSERT INTO public.permissions (name, code, module, description)
-VALUES (
-  'rehab.quotations.discount',
-  'rehab.quotations.discount',
-  'rehab_global',
-  'Apply commercial discounts or price concessions on Rehab quotations'
-)
-ON CONFLICT (name) DO UPDATE
-SET code = COALESCE(public.permissions.code, EXCLUDED.code),
-    module = EXCLUDED.module,
-    description = EXCLUDED.description;
+ALTER TABLE public.permissions ADD COLUMN IF NOT EXISTS code text;
+ALTER TABLE public.permissions ADD COLUMN IF NOT EXISTS action text;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.permissions
+    WHERE lower(COALESCE(code, '')) = 'rehab.quotations.discount'
+       OR lower(name) = 'rehab.quotations.discount'
+       OR (lower(COALESCE(module, '')) = 'rehab_global' AND lower(COALESCE(action, '')) = 'quotations.discount')
+  ) THEN
+    INSERT INTO public.permissions (name, code, module, action, description)
+    VALUES (
+      'rehab.quotations.discount',
+      'rehab.quotations.discount',
+      'rehab_global',
+      'quotations.discount',
+      'Apply commercial discounts or price concessions on Rehab quotations'
+    );
+  ELSE
+    UPDATE public.permissions
+    SET code = COALESCE(NULLIF(trim(code), ''), 'rehab.quotations.discount'),
+        action = COALESCE(NULLIF(trim(action), ''), 'quotations.discount'),
+        module = COALESCE(NULLIF(trim(module), ''), 'rehab_global'),
+        description = COALESCE(description, 'Apply commercial discounts or price concessions on Rehab quotations')
+    WHERE lower(COALESCE(code, '')) = 'rehab.quotations.discount'
+       OR lower(name) = 'rehab.quotations.discount'
+       OR (lower(COALESCE(module, '')) = 'rehab_global' AND lower(COALESCE(action, '')) = 'quotations.discount');
+  END IF;
+END $$;
 
 -- Ensure Management & Executive Director retain all rehab.* permissions (including discount)
 INSERT INTO public.role_permissions (role_id, permission_id)
@@ -752,5 +771,7 @@ BEGIN
   );
 END;
 $$;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;

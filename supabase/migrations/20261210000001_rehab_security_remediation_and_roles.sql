@@ -36,6 +36,26 @@ CREATE TABLE IF NOT EXISTS public.companies (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.companies
+  ADD COLUMN IF NOT EXISTS slug text,
+  ADD COLUMN IF NOT EXISTS name text,
+  ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'companies'
+      AND indexdef ILIKE '%UNIQUE%'
+      AND indexdef ~* '\(\s*slug\s*\)'
+  ) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_companies_slug ON public.companies(slug);
+  END IF;
+END $$;
+
 INSERT INTO public.companies (slug, name, is_active)
 VALUES
   ('davejoe_interiors', 'Davejoe Interiors', true),
@@ -56,6 +76,76 @@ CREATE TABLE IF NOT EXISTS public.user_company_access (
   revoked_at timestamptz,
   UNIQUE (user_id, company_id)
 );
+
+ALTER TABLE public.user_company_access
+  ADD COLUMN IF NOT EXISTS company_id uuid REFERENCES public.companies(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS access_level text NOT NULL DEFAULT 'operational',
+  ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS granted_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS granted_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS revoked_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
+
+DO $$
+BEGIN
+  -- Backfill company_id from legacy company_slug column if an older draft table exists
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'user_company_access'
+      AND column_name = 'company_slug'
+  ) THEN
+    EXECUTE $sql$
+      ALTER TABLE public.user_company_access ALTER COLUMN company_slug DROP NOT NULL
+    $sql$;
+    EXECUTE $sql$
+      UPDATE public.user_company_access uca
+      SET company_id = c.id
+      FROM public.companies c
+      WHERE uca.company_id IS NULL
+        AND lower(trim(COALESCE(uca.company_slug, ''))) = lower(c.slug)
+    $sql$;
+  END IF;
+
+  -- Ensure access_level constraint exists on pre-existing tables
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.user_company_access'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%access_level%'
+  ) THEN
+    UPDATE public.user_company_access
+    SET access_level = 'operational'
+    WHERE access_level IS NULL
+       OR access_level NOT IN ('operational', 'oversight', 'admin');
+
+    ALTER TABLE public.user_company_access
+      ADD CONSTRAINT chk_user_company_access_level
+      CHECK (access_level IN ('operational', 'oversight', 'admin'));
+  END IF;
+
+  -- Deduplicate and ensure unique index on (user_id, company_id) for ON CONFLICT
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'user_company_access'
+      AND indexdef ILIKE '%UNIQUE%'
+      AND indexdef ~* '\(\s*user_id\s*,\s*company_id\s*\)'
+  ) THEN
+    DELETE FROM public.user_company_access a
+    USING public.user_company_access b
+    WHERE a.ctid < b.ctid
+      AND a.user_id = b.user_id
+      AND a.company_id IS NOT NULL
+      AND a.company_id = b.company_id;
+
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_user_company_access_user_company
+      ON public.user_company_access(user_id, company_id);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_user_company_access_user_id ON public.user_company_access(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_company_access_company_id ON public.user_company_access(company_id);
@@ -216,9 +306,28 @@ CREATE TABLE IF NOT EXISTS public.user_permissions (
   UNIQUE (user_id, permission_id)
 );
 
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS granted_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL;
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS granted_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS expires_at timestamptz;
 ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS reason text;
+ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS notes text;
 ALTER TABLE public.user_permissions ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'user_permissions'
+      AND indexdef ILIKE '%UNIQUE%'
+      AND indexdef ~* '\(\s*user_id\s*,\s*permission_id\s*\)'
+  ) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_user_permissions_user_perm
+      ON public.user_permissions(user_id, permission_id);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user_id ON public.user_permissions(user_id);
 
@@ -398,56 +507,81 @@ ON CONFLICT (slug) DO UPDATE
 SET name = EXCLUDED.name,
     description = EXCLUDED.description;
 
--- Ensure permissions table has a 'code' column if not already present (idempotent safety)
+-- Ensure permissions table has code & action columns (handles NOT NULL action & existing unique keys safely)
 ALTER TABLE public.permissions ADD COLUMN IF NOT EXISTS code text;
+ALTER TABLE public.permissions ADD COLUMN IF NOT EXISTS action text;
 
-INSERT INTO public.permissions (name, code, module, description)
-VALUES
-  ('rehab.staff.manage', 'rehab.staff.manage', 'rehab_global', 'Scoped authority to create, suspend, and assign Rehab operational roles'),
-  ('rehab.dashboard.inventory_cs', 'rehab.dashboard.inventory_cs', 'rehab_global', 'Access Rehab Factory Inventory & Customer Service Dashboard'),
-  ('rehab.dashboard.operator', 'rehab.dashboard.operator', 'rehab_global', 'Access Rehab Machine Operator Dashboard'),
-  ('rehab.raw_materials.view', 'rehab.raw_materials.view', 'rehab_global', 'View Rehab raw materials, lots, and quarantine stock'),
-  ('rehab.raw_materials.receive', 'rehab.raw_materials.receive', 'rehab_global', 'Receive supplier raw material deliveries and record lots'),
-  ('rehab.raw_materials.issue', 'rehab.raw_materials.issue', 'rehab_global', 'Approve and issue raw materials to factory production jobs'),
-  ('rehab.finished_goods.view', 'rehab.finished_goods.view', 'rehab_global', 'View Rehab finished paint stock and QC status'),
-  ('rehab.finished_goods.accept', 'rehab.finished_goods.accept', 'rehab_global', 'Accept QC-released paint batches into available finished inventory'),
-  ('rehab.finished_goods.dispatch', 'rehab.finished_goods.dispatch', 'rehab_global', 'Reserve and dispatch available finished paint stock'),
-  ('rehab.handovers.view', 'rehab.handovers.view', 'rehab_global', 'View material handover requests and discrepancy logs'),
-  ('rehab.handovers.issue', 'rehab.handovers.issue', 'rehab_global', 'Issue requested raw materials against production jobs'),
-  ('rehab.handovers.acknowledge', 'rehab.handovers.acknowledge', 'rehab_global', 'Acknowledge physical receipt of issued raw materials or report discrepancies'),
-  ('rehab.customers.view', 'rehab.customers.view', 'rehab_global', 'View Rehab third-party customer directory and enquiries'),
-  ('rehab.customers.manage', 'rehab.customers.manage', 'rehab_global', 'Create and update Rehab customer profiles and enquiries'),
-  ('rehab.orders.view', 'rehab.orders.view', 'rehab_global', 'View Rehab quotations and customer sales orders'),
-  ('rehab.orders.manage', 'rehab.orders.manage', 'rehab_global', 'Create and process Rehab quotations and customer sales orders'),
-  ('rehab.dispatch.view', 'rehab.dispatch.view', 'rehab_global', 'View Rehab dispatch notes, waybills, and PODs'),
-  ('rehab.dispatch.manage', 'rehab.dispatch.manage', 'rehab_global', 'Issue dispatch waybills and confirm deliveries or returns'),
-  ('rehab.tickets.view', 'rehab.tickets.view', 'rehab_global', 'View Rehab customer service complaints and tickets'),
-  ('rehab.tickets.manage', 'rehab.tickets.manage', 'rehab_global', 'Log and resolve Rehab customer service tickets'),
-  ('rehab.purchase_reqs.view', 'rehab.purchase_reqs.view', 'rehab_global', 'View Rehab purchase requisitions and suppliers'),
-  ('rehab.purchase_reqs.create', 'rehab.purchase_reqs.create', 'rehab_global', 'Submit replenishment purchase requisitions (cannot self-approve)'),
-  ('rehab.purchase_reqs.approve', 'rehab.purchase_reqs.approve', 'rehab_global', 'Approve Rehab replenishment purchase requisitions'),
-  ('rehab.intercompany.view', 'rehab.intercompany.view', 'rehab_global', 'View Davejoe internal paint requisitions and intercompany transfers'),
-  ('rehab.intercompany.request', 'rehab.intercompany.request', 'rehab_global', 'Submit Davejoe internal paint requisition to Rehab'),
-  ('rehab.intercompany.fulfill', 'rehab.intercompany.fulfill', 'rehab_global', 'Reserve and dispatch Rehab paint to Davejoe via atomic transfer'),
-  ('rehab.reports.view', 'rehab.reports.view', 'rehab_global', 'View and export Rehab inventory, handover, order, and customer reports'),
-  ('rehab.production.view', 'rehab.production.view', 'rehab_global', 'View assigned Rehab production jobs and status'),
-  ('rehab.production.request_materials', 'rehab.production.request_materials', 'rehab_global', 'Submit raw material requests for assigned jobs'),
-  ('rehab.production.execute', 'rehab.production.execute', 'rehab_global', 'Start, pause, complete production stages, and log batch consumption/output'),
-  ('rehab.production.submit_qc', 'rehab.production.submit_qc', 'rehab_global', 'Submit finished batch outputs into QC HOLD'),
-  ('rehab.bom.view', 'rehab.bom.view', 'rehab_global', 'Read-only access to approved formula and BOM instructions for assigned jobs'),
-  ('rehab.formulas.manage', 'rehab.formulas.manage', 'rehab_global', 'Create and modify master paint product formulations'),
-  ('rehab.machines.view', 'rehab.machines.view', 'rehab_global', 'View factory machines and operational status'),
-  ('rehab.machines.inspect', 'rehab.machines.inspect', 'rehab_global', 'Log pre-operation machine inspections and cleaning checklists'),
-  ('rehab.machines.downtime', 'rehab.machines.downtime', 'rehab_global', 'Log machine downtime events and operational faults'),
-  ('rehab.machines.maintenance_request', 'rehab.machines.maintenance_request', 'rehab_global', 'Submit machine maintenance requests'),
-  ('rehab.safety.log', 'rehab.safety.log', 'rehab_global', 'Log PPE, factory safety checklists, and HSE incidents'),
-  ('rehab.qc.inspect', 'rehab.qc.inspect', 'rehab_global', 'Inspect batches held in QC HOLD and record QC findings'),
-  ('rehab.qc.release', 'rehab.qc.release', 'rehab_global', 'Authorize QC release or rework rejection of finished batches'),
-  ('rehab.adjustments.approve', 'rehab.adjustments.approve', 'rehab_global', 'Approve stock adjustments and inventory discrepancy write-offs')
-ON CONFLICT (name) DO UPDATE
-SET code = COALESCE(public.permissions.code, EXCLUDED.code),
-    module = EXCLUDED.module,
-    description = EXCLUDED.description;
+DO $$
+DECLARE
+  v_rec record;
+BEGIN
+  FOR v_rec IN
+    SELECT *
+    FROM (
+      VALUES
+        ('rehab.staff.manage', 'rehab.staff.manage', 'rehab_global', 'staff.manage', 'Scoped authority to create, suspend, and assign Rehab operational roles'),
+        ('rehab.dashboard.inventory_cs', 'rehab.dashboard.inventory_cs', 'rehab_global', 'dashboard.inventory_cs', 'Access Rehab Factory Inventory & Customer Service Dashboard'),
+        ('rehab.dashboard.operator', 'rehab.dashboard.operator', 'rehab_global', 'dashboard.operator', 'Access Rehab Machine Operator Dashboard'),
+        ('rehab.raw_materials.view', 'rehab.raw_materials.view', 'rehab_global', 'raw_materials.view', 'View Rehab raw materials, lots, and quarantine stock'),
+        ('rehab.raw_materials.receive', 'rehab.raw_materials.receive', 'rehab_global', 'raw_materials.receive', 'Receive supplier raw material deliveries and record lots'),
+        ('rehab.raw_materials.issue', 'rehab.raw_materials.issue', 'rehab_global', 'raw_materials.issue', 'Approve and issue raw materials to factory production jobs'),
+        ('rehab.finished_goods.view', 'rehab.finished_goods.view', 'rehab_global', 'finished_goods.view', 'View Rehab finished paint stock and QC status'),
+        ('rehab.finished_goods.accept', 'rehab.finished_goods.accept', 'rehab_global', 'finished_goods.accept', 'Accept QC-released paint batches into available finished inventory'),
+        ('rehab.finished_goods.dispatch', 'rehab.finished_goods.dispatch', 'rehab_global', 'finished_goods.dispatch', 'Reserve and dispatch available finished paint stock'),
+        ('rehab.handovers.view', 'rehab.handovers.view', 'rehab_global', 'handovers.view', 'View material handover requests and discrepancy logs'),
+        ('rehab.handovers.issue', 'rehab.handovers.issue', 'rehab_global', 'handovers.issue', 'Issue requested raw materials against production jobs'),
+        ('rehab.handovers.acknowledge', 'rehab.handovers.acknowledge', 'rehab_global', 'handovers.acknowledge', 'Acknowledge physical receipt of issued raw materials or report discrepancies'),
+        ('rehab.customers.view', 'rehab.customers.view', 'rehab_global', 'customers.view', 'View Rehab third-party customer directory and enquiries'),
+        ('rehab.customers.manage', 'rehab.customers.manage', 'rehab_global', 'customers.manage', 'Create and update Rehab customer profiles and enquiries'),
+        ('rehab.orders.view', 'rehab.orders.view', 'rehab_global', 'orders.view', 'View Rehab quotations and customer sales orders'),
+        ('rehab.orders.manage', 'rehab.orders.manage', 'rehab_global', 'orders.manage', 'Create and process Rehab quotations and customer sales orders'),
+        ('rehab.dispatch.view', 'rehab.dispatch.view', 'rehab_global', 'dispatch.view', 'View Rehab dispatch notes, waybills, and PODs'),
+        ('rehab.dispatch.manage', 'rehab.dispatch.manage', 'rehab_global', 'dispatch.manage', 'Issue dispatch waybills and confirm deliveries or returns'),
+        ('rehab.tickets.view', 'rehab.tickets.view', 'rehab_global', 'tickets.view', 'View Rehab customer service complaints and tickets'),
+        ('rehab.tickets.manage', 'rehab.tickets.manage', 'rehab_global', 'tickets.manage', 'Log and resolve Rehab customer service tickets'),
+        ('rehab.purchase_reqs.view', 'rehab.purchase_reqs.view', 'rehab_global', 'purchase_reqs.view', 'View Rehab purchase requisitions and suppliers'),
+        ('rehab.purchase_reqs.create', 'rehab.purchase_reqs.create', 'rehab_global', 'purchase_reqs.create', 'Submit replenishment purchase requisitions (cannot self-approve)'),
+        ('rehab.purchase_reqs.approve', 'rehab.purchase_reqs.approve', 'rehab_global', 'purchase_reqs.approve', 'Approve Rehab replenishment purchase requisitions'),
+        ('rehab.intercompany.view', 'rehab.intercompany.view', 'rehab_global', 'intercompany.view', 'View Davejoe internal paint requisitions and intercompany transfers'),
+        ('rehab.intercompany.request', 'rehab.intercompany.request', 'rehab_global', 'intercompany.request', 'Submit Davejoe internal paint requisition to Rehab'),
+        ('rehab.intercompany.fulfill', 'rehab.intercompany.fulfill', 'rehab_global', 'intercompany.fulfill', 'Reserve and dispatch Rehab paint to Davejoe via atomic transfer'),
+        ('rehab.reports.view', 'rehab.reports.view', 'rehab_global', 'reports.view', 'View and export Rehab inventory, handover, order, and customer reports'),
+        ('rehab.production.view', 'rehab.production.view', 'rehab_global', 'production.view', 'View assigned Rehab production jobs and status'),
+        ('rehab.production.request_materials', 'rehab.production.request_materials', 'rehab_global', 'production.request_materials', 'Submit raw material requests for assigned jobs'),
+        ('rehab.production.execute', 'rehab.production.execute', 'rehab_global', 'production.execute', 'Start, pause, complete production stages, and log batch consumption/output'),
+        ('rehab.production.submit_qc', 'rehab.production.submit_qc', 'rehab_global', 'production.submit_qc', 'Submit finished batch outputs into QC HOLD'),
+        ('rehab.bom.view', 'rehab.bom.view', 'rehab_global', 'bom.view', 'Read-only access to approved formula and BOM instructions for assigned jobs'),
+        ('rehab.formulas.manage', 'rehab.formulas.manage', 'rehab_global', 'formulas.manage', 'Create and modify master paint product formulations'),
+        ('rehab.machines.view', 'rehab.machines.view', 'rehab_global', 'machines.view', 'View factory machines and operational status'),
+        ('rehab.machines.inspect', 'rehab.machines.inspect', 'rehab_global', 'machines.inspect', 'Log pre-operation machine inspections and cleaning checklists'),
+        ('rehab.machines.downtime', 'rehab.machines.downtime', 'rehab_global', 'machines.downtime', 'Log machine downtime events and operational faults'),
+        ('rehab.machines.maintenance_request', 'rehab.machines.maintenance_request', 'rehab_global', 'machines.maintenance_request', 'Submit machine maintenance requests'),
+        ('rehab.safety.log', 'rehab.safety.log', 'rehab_global', 'safety.log', 'Log PPE, factory safety checklists, and HSE incidents'),
+        ('rehab.qc.inspect', 'rehab.qc.inspect', 'rehab_global', 'qc.inspect', 'Inspect batches held in QC HOLD and record QC findings'),
+        ('rehab.qc.release', 'rehab.qc.release', 'rehab_global', 'qc.release', 'Authorize QC release or rework rejection of finished batches'),
+        ('rehab.adjustments.approve', 'rehab.adjustments.approve', 'rehab_global', 'adjustments.approve', 'Approve stock adjustments and inventory discrepancy write-offs')
+    ) AS v(p_name, p_code, p_module, p_action, p_desc)
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM public.permissions
+      WHERE lower(COALESCE(code, '')) = lower(v_rec.p_code)
+         OR lower(name) = lower(v_rec.p_name)
+         OR (lower(COALESCE(module, '')) = lower(v_rec.p_module) AND lower(COALESCE(action, '')) = lower(v_rec.p_action))
+    ) THEN
+      INSERT INTO public.permissions (name, code, module, action, description)
+      VALUES (v_rec.p_name, v_rec.p_code, v_rec.p_module, v_rec.p_action, v_rec.p_desc);
+    ELSE
+      UPDATE public.permissions
+      SET code = COALESCE(NULLIF(trim(code), ''), v_rec.p_code),
+          action = COALESCE(NULLIF(trim(action), ''), v_rec.p_action),
+          module = COALESCE(NULLIF(trim(module), ''), v_rec.p_module),
+          description = COALESCE(description, v_rec.p_desc)
+      WHERE lower(COALESCE(code, '')) = lower(v_rec.p_code)
+         OR lower(name) = lower(v_rec.p_name)
+         OR (lower(COALESCE(module, '')) = lower(v_rec.p_module) AND lower(COALESCE(action, '')) = lower(v_rec.p_action));
+    END IF;
+  END LOOP;
+END $$;
 
 -- Backfill code for any existing permission rows
 UPDATE public.permissions SET code = name WHERE code IS NULL OR trim(code) = '';
@@ -553,6 +687,229 @@ ON CONFLICT (role_id, permission_id) DO NOTHING;
 -- ------------------------------------------------------------------------------
 -- 4. REMEDIATE ALL PERMISSIVE USING(true)/WITH CHECK(true) POLICIES & LEDGER SAFETY
 -- ------------------------------------------------------------------------------
+
+-- 4.0 Bootstrap prerequisite inventory, service_requests & legacy Rehab tables idempotently
+-- in case 20261017000001 or 20261103000001 has not been applied yet on this database.
+CREATE TABLE IF NOT EXISTS public.rehab_paint_products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sku text UNIQUE NOT NULL,
+  name text NOT NULL,
+  category text NOT NULL DEFAULT 'Emulsion',
+  color text,
+  pack_size text NOT NULL DEFAULT '20 Litres',
+  current_stock numeric NOT NULL DEFAULT 0,
+  reorder_level numeric NOT NULL DEFAULT 20,
+  unit_cost_price numeric NOT NULL DEFAULT 0,
+  unit_selling_price numeric NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.rehab_production_runs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  batch_number text UNIQUE NOT NULL,
+  product_id uuid REFERENCES public.rehab_paint_products(id) ON DELETE SET NULL,
+  quantity_produced numeric NOT NULL,
+  raw_materials_consumed jsonb DEFAULT '[]'::jsonb,
+  status text NOT NULL DEFAULT 'completed' CHECK (status IN ('planned', 'in_progress', 'completed', 'cancelled')),
+  supervisor_id uuid REFERENCES public.profiles(id),
+  start_date date DEFAULT current_date,
+  completed_date date,
+  notes text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.rehab_stock_movements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES public.rehab_paint_products(id) ON DELETE CASCADE,
+  movement_type text NOT NULL CHECK (movement_type IN ('production_in', 'internal_transfer_davejoe', 'third_party_sale', 'stock_adjustment', 'damaged_loss')),
+  quantity numeric NOT NULL,
+  previous_stock numeric NOT NULL DEFAULT 0,
+  new_stock numeric NOT NULL DEFAULT 0,
+  reference_id text,
+  destination_project_id uuid REFERENCES public.projects(id),
+  customer_name text,
+  unit_price numeric DEFAULT 0,
+  total_price numeric DEFAULT 0,
+  notes text,
+  recorded_by uuid REFERENCES public.profiles(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.service_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_number text UNIQUE NOT NULL,
+  customer_name text NOT NULL,
+  phone text NOT NULL,
+  email text,
+  project_address text NOT NULL,
+  service_type text NOT NULL,
+  requirements_description text NOT NULL,
+  enquiry_date date NOT NULL DEFAULT CURRENT_DATE,
+  estimated_budget numeric(14,2),
+  attachments jsonb DEFAULT '[]'::jsonb,
+  internal_notes text,
+  status text NOT NULL DEFAULT 'new' CHECK (status IN (
+    'new',
+    'under_review',
+    'awaiting_customer_info',
+    'inspection_required',
+    'quotation_in_progress',
+    'quotation_sent',
+    'approved',
+    'rejected',
+    'converted_to_project',
+    'closed'
+  )),
+  assigned_to uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  assigned_role text,
+  inspection_notes text,
+  management_comments text,
+  converted_project_id uuid REFERENCES public.projects(id) ON DELETE SET NULL,
+  created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.service_request_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id uuid NOT NULL REFERENCES public.service_requests(id) ON DELETE CASCADE,
+  action text NOT NULL,
+  from_status text,
+  to_status text,
+  notes text,
+  performed_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.inventory_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sku text UNIQUE NOT NULL,
+  name text NOT NULL,
+  category text NOT NULL,
+  description text,
+  unit_of_measure text NOT NULL DEFAULT 'pcs',
+  cost_price numeric(14,2) NOT NULL DEFAULT 0,
+  selling_price numeric(14,2) NOT NULL DEFAULT 0,
+  current_stock numeric(12,2) NOT NULL DEFAULT 0,
+  reorder_level numeric(12,2) NOT NULL DEFAULT 5,
+  business_unit text NOT NULL DEFAULT 'davejoe' CHECK (business_unit IN ('davejoe', 'rehab_global', 'partner')),
+  ownership text NOT NULL DEFAULT 'davejoe_owned' CHECK (ownership IN ('davejoe_owned', 'rehab_owned', 'partner_owned', 'consignment')),
+  partner_name text,
+  partner_commission_pct numeric(5,2) DEFAULT 0,
+  supplier text,
+  storage_location text,
+  image_url text,
+  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'discontinued')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.inventory_transactions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  item_id uuid NOT NULL REFERENCES public.inventory_items(id) ON DELETE CASCADE,
+  transaction_type text NOT NULL CHECK (transaction_type IN (
+    'stock_in',
+    'sale',
+    'issue_project',
+    'issue_workforce',
+    'return',
+    'internal_transfer',
+    'adjustment',
+    'damaged'
+  )),
+  quantity numeric(12,2) NOT NULL,
+  previous_stock numeric(12,2) NOT NULL,
+  new_stock numeric(12,2) NOT NULL,
+  unit_price numeric(14,2) DEFAULT 0,
+  total_price numeric(14,2) DEFAULT 0,
+  business_unit text NOT NULL DEFAULT 'davejoe',
+  project_id uuid REFERENCES public.projects(id) ON DELETE SET NULL,
+  recipient_workforce_id uuid REFERENCES public.workforce_members(id) ON DELETE SET NULL,
+  recipient_name text,
+  authorized_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  customer_name text,
+  customer_phone text,
+  payment_status text DEFAULT 'paid',
+  payment_method text DEFAULT 'transfer',
+  reference_code text,
+  notes text,
+  created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.inventory_issuances (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  issuance_code text UNIQUE NOT NULL,
+  item_id uuid NOT NULL REFERENCES public.inventory_items(id) ON DELETE RESTRICT,
+  quantity_issued numeric(12,2) NOT NULL,
+  quantity_returned numeric(12,2) NOT NULL DEFAULT 0,
+  project_id uuid REFERENCES public.projects(id) ON DELETE SET NULL,
+  workforce_member_id uuid REFERENCES public.workforce_members(id) ON DELETE SET NULL,
+  recipient_name text NOT NULL,
+  authorized_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  issued_at timestamptz NOT NULL DEFAULT now(),
+  returned_at timestamptz,
+  status text NOT NULL DEFAULT 'outstanding' CHECK (status IN ('outstanding', 'partially_returned', 'fully_returned', 'consumed')),
+  notes text
+);
+
+CREATE TABLE IF NOT EXISTS public.inventory_sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_number text UNIQUE NOT NULL,
+  item_id uuid NOT NULL REFERENCES public.inventory_items(id) ON DELETE RESTRICT,
+  quantity numeric(12,2) NOT NULL,
+  unit_price numeric(14,2) NOT NULL,
+  total_price numeric(14,2) NOT NULL,
+  customer_name text NOT NULL,
+  customer_phone text,
+  customer_email text,
+  payment_status text NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('paid', 'pending', 'partially_paid')),
+  payment_method text NOT NULL DEFAULT 'transfer' CHECK (payment_method IN ('transfer', 'cash', 'pos', 'cheque')),
+  business_unit text NOT NULL DEFAULT 'davejoe' CHECK (business_unit IN ('davejoe', 'rehab_global', 'partner')),
+  salesperson_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  notes text,
+  sale_date date NOT NULL DEFAULT CURRENT_DATE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.inventory_enquiries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  enquiry_number text UNIQUE NOT NULL,
+  customer_name text NOT NULL,
+  customer_phone text NOT NULL,
+  customer_email text,
+  item_id uuid REFERENCES public.inventory_items(id) ON DELETE SET NULL,
+  item_name text NOT NULL,
+  quantity_required numeric(12,2) NOT NULL DEFAULT 1,
+  quoted_price numeric(14,2),
+  enquiry_date date NOT NULL DEFAULT CURRENT_DATE,
+  availability_status text NOT NULL DEFAULT 'in_stock' CHECK (availability_status IN ('in_stock', 'low_stock', 'out_of_stock', 'requires_order')),
+  status text NOT NULL DEFAULT 'new' CHECK (status IN (
+    'new',
+    'awaiting_stock_confirmation',
+    'quotation_sent',
+    'awaiting_payment',
+    'converted_to_sale',
+    'not_converted',
+    'closed'
+  )),
+  follow_up_notes text,
+  created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.rehab_paint_products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rehab_production_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rehab_stock_movements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.service_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.service_request_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_issuances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_sales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_enquiries ENABLE ROW LEVEL SECURITY;
 
 -- 4A. Positive / Non-Negative Stock Constraints
 UPDATE public.inventory_items SET current_stock = 0 WHERE current_stock < 0;
@@ -1416,5 +1773,7 @@ BEGIN
     END LOOP;
   END IF;
 END $$;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;
