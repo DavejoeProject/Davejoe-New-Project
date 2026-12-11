@@ -302,11 +302,23 @@ BEGIN
       EXECUTE $q$
         SELECT COALESCE(array_agg(DISTINCT resolved_slug ORDER BY resolved_slug), ARRAY[]::text[])
         FROM (
-          SELECT lower(COALESCE(
-            NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
-            NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
-            ''
-          )) AS resolved_slug
+          SELECT CASE
+            WHEN replace(lower(COALESCE(
+              NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
+              NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
+              ''
+            )), '_', '-') IN ('rehab-global', 'rehab-global-resources') THEN 'rehab_global'
+            WHEN replace(lower(COALESCE(
+              NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
+              NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
+              ''
+            )), '_', '-') IN ('davejoe-interiors', 'davejoe') THEN 'davejoe_interiors'
+            ELSE lower(COALESCE(
+              NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
+              NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
+              ''
+            ))
+          END AS resolved_slug
           FROM public.user_company_access uca
           LEFT JOIN public.companies c
             ON c.id::text = NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_id', '')), '')
@@ -326,7 +338,11 @@ BEGIN
       EXECUTE $q$
         SELECT COALESCE(array_agg(DISTINCT resolved_slug ORDER BY resolved_slug), ARRAY[]::text[])
         FROM (
-          SELECT lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))) AS resolved_slug
+          SELECT CASE
+            WHEN replace(lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))), '_', '-') IN ('rehab-global', 'rehab-global-resources') THEN 'rehab_global'
+            WHEN replace(lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))), '_', '-') IN ('davejoe-interiors', 'davejoe') THEN 'davejoe_interiors'
+            ELSE lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')))
+          END AS resolved_slug
           FROM public.user_company_access uca
           WHERE uca.user_id = $1
             AND COALESCE(
@@ -347,6 +363,7 @@ BEGIN
   END IF;
 
   -- Fallback strictly derived from canonical user_roles when user_company_access has no rows yet
+  -- (client_partner is isolated to project portal access, never general company membership)
   SELECT COALESCE(
     array_agg(DISTINCT slug_item ORDER BY slug_item),
     ARRAY[]::text[]
@@ -362,6 +379,7 @@ BEGIN
     FROM public.user_roles ur
     JOIN public.roles r ON r.id = ur.role_id
     WHERE ur.user_id = p_user_id
+      AND lower(COALESCE(r.slug, '')) <> 'client_partner'
   ) sub;
 
   RETURN COALESCE(v_slugs, ARRAY[]::text[]);
@@ -382,11 +400,24 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_slug text := lower(trim(COALESCE(p_company_slug, '')));
+  v_raw_slug text := lower(trim(COALESCE(p_company_slug, '')));
+  v_slug text;
+  v_aliases text[];
   v_explicit_active boolean;
 BEGIN
-  IF p_user_id IS NULL OR v_slug = '' OR NOT public.auth_is_active(p_user_id) THEN
+  IF p_user_id IS NULL OR v_raw_slug = '' OR NOT public.auth_is_active(p_user_id) THEN
     RETURN false;
+  END IF;
+
+  IF replace(v_raw_slug, '_', '-') IN ('rehab-global', 'rehab-global-resources') THEN
+    v_slug := 'rehab_global';
+    v_aliases := ARRAY['rehab_global', 'rehab-global-resources', 'rehab-global'];
+  ELSIF replace(v_raw_slug, '_', '-') IN ('davejoe-interiors', 'davejoe') THEN
+    v_slug := 'davejoe_interiors';
+    v_aliases := ARRAY['davejoe_interiors', 'davejoe-interiors', 'davejoe'];
+  ELSE
+    v_slug := v_raw_slug;
+    v_aliases := ARRAY[v_raw_slug];
   END IF;
 
   IF p_user_id = auth.uid() AND to_regprocedure('public.auth_has_company_access(text, uuid)') IS NOT NULL THEN
@@ -420,11 +451,11 @@ BEGIN
             NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
             NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
             ''
-          )) = $2
+          )) = ANY($2)
         LIMIT 1
       $q$
       INTO v_explicit_active
-      USING p_user_id, v_slug;
+      USING p_user_id, v_aliases;
     ELSE
       EXECUTE $q$
         SELECT (
@@ -436,11 +467,11 @@ BEGIN
         )
         FROM public.user_company_access uca
         WHERE uca.user_id = $1
-          AND lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))) = $2
+          AND lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))) = ANY($2)
         LIMIT 1
       $q$
       INTO v_explicit_active
-      USING p_user_id, v_slug;
+      USING p_user_id, v_aliases;
     END IF;
 
     IF v_explicit_active IS NOT NULL THEN
@@ -1157,9 +1188,21 @@ BEGIN
   END IF;
 
   IF to_regclass('public.companies') IS NOT NULL AND v_shared_company <> 'cross_company' THEN
-    EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
+    EXECUTE $q$
+      SELECT id FROM public.companies
+      WHERE lower(slug) = ANY($1)
+      ORDER BY CASE
+        WHEN lower(slug) IN ('davejoe-interiors', 'rehab-global-resources') THEN 1
+        ELSE 2
+      END
+      LIMIT 1
+    $q$
     INTO v_company_id
-    USING v_shared_company;
+    USING CASE
+      WHEN v_shared_company = 'rehab_global' THEN ARRAY['rehab-global-resources', 'rehab_global', 'rehab-global']
+      WHEN v_shared_company = 'davejoe_interiors' THEN ARRAY['davejoe-interiors', 'davejoe_interiors', 'davejoe']
+      ELSE ARRAY[v_shared_company]
+    END;
   END IF;
 
   v_pair_key := least(v_uid::text, p_recipient_user_id::text) || ':' || greatest(v_uid::text, p_recipient_user_id::text);
@@ -1331,9 +1374,13 @@ BEGIN
   END IF;
 
   IF to_regclass('public.companies') IS NOT NULL THEN
-    EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
-    INTO v_company_id
-    USING 'davejoe_interiors';
+    EXECUTE $q$
+      SELECT id FROM public.companies
+      WHERE lower(slug) IN ('davejoe-interiors', 'davejoe_interiors', 'davejoe')
+      ORDER BY CASE WHEN lower(slug) = 'davejoe-interiors' THEN 1 ELSE 2 END
+      LIMIT 1
+    $q$
+    INTO v_company_id;
   END IF;
 
   v_pair_key := p_project_id::text || ':' || least(v_client_user_id::text, v_staff_user_id::text) || ':' || greatest(v_client_user_id::text, v_staff_user_id::text);

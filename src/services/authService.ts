@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { normalizeCompanySlug } from '../lib/company';
 import type { User, Session } from '@supabase/supabase-js';
 import { validateEmail, validatePassword, sanitizeString } from '../lib/validation';
 import { AuditLogger } from '../lib/audit';
@@ -712,7 +713,8 @@ export class AuthService {
       const slugs = new Set<string>();
       for (const row of (data || []) as any[]) {
         const comp = Array.isArray(row.companies) ? row.companies[0] : row.companies;
-        const slug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+        const rawSlug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+        const slug = normalizeCompanySlug(rawSlug);
         if (slug) slugs.add(slug);
       }
       return { slugs: Array.from(slugs), tableAvailable: true };

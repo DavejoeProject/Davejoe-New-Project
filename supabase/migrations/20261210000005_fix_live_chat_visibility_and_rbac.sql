@@ -449,9 +449,21 @@ BEGIN
   END IF;
 
   IF to_regclass('public.companies') IS NOT NULL AND v_shared_company <> 'cross_company' THEN
-    EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
+    EXECUTE $q$
+      SELECT id FROM public.companies
+      WHERE lower(slug) = ANY($1)
+      ORDER BY CASE
+        WHEN lower(slug) IN ('davejoe-interiors', 'rehab-global-resources') THEN 1
+        ELSE 2
+      END
+      LIMIT 1
+    $q$
     INTO v_company_id
-    USING v_shared_company;
+    USING CASE
+      WHEN v_shared_company = 'rehab_global' THEN ARRAY['rehab-global-resources', 'rehab_global', 'rehab-global']
+      WHEN v_shared_company = 'davejoe_interiors' THEN ARRAY['davejoe-interiors', 'davejoe_interiors', 'davejoe']
+      ELSE ARRAY[v_shared_company]
+    END;
   END IF;
 
   v_pair_key := least(v_uid::text, p_recipient_user_id::text) || ':' || greatest(v_uid::text, p_recipient_user_id::text);

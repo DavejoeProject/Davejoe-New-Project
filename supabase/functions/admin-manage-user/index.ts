@@ -3,9 +3,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const defaultAllowedOrigins = [
   "https://davejoe-new-project.vercel.app",
+  "https://davejoe.app",
   "http://localhost:3000",
   "http://localhost:5173",
   "http://127.0.0.1:3000",
+  "http://127.0.0.1:5173",
 ];
 
 const allowedOrigins = (
@@ -15,6 +17,19 @@ const allowedOrigins = (
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+
+const vercelPreviewOriginRegex =
+  /^https:\/\/davejoe-new-project(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const localDevOriginRegex =
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+function isOriginAllowed(origin: string | null): boolean {
+  if (!origin) return false;
+  if (allowedOrigins.includes(origin)) return true;
+  if (vercelPreviewOriginRegex.test(origin)) return true;
+  if (localDevOriginRegex.test(origin)) return true;
+  return false;
+}
 
 const baseCorsHeaders = {
   "Access-Control-Allow-Headers":
@@ -27,7 +42,7 @@ const baseCorsHeaders = {
 function getCorsHeaders(origin: string | null): Record<string, string> {
   const headers: Record<string, string> = { ...baseCorsHeaders };
 
-  if (origin && allowedOrigins.includes(origin)) {
+  if (origin && isOriginAllowed(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
   } else {
     headers["Access-Control-Allow-Origin"] =
@@ -149,6 +164,38 @@ Deno.serve(async (req: Request) => {
 
   const isLeadershipRoleSlug = (slug: string) =>
     slug === "management" || slug === "executive_director";
+
+  const normalizeCompanySlug = (raw: string): string => {
+    const normalized = raw.toLowerCase().trim().replace(/[\s_]+/g, "-");
+    if (normalized === "rehab-global-resources" || normalized === "rehab-global") {
+      return "rehab_global";
+    }
+    if (normalized === "davejoe-interiors" || normalized === "davejoe") {
+      return "davejoe_interiors";
+    }
+    return raw.toLowerCase().trim();
+  };
+
+  const getCompanyLookupAliases = (canonicalOrRaw: string): string[] => {
+    const canonical = normalizeCompanySlug(canonicalOrRaw);
+    if (canonical === "rehab_global") {
+      return ["rehab-global-resources", "rehab_global", "rehab-global"];
+    }
+    if (canonical === "davejoe_interiors") {
+      return ["davejoe-interiors", "davejoe_interiors", "davejoe"];
+    }
+    return [canonicalOrRaw.toLowerCase().trim()];
+  };
+
+  const selectPreferredCompanyRow = (rows: any[], canonicalSlug: string) => {
+    if (!rows || rows.length === 0) return null;
+    const preferredOrder = getCompanyLookupAliases(canonicalSlug);
+    for (const candidateSlug of preferredOrder) {
+      const found = rows.find((r) => String(r?.slug ?? "").toLowerCase().trim() === candidateSlug);
+      if (found) return found;
+    }
+    return rows[0];
+  };
 
   // Check requester's effective permissions (role_permissions + active user_permissions)
   const requesterRoleIds = (requesterRoles ?? [])
@@ -957,6 +1004,29 @@ if (
   }
 
   if (action === "assign_user_permission") {
+    const normalizedPerm = (permRow.code || permRow.name || permissionCode).toLowerCase().trim();
+    const targetSlugs = await getTargetRoleSlugs(userId);
+    const isPureClientPartner =
+      targetSlugs.includes("client_partner") &&
+      !targetSlugs.some((s) => s !== "client_partner");
+
+    if (isPureClientPartner) {
+      return response(
+        { error: "External Client/Project Partner accounts cannot be granted internal permissions." },
+        403,
+      );
+    }
+
+    if (
+      (normalizedPerm === "rehab.qc.release" || normalizedPerm === "rehab.qc.inspect") &&
+      targetSlugs.includes("rehab_machine_operator")
+    ) {
+      return response(
+        { error: "Segregation of Duties: Machine Operators cannot hold Rehab QC inspection or release authority." },
+        403,
+      );
+    }
+
     const { error: upsertErr } = await adminClient
       .from("user_permissions")
       .upsert({
@@ -1019,10 +1089,23 @@ if (
   action === "revoke_company_access"
 ) {
   const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
-  const companySlug = typeof body.company_slug === "string" ? body.company_slug.trim().toLowerCase() : "";
+  const rawCompanySlug = typeof body.company_slug === "string" ? body.company_slug.trim().toLowerCase() : "";
+  const companySlug = normalizeCompanySlug(rawCompanySlug);
+  const nextActive = action === "grant_company_access";
 
   if (!userId || !companySlug) {
     return response({ error: "Target user ID and company slug are required." }, 400);
+  }
+
+  const targetSlugs = await getTargetRoleSlugs(userId);
+  const isPureClientPartner =
+    targetSlugs.includes("client_partner") &&
+    !targetSlugs.some((s) => s !== "client_partner");
+  if (isPureClientPartner && nextActive) {
+    return response(
+      { error: "Client/Project Partner accounts are isolated to project portal access and cannot be granted general company membership." },
+      403,
+    );
   }
 
   if (!isLeadership && !isAdmin && isRehabStaffManager) {
@@ -1036,17 +1119,17 @@ if (
     return response({ error: "Admins cannot modify Management or Executive Director company access." }, 403);
   }
 
-  const { data: companyRow, error: compErr } = await adminClient
+  const aliases = getCompanyLookupAliases(companySlug);
+  const { data: companyRows, error: compErr } = await adminClient
     .from("companies")
     .select("id, slug, name")
-    .eq("slug", companySlug)
-    .maybeSingle();
+    .in("slug", aliases);
 
+  const companyRow = selectPreferredCompanyRow(companyRows ?? [], companySlug);
   if (compErr || !companyRow) {
-    return response({ error: `Company "${companySlug}" was not found.` }, 404);
+    return response({ error: `Company "${rawCompanySlug}" was not found.` }, 404);
   }
 
-  const nextActive = action === "grant_company_access";
   const nowIso = new Date().toISOString();
   const { error: accessErr } = await adminClient
     .from("user_company_access")
@@ -1384,27 +1467,8 @@ if (action === "create_client_partner") {
     return response({ error: linkErr.message || "Failed to initialize Client/Project Partner portal records." }, 400);
   }
 
-  try {
-    const { data: djComp } = await adminClient
-      .from("companies")
-      .select("id")
-      .eq("slug", "davejoe_interiors")
-      .maybeSingle();
-    if (djComp?.id && targetUserId) {
-      await adminClient
-        .from("user_company_access")
-        .upsert({
-          user_id: targetUserId,
-          company_id: djComp.id,
-          access_level: "operational",
-          is_active: status !== "suspended" && status !== "inactive",
-          granted_by: requester.id,
-        }, { onConflict: "user_id,company_id" });
-    }
-  } catch {
-    // Non-fatal if multi-company migration is not yet applied
-  }
-
+  // Client/Project Partners remain strictly isolated to client_project_access
+  // and must NEVER receive general user_company_access records.
   return response(linkRes, createdFreshAuth ? 201 : 200);
 }
 
@@ -1471,6 +1535,13 @@ if (action !== "create_user" && action !== "invite_user") {
 
   if (requestedRoleSlugs.length === 0) {
     return response({ error: "At least one role assignment is required." }, 400);
+  }
+
+  if (requestedRoleSlugs.includes("client_partner")) {
+    return response(
+      { error: "Use the Client/Project Partners workflow (create_client_partner) to provision external client portal accounts." },
+      400,
+    );
   }
 
   // Check for duplicate account in profiles
@@ -1581,20 +1652,34 @@ if (action !== "create_user" && action !== "invite_user") {
     newUserId = inviteData.user.id;
   }
 
-  // Upsert the profile
-  const { error: insertProfileError } = await adminClient
+  // Upsert the profile (gracefully retry without optional employee_code if column is pending migration)
+  const baseProfilePayload = {
+    id: newUserId,
+    email,
+    first_name: firstName,
+    last_name: lastName || null,
+    display_name: displayName,
+    phone: phone || null,
+    job_title: jobTitle || null,
+    status: requestedStatus,
+  };
+
+  let { error: insertProfileError } = await adminClient
     .from("profiles")
     .upsert({
-      id: newUserId,
-      email,
-      first_name: firstName,
-      last_name: lastName || null,
-      display_name: displayName,
-      phone: phone || null,
-      job_title: jobTitle || null,
+      ...baseProfilePayload,
       employee_code: employeeCode || null,
-      status: requestedStatus,
     }, { onConflict: "id" });
+
+  if (
+    insertProfileError &&
+    insertProfileError.message?.toLowerCase().includes("employee_code")
+  ) {
+    const retryRes = await adminClient
+      .from("profiles")
+      .upsert(baseProfilePayload, { onConflict: "id" });
+    insertProfileError = retryRes.error;
+  }
 
   if (insertProfileError) {
     await adminClient.auth.admin.deleteUser(newUserId);
@@ -1627,15 +1712,19 @@ if (action !== "create_user" && action !== "invite_user") {
 
   const assignedRoleSlugs = matchedRoles.map((r) => r.slug);
 
-  // Provision user_company_access links
+  // Provision user_company_access links using canonical + live DB slug aliases
   const rawCompanySlugs: string[] = Array.isArray(body.company_slugs)
-    ? (body.company_slugs as string[]).map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+    ? (body.company_slugs as string[])
+        .map((s) => normalizeCompanySlug(String(s)))
+        .filter(Boolean)
     : [];
 
-  let targetCompanySlugs = rawCompanySlugs;
+  let targetCompanySlugs = Array.from(new Set(rawCompanySlugs));
   if (targetCompanySlugs.length === 0) {
     const hasRehabRole = assignedRoleSlugs.some((s) => isRehabScopedRoleSlug(s));
-    const hasDavejoeRole = assignedRoleSlugs.some((s) => !isRehabScopedRoleSlug(s));
+    const hasDavejoeRole = assignedRoleSlugs.some(
+      (s) => !isRehabScopedRoleSlug(s) && s.toLowerCase() !== "client_partner",
+    );
     targetCompanySlugs = [
       ...(hasDavejoeRole ? ["davejoe_interiors"] : []),
       ...(hasRehabRole ? ["rehab_global"] : []),
@@ -1653,28 +1742,41 @@ if (action !== "create_user" && action !== "invite_user") {
   }
 
   if (targetCompanySlugs.length > 0) {
+    const lookupAliases = Array.from(
+      new Set(targetCompanySlugs.flatMap((slug) => getCompanyLookupAliases(slug))),
+    );
     const { data: companyRows, error: companyLookupError } = await adminClient
       .from("companies")
       .select("id, slug")
-      .in("slug", targetCompanySlugs);
+      .in("slug", lookupAliases);
 
     if (companyLookupError) {
       console.warn("[admin-manage-user] Company lookup notice (non-fatal):", companyLookupError.message);
     } else if (companyRows && companyRows.length > 0) {
-      const { error: companyAccessError } = await adminClient
-        .from("user_company_access")
-        .upsert(
-          companyRows.map((c: any) => ({
-            user_id: newUserId,
-            company_id: c.id,
-            is_active: true,
-            granted_by: requester.id,
-          })),
-          { onConflict: "user_id,company_id" },
-        );
+      const selectedCompanyRows = targetCompanySlugs
+        .map((canonical) => selectPreferredCompanyRow(companyRows, canonical))
+        .filter((row): row is { id: string; slug: string } => Boolean(row?.id));
 
-      if (companyAccessError) {
-        console.warn("[admin-manage-user] Company access assignment notice (non-fatal):", companyAccessError.message);
+      const uniqueById = Array.from(
+        new Map(selectedCompanyRows.map((c) => [c.id, c])).values(),
+      );
+
+      if (uniqueById.length > 0) {
+        const { error: companyAccessError } = await adminClient
+          .from("user_company_access")
+          .upsert(
+            uniqueById.map((c) => ({
+              user_id: newUserId,
+              company_id: c.id,
+              is_active: true,
+              granted_by: requester.id,
+            })),
+            { onConflict: "user_id,company_id" },
+          );
+
+        if (companyAccessError) {
+          console.warn("[admin-manage-user] Company access assignment notice (non-fatal):", companyAccessError.message);
+        }
       }
     }
   }

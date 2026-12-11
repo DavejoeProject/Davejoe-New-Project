@@ -30,7 +30,7 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS employee_code text;
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.companies (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  slug text UNIQUE NOT NULL CHECK (slug IN ('davejoe_interiors', 'rehab_global')),
+  slug text UNIQUE NOT NULL,
   name text NOT NULL,
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -42,8 +42,22 @@ ALTER TABLE public.companies
   ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 
+-- Drop any restrictive legacy slug CHECK constraint so live hyphenated slugs
+-- ('davejoe-interiors', 'rehab-global-resources') remain valid alongside canonical keys.
 DO $$
+DECLARE
+  v_con record;
 BEGIN
+  FOR v_con IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.companies'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%slug%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.companies DROP CONSTRAINT IF EXISTS %I', v_con.conname);
+  END LOOP;
+
   IF NOT EXISTS (
     SELECT 1
     FROM pg_indexes
@@ -56,13 +70,28 @@ BEGIN
   END IF;
 END $$;
 
+-- Non-destructive seed: preserve existing live companies ('davejoe-interiors', 'rehab-global-resources')
 INSERT INTO public.companies (slug, name, is_active)
-VALUES
-  ('davejoe_interiors', 'Davejoe Interiors', true),
-  ('rehab_global', 'Rehab Global Resources Ltd', true)
-ON CONFLICT (slug) DO UPDATE
-SET name = EXCLUDED.name,
-    is_active = true;
+SELECT 'davejoe_interiors', 'Davejoe Interiors', true
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.companies
+  WHERE lower(trim(COALESCE(slug, ''))) IN ('davejoe_interiors', 'davejoe-interiors', 'davejoe')
+);
+
+INSERT INTO public.companies (slug, name, is_active)
+SELECT 'rehab_global', 'Rehab Global Resources Ltd', true
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.companies
+  WHERE lower(trim(COALESCE(slug, ''))) IN ('rehab_global', 'rehab-global-resources', 'rehab-global')
+);
+
+UPDATE public.companies
+SET is_active = true
+WHERE lower(trim(COALESCE(slug, ''))) IN (
+  'davejoe_interiors', 'davejoe-interiors', 'davejoe',
+  'rehab_global', 'rehab-global-resources', 'rehab-global'
+)
+  AND is_active IS DISTINCT FROM true;
 
 CREATE TABLE IF NOT EXISTS public.user_company_access (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -104,7 +133,17 @@ BEGIN
       SET company_id = c.id
       FROM public.companies c
       WHERE uca.company_id IS NULL
-        AND lower(trim(COALESCE(uca.company_slug, ''))) = lower(c.slug)
+        AND (
+          lower(trim(COALESCE(uca.company_slug, ''))) = lower(trim(COALESCE(c.slug, '')))
+          OR (
+            lower(trim(COALESCE(uca.company_slug, ''))) IN ('davejoe_interiors', 'davejoe-interiors', 'davejoe')
+            AND lower(trim(COALESCE(c.slug, ''))) IN ('davejoe_interiors', 'davejoe-interiors', 'davejoe')
+          )
+          OR (
+            lower(trim(COALESCE(uca.company_slug, ''))) IN ('rehab_global', 'rehab-global-resources', 'rehab-global')
+            AND lower(trim(COALESCE(c.slug, ''))) IN ('rehab_global', 'rehab-global-resources', 'rehab-global')
+          )
+        )
     $sql$;
   END IF;
 
@@ -190,34 +229,79 @@ CREATE POLICY "user_company_access_mutate_leadership_only" ON public.user_compan
     )
   );
 
--- Seed company access for existing internal Davejoe staff, leadership, and Client/Project Partners
+-- Remove any accidental general company membership for pure external client_partner accounts
+DELETE FROM public.user_company_access uca
+WHERE EXISTS (
+  SELECT 1
+  FROM public.user_roles ur
+  JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = uca.user_id
+    AND lower(COALESCE(r.slug, '')) = 'client_partner'
+)
+AND NOT EXISTS (
+  SELECT 1
+  FROM public.user_roles ur
+  JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = uca.user_id
+    AND lower(COALESCE(r.slug, '')) IN (
+      'management', 'executive_director', 'admin', 'technical',
+      'supervisor', 'procurement', 'accounts', 'artisan',
+      'social_media_manager', 'rehab_inventory_cs', 'rehab_machine_operator'
+    )
+);
+
+-- Seed company access for internal Davejoe staff & leadership (excludes client_partner)
 INSERT INTO public.user_company_access (user_id, company_id, access_level, is_active)
-SELECT DISTINCT ur.user_id, c.id,
+SELECT DISTINCT ur.user_id, dj.id,
   CASE WHEN lower(r.slug) IN ('management', 'executive_director') THEN 'oversight' ELSE 'operational' END,
   true
 FROM public.user_roles ur
 JOIN public.roles r ON r.id = ur.role_id
 JOIN public.profiles p ON p.id = ur.user_id
-CROSS JOIN public.companies c
-WHERE c.slug = 'davejoe_interiors'
-  AND lower(COALESCE(r.slug, '')) IN (
-    'management', 'executive_director', 'admin', 'technical',
-    'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager', 'client_partner'
-  )
+CROSS JOIN LATERAL (
+  SELECT id
+  FROM public.companies
+  WHERE lower(trim(COALESCE(slug, ''))) IN ('davejoe-interiors', 'davejoe_interiors', 'davejoe')
+    AND is_active = true
+  ORDER BY CASE lower(trim(COALESCE(slug, '')))
+    WHEN 'davejoe-interiors' THEN 1
+    WHEN 'davejoe_interiors' THEN 2
+    ELSE 3
+  END
+  LIMIT 1
+) dj
+WHERE lower(COALESCE(r.slug, '')) IN (
+  'management', 'executive_director', 'admin', 'technical',
+  'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager'
+)
 ON CONFLICT (user_id, company_id) DO NOTHING;
 
--- Grant Rehab Global oversight access to Management & Executive Director
+-- Grant Rehab Global access to Leadership ('oversight') & Rehab operational roles ('operational')
 INSERT INTO public.user_company_access (user_id, company_id, access_level, is_active)
-SELECT DISTINCT ur.user_id, c.id, 'oversight', true
+SELECT DISTINCT ur.user_id, rh.id,
+  CASE WHEN lower(r.slug) IN ('management', 'executive_director') THEN 'oversight' ELSE 'operational' END,
+  true
 FROM public.user_roles ur
 JOIN public.roles r ON r.id = ur.role_id
 JOIN public.profiles p ON p.id = ur.user_id
-CROSS JOIN public.companies c
-WHERE c.slug = 'rehab_global'
-  AND lower(COALESCE(r.slug, '')) IN ('management', 'executive_director')
+CROSS JOIN LATERAL (
+  SELECT id
+  FROM public.companies
+  WHERE lower(trim(COALESCE(slug, ''))) IN ('rehab-global-resources', 'rehab_global', 'rehab-global')
+    AND is_active = true
+  ORDER BY CASE lower(trim(COALESCE(slug, '')))
+    WHEN 'rehab-global-resources' THEN 1
+    WHEN 'rehab_global' THEN 2
+    ELSE 3
+  END
+  LIMIT 1
+) rh
+WHERE lower(COALESCE(r.slug, '')) IN (
+  'management', 'executive_director', 'rehab_inventory_cs', 'rehab_machine_operator'
+)
 ON CONFLICT (user_id, company_id) DO NOTHING;
 
--- Helper: Strict Company Access Evaluation
+-- Helper: Strict Company Access Evaluation (resolves both canonical and live hyphenated slugs)
 CREATE OR REPLACE FUNCTION public.auth_has_company_access(
   p_company_slug text,
   p_user_id uuid DEFAULT auth.uid()
@@ -231,7 +315,9 @@ AS $$
 DECLARE
   v_auth_uid uuid := auth.uid();
   v_uid uuid;
-  v_slug text;
+  v_raw_slug text;
+  v_canonical text;
+  v_aliases text[];
   v_explicit_active boolean;
 BEGIN
   IF v_auth_uid IS NOT NULL AND p_user_id IS NOT NULL AND p_user_id IS DISTINCT FROM v_auth_uid THEN
@@ -239,10 +325,21 @@ BEGIN
   END IF;
 
   v_uid := COALESCE(v_auth_uid, p_user_id);
-  v_slug := lower(trim(COALESCE(p_company_slug, '')));
+  v_raw_slug := lower(trim(COALESCE(p_company_slug, '')));
 
-  IF v_uid IS NULL OR v_slug = '' OR NOT public.auth_is_active(v_uid) THEN
+  IF v_uid IS NULL OR v_raw_slug = '' OR NOT public.auth_is_active(v_uid) THEN
     RETURN false;
+  END IF;
+
+  IF replace(v_raw_slug, '_', '-') IN ('rehab-global', 'rehab-global-resources') THEN
+    v_canonical := 'rehab_global';
+    v_aliases := ARRAY['rehab_global', 'rehab-global-resources', 'rehab-global'];
+  ELSIF replace(v_raw_slug, '_', '-') IN ('davejoe-interiors', 'davejoe') THEN
+    v_canonical := 'davejoe_interiors';
+    v_aliases := ARRAY['davejoe_interiors', 'davejoe-interiors', 'davejoe'];
+  ELSE
+    v_canonical := v_raw_slug;
+    v_aliases := ARRAY[v_raw_slug];
   END IF;
 
   SELECT uca.is_active
@@ -250,16 +347,18 @@ BEGIN
   FROM public.user_company_access uca
   JOIN public.companies c ON c.id = uca.company_id
   WHERE uca.user_id = v_uid
-    AND lower(c.slug) = v_slug
+    AND lower(trim(COALESCE(c.slug, ''))) = ANY(v_aliases)
     AND c.is_active = true
+  ORDER BY uca.is_active DESC
   LIMIT 1;
 
   IF v_explicit_active IS NOT NULL THEN
     RETURN v_explicit_active;
   END IF;
 
-  -- Fallback strictly by company-specific operational roles if no explicit revocation row exists
-  IF v_slug = 'rehab_global' THEN
+  -- Fallback strictly by internal operational roles if no explicit membership/revocation row exists
+  -- (client_partner is never granted general company access)
+  IF v_canonical = 'rehab_global' THEN
     RETURN EXISTS (
       SELECT 1
       FROM public.user_roles ur
@@ -269,7 +368,7 @@ BEGIN
     );
   END IF;
 
-  IF v_slug = 'davejoe_interiors' THEN
+  IF v_canonical = 'davejoe_interiors' THEN
     RETURN EXISTS (
       SELECT 1
       FROM public.user_roles ur
@@ -277,7 +376,7 @@ BEGIN
       WHERE ur.user_id = v_uid
         AND lower(COALESCE(r.slug, '')) IN (
           'management', 'executive_director', 'admin', 'technical',
-          'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager', 'client_partner'
+          'supervisor', 'procurement', 'accounts', 'artisan', 'social_media_manager'
         )
     );
   END IF;
@@ -586,12 +685,14 @@ END $$;
 -- Backfill code for any existing permission rows
 UPDATE public.permissions SET code = name WHERE code IS NULL OR trim(code) = '';
 
--- Management / CEO & Executive Director receive all Rehab permissions explicitly via role_permissions
+-- Management / CEO & Executive Director receive Rehab oversight permissions EXCEPT QC inspect/release
+-- (QC release & inspection must NEVER be auto-assigned to any role; only explicit per-user authorization applies)
 INSERT INTO public.role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM public.roles r
 JOIN public.permissions p ON lower(COALESCE(p.code, p.name)) LIKE 'rehab.%'
 WHERE lower(r.slug) IN ('management', 'executive_director')
+  AND lower(COALESCE(p.code, p.name)) NOT IN ('rehab.qc.inspect', 'rehab.qc.release')
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 -- Strict Role Permission Mapping for Dashboard A: rehab_inventory_cs
@@ -651,18 +752,21 @@ JOIN public.permissions p ON lower(COALESCE(p.code, p.name)) IN (
 WHERE lower(r.slug) = 'rehab_machine_operator'
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
--- Technical Inspection & QC Officer receives Rehab QC Inspection & Release authority (SoD from production/inventory)
-INSERT INTO public.role_permissions (role_id, permission_id)
-SELECT r.id, p.id
-FROM public.roles r
-JOIN public.permissions p ON lower(COALESCE(p.code, p.name)) IN (
-  'rehab.qc.inspect',
-  'rehab.qc.release',
-  'rehab.finished_goods.view',
-  'rehab.production.view'
-)
-WHERE lower(r.slug) = 'technical'
-ON CONFLICT (role_id, permission_id) DO NOTHING;
+-- Ensure QC Inspection & Release are NEVER automatically granted via role_permissions
+-- to Management, Executive Director, Admin, Technical, or Rehab operational roles.
+DELETE FROM public.role_permissions rp
+USING public.roles r, public.permissions p
+WHERE rp.role_id = r.id
+  AND rp.permission_id = p.id
+  AND lower(COALESCE(r.slug, '')) IN (
+    'management',
+    'executive_director',
+    'admin',
+    'technical',
+    'rehab_inventory_cs',
+    'rehab_machine_operator'
+  )
+  AND lower(COALESCE(p.code, p.name)) IN ('rehab.qc.inspect', 'rehab.qc.release');
 
 -- REVOKE overbroad Rehab permissions previously granted to Davejoe Procurement, Accounts, and Admin
 -- (Procurement keeps ONLY intercompany requisition request/view; Accounts keeps NO blanket Rehab permissions unless individually granted rehab.staff.manage)

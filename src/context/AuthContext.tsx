@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { companyAccessIncludes } from '../lib/company';
 import {
   AuthService,
   UserProfile,
@@ -165,6 +166,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCompanyAccess(companyAccessRes.slugs);
       } else {
         // Fallback before multi-company migration is applied to remote DB: strict role-derived isolation
+        // (external client_partner accounts never receive general company membership)
         const derivedCompanies: string[] = [];
         const holdsDavejoeRole =
           isManagement ||
@@ -175,8 +177,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isProcurement ||
           isAccounts ||
           isArtisan ||
-          isSocialMedia ||
-          isClientPartner;
+          isSocialMedia;
         const holdsRehabRole =
           isRehabInventoryCs ||
           isRehabMachineOperator ||
@@ -417,9 +418,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasCompanyAccess = useCallback(
     (companySlug: string): boolean => {
-      const target = companySlug.trim().toLowerCase();
-      if (!target) return false;
-      return companyAccess.some((slug) => slug.trim().toLowerCase() === target);
+      return companyAccessIncludes(companyAccess, companySlug);
     },
     [companyAccess]
   );
@@ -463,11 +462,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasRole('artisan') ||
         hasRole('social_media_manager');
 
-      // Client portal routes require a non-staff client_partner session with Davejoe company access
+      // Client portal routes require an isolated non-staff client_partner session
       if (pathname.startsWith('/client-portal') || pathname.startsWith('/client')) {
         return (
-          hasCompanyAccess('davejoe_interiors') &&
           !isDavejoeInternalStaff &&
+          !hasCompanyAccess('rehab_global') &&
           (currentRoleKey === 'client_partner' || hasRole('client_partner'))
         );
       }

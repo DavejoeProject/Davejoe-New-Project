@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { companyAccessIncludes } from '../../lib/company';
 import {
   AdminService,
   AdminUserListItem,
@@ -728,7 +729,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                                 </span>
                               ))
                             )}
-                            {Array.isArray(u.company_access) && u.company_access.includes('rehab_global') && (
+                            {companyAccessIncludes(u.company_access, 'rehab_global') && (
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
                                 Rehab Global
                               </span>

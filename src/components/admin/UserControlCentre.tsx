@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { companyAccessIncludes, normalizeCompanySlug } from '../../lib/company';
 import {
   AdminService,
   AdminUserListItem,
@@ -102,11 +103,15 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
   const [isModifyingRole, setIsModifyingRole] = useState(false);
   const [roleActionError, setRoleActionError] = useState<string | null>(null);
   const [roleActionNotice, setRoleActionNotice] = useState<string | null>(null);
-  const [companyAccess, setCompanyAccess] = useState<string[]>(user.company_access || []);
+  const [companyAccess, setCompanyAccess] = useState<string[]>(
+    (user.company_access || []).map((s) => normalizeCompanySlug(s)).filter(Boolean)
+  );
   const [userPerms, setUserPerms] = useState<string[]>(user.user_permissions || []);
 
   useEffect(() => {
-    setCompanyAccess(user.company_access || []);
+    setCompanyAccess(
+      (user.company_access || []).map((s) => normalizeCompanySlug(s)).filter(Boolean)
+    );
     setUserPerms(user.user_permissions || []);
   }, [user.company_access, user.user_permissions]);
 
@@ -222,11 +227,13 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     setIsModifyingRole(true);
     setRoleActionError(null);
     setRoleActionNotice(null);
-    const currentlyActive = companyAccess.includes(companySlug);
+    const currentlyActive = companyAccessIncludes(companyAccess, companySlug);
     try {
       await AdminService.setUserCompanyAccess(user.id, companySlug, !currentlyActive);
       setCompanyAccess((prev) =>
-        !currentlyActive ? Array.from(new Set([...prev, companySlug])) : prev.filter((s) => s !== companySlug)
+        !currentlyActive
+          ? Array.from(new Set([...prev, companySlug]))
+          : prev.filter((s) => normalizeCompanySlug(s) !== companySlug)
       );
       setRoleActionNotice(
         `${!currentlyActive ? 'Granted' : 'Revoked'} ${companySlug === 'rehab_global' ? 'Rehab Global Resources' : 'Davejoe Interiors'} access.`
@@ -271,6 +278,44 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     }
   };
 
+  const handleToggleQcPermission = async (
+    permCode: 'rehab.qc.inspect' | 'rehab.qc.release'
+  ) => {
+    if (!isLeadership) {
+      setRoleActionError('Only Management / CEO and Executive Director can delegate Rehab QC authority.');
+      return;
+    }
+    if (isMachineOperatorHolder) {
+      setRoleActionError('Segregation of Duties: Machine Operators cannot hold Rehab QC inspection or release authority.');
+      return;
+    }
+    setIsModifyingRole(true);
+    setRoleActionError(null);
+    setRoleActionNotice(null);
+    const hasGrant = userPerms.includes(permCode);
+    try {
+      await AdminService.setUserPermission(
+        user.id,
+        permCode,
+        !hasGrant,
+        `Explicit per-user QC authorization (${permCode})`
+      );
+      setUserPerms((prev) =>
+        !hasGrant ? Array.from(new Set([...prev, permCode])) : prev.filter((p) => p !== permCode)
+      );
+      setRoleActionNotice(
+        !hasGrant
+          ? `Granted explicit QC permission (${permCode}).`
+          : `Revoked explicit QC permission (${permCode}).`
+      );
+      onUserUpdated();
+    } catch (err: any) {
+      setRoleActionError(err?.message || 'Failed to update QC permission.');
+    } finally {
+      setIsModifyingRole(false);
+    }
+  };
+
   // Available roles not yet assigned to user
   const assignedRoleIds = new Set(user.roles.map((r) => r.id));
   const availableRolesToAssign = allRoles.filter((r) => {
@@ -280,6 +325,12 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
     return true;
   });
   const isAccountsHolder = user.roles.some((r) => (r.slug || '').toLowerCase() === 'accounts');
+  const isMachineOperatorHolder = user.roles.some(
+    (r) => (r.slug || '').toLowerCase() === 'rehab_machine_operator'
+  );
+  const isPureClientPartner =
+    user.roles.some((r) => (r.slug || '').toLowerCase() === 'client_partner') &&
+    !user.roles.some((r) => (r.slug || '').toLowerCase() !== 'client_partner');
 
   return (
     <div
@@ -585,46 +636,52 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                 <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                   Business Entity Isolation Access
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  {(['davejoe_interiors', 'rehab_global'] as const)
-                    .filter((slug) => scope !== 'rehab' || slug === 'rehab_global')
-                    .map((companySlug) => {
-                      const active = companyAccess.includes(companySlug);
-                      const label =
-                        companySlug === 'rehab_global'
-                          ? 'Rehab Global Resources Ltd'
-                          : 'Davejoe Interiors Ltd';
-                      return (
-                        <div
-                          key={companySlug}
-                          className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
-                            active
-                              ? 'bg-emerald-50/60 border-emerald-200'
-                              : 'bg-slate-50 border-slate-200'
-                          }`}
-                        >
-                          <div>
-                            <p className="font-bold text-slate-900">{label}</p>
-                            <p className="text-[10px] font-mono text-slate-500">{companySlug}</p>
+                {isPureClientPartner ? (
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600">
+                    External Client/Project Partner accounts are strictly scoped to assigned projects via <span className="font-mono">client_project_access</span> and never receive general company access.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {(['davejoe_interiors', 'rehab_global'] as const)
+                      .filter((slug) => scope !== 'rehab' || slug === 'rehab_global')
+                      .map((companySlug) => {
+                        const active = companyAccessIncludes(companyAccess, companySlug);
+                        const label =
+                          companySlug === 'rehab_global'
+                            ? 'Rehab Global Resources Ltd'
+                            : 'Davejoe Interiors Ltd';
+                        return (
+                          <div
+                            key={companySlug}
+                            className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                              active
+                                ? 'bg-emerald-50/60 border-emerald-200'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div>
+                              <p className="font-bold text-slate-900">{label}</p>
+                              <p className="text-[10px] font-mono text-slate-500">{companySlug}</p>
+                            </div>
+                            {canAssignRoles && (
+                              <button
+                                type="button"
+                                disabled={isModifyingRole}
+                                onClick={() => handleToggleCompanyAccess(companySlug)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                                  active
+                                    ? 'bg-white border border-red-200 text-red-600 hover:bg-red-50'
+                                    : 'bg-[#18b892] hover:bg-[#139c7b] text-white'
+                                }`}
+                              >
+                                {active ? 'Revoke' : 'Grant'}
+                              </button>
+                            )}
                           </div>
-                          {canAssignRoles && (
-                            <button
-                              type="button"
-                              disabled={isModifyingRole}
-                              onClick={() => handleToggleCompanyAccess(companySlug)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
-                                active
-                                  ? 'bg-white border border-red-200 text-red-600 hover:bg-red-50'
-                                  : 'bg-[#18b892] hover:bg-[#139c7b] text-white'
-                              }`}
-                            >
-                              {active ? 'Revoke' : 'Grant'}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
 
               {/* Leadership-delegated Rehab Staff Governance permission for Accounts users */}
@@ -655,6 +712,67 @@ export const UserControlCentre: React.FC<UserControlCentreProps> = ({
                       {userPerms.includes('rehab.staff.manage') ? 'Revoke Grant' : 'Grant Access'}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {/* Leadership-delegated Explicit Rehab QC Inspection & Release Authority */}
+              {isLeadership && !isPureClientPartner && (
+                <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                  <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Explicit Rehab QC Authorization (Per-User Only)
+                  </h3>
+                  {isMachineOperatorHolder ? (
+                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                      Segregation of Duties: Machine Operators (`rehab_machine_operator`) cannot be granted Rehab QC Inspection or Batch Release permissions.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      {(
+                        [
+                          {
+                            code: 'rehab.qc.inspect' as const,
+                            title: 'QC Batch Inspection',
+                            desc: 'Start inspection & record laboratory test findings.',
+                          },
+                          {
+                            code: 'rehab.qc.release' as const,
+                            title: 'QC Batch Release',
+                            desc: 'Authorize final QC pass/reject/rework split decisions.',
+                          },
+                        ]
+                      ).map((qcPerm) => {
+                        const granted = userPerms.includes(qcPerm.code);
+                        return (
+                          <div
+                            key={qcPerm.code}
+                            className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                              granted
+                                ? 'bg-teal-50/60 border-teal-200'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900">{qcPerm.title}</p>
+                              <p className="text-[10px] font-mono text-slate-500">{qcPerm.code}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5">{qcPerm.desc}</p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isModifyingRole}
+                              onClick={() => handleToggleQcPermission(qcPerm.code)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                                granted
+                                  ? 'bg-white border border-red-200 text-red-600 hover:bg-red-50'
+                                  : 'bg-[#18b892] hover:bg-[#139c7b] text-white'
+                              }`}
+                            >
+                              {granted ? 'Revoke' : 'Grant'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

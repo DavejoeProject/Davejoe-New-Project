@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { normalizeCompanySlug } from '../lib/company';
 import { ensureValidSession } from '../lib/authSession';
 import { AuditLogger } from '../lib/audit';
 import { UserProfile } from './authService';
@@ -473,7 +474,8 @@ export class AdminService {
 
         for (const row of (compRows || []) as any[]) {
           const comp = Array.isArray(row.companies) ? row.companies[0] : row.companies;
-          const slug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+          const rawSlug = typeof comp?.slug === 'string' ? comp.slug.trim().toLowerCase() : '';
+          const slug = normalizeCompanySlug(rawSlug);
           if (!slug) continue;
           if (!companyMap[row.user_id]) companyMap[row.user_id] = [];
           if (!companyMap[row.user_id].includes(slug)) companyMap[row.user_id].push(slug);

@@ -98,7 +98,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
         ? ['rehab_global']
         : Array.from(
             new Set([
-              ...(selectedRoleSlugs.some((s) => !REHAB_ROLE_SLUGS.has(s)) ? ['davejoe_interiors'] : []),
+              ...(selectedRoleSlugs.some((s) => !REHAB_ROLE_SLUGS.has(s) && s !== 'client_partner') ? ['davejoe_interiors'] : []),
               ...(selectedRoleSlugs.some((s) => REHAB_ROLE_SLUGS.has(s)) ? ['rehab_global'] : []),
             ])
           );
@@ -134,7 +134,11 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
 
   const handleCopyCredentials = () => {
     if (!createdResult) return;
-    const text = `Davejoe Management Tool Account\nEmail: ${createdResult.email}\nTemporary Password: ${createdResult.password}\nAssigned Roles: ${createdResult.roles.join(', ')}\nSign in URL: https://davejoe.app/login`;
+    const loginUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/login`
+        : '/login';
+    const text = `Davejoe Management Tool Account\nEmail: ${createdResult.email}\nTemporary Password: ${createdResult.password}\nAssigned Roles: ${createdResult.roles.join(', ')}\nSign in URL: ${loginUrl}`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);

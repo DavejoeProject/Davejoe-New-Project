@@ -241,7 +241,22 @@ async function main() {
   assert.ok(mig2.includes('rehab_intercompany_update'), 'Missing UPDATE RLS policy on rehab_intercompany_requisitions');
   assert.ok(mig1.includes('employee_code text'), 'Migration 1 must ensure profiles.employee_code column exists');
   assert.ok(mig1.includes('expires_at timestamptz') && mig1.includes('updated_at timestamptz'), 'Migration 1 must align user_permissions columns with auth/admin services');
-  assert.ok(mig1.includes("'client_partner'"), 'Migration 1 must preserve davejoe_interiors company access for client_partner');
+  assert.ok(
+    mig1.includes("DELETE FROM public.user_company_access uca") &&
+      mig1.includes("lower(COALESCE(r.slug, '')) = 'client_partner'"),
+    'Migration 1 must exclude pure client_partner accounts from general user_company_access'
+  );
+  assert.ok(
+    !mig1.includes("INSERT INTO public.role_permissions") ||
+      mig1.includes("NOT IN ('rehab.qc.inspect', 'rehab.qc.release')"),
+    'Migration 1 must not auto-grant rehab.qc.inspect or rehab.qc.release via role_permissions'
+  );
+  assert.ok(
+    edgeFnSrc.includes('rehab-global-resources') &&
+      edgeFnSrc.includes('davejoe-interiors') &&
+      edgeFnSrc.includes('vercelPreviewOriginRegex'),
+    'Edge Function must resolve live hyphenated company slugs and support Vercel preview CORS'
+  );
   assert.ok(edgeFnSrc.includes('.select("role_id, roles(id, slug)")'), 'Edge Function must select role_id so requesterRoleIds is populated');
   assert.ok(!edgeFnSrc.includes('headers["Access-Control-Allow-Origin"] = "*";'), 'Edge Function must not fall back to wildcard CORS');
   for (const bucket of ['rehab-qc-evidence', 'rehab-waybills', 'rehab-cs-attachments', 'rehab-machine-logs']) {
@@ -263,9 +278,10 @@ async function main() {
   console.log('[PASS] 7. Rehab SQL migrations pass transactional, RLS, ledger immutability, SoD, bucket & RPC checks.');
 
   // -------------------------------------------------------------------------
-  // 8. Phase 4 Migration 3 Invariants (QC Scoping, Discount Permission, Enquiries & Quotations)
+  // 8. Phase 4 Migration 3 & Reconciliation Invariants (QC Scoping, Discount Permission, Enquiries & Quotations)
   // -------------------------------------------------------------------------
   const mig3 = read('supabase/migrations/20261210000003_rehab_qc_enquiry_quotation_enhancements.sql');
+  const migRec = read('supabase/migrations/20261211000001_reconcile_rehab_companies_qc_and_client_isolation.sql');
   const mig3Executable = mig3
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n')
@@ -278,8 +294,16 @@ async function main() {
   assert.ok(mig3Executable.includes('SET search_path = public, pg_temp'), 'Migration 3 SECURITY DEFINER functions must pin search_path');
   assert.ok(mig3.includes("'rehab.quotations.discount'"), 'Migration 3 must define rehab.quotations.discount permission');
   assert.ok(
-    mig3.includes('DELETE FROM public.role_permissions rp') && mig3.includes("lower(r.slug) = 'technical'"),
-    'Migration 3 must remove blanket Rehab QC/production grants from technical role_permissions'
+    mig3.includes('DELETE FROM public.role_permissions rp') &&
+      mig3.includes("lower(r.slug) = 'technical'") &&
+      mig3.includes("NOT IN ('rehab.qc.inspect', 'rehab.qc.release')"),
+    'Migration 3 must remove blanket Rehab QC/production grants from all roles including technical & management'
+  );
+  assert.ok(
+    migRec.includes('davejoe-interiors') &&
+      migRec.includes('rehab-global-resources') &&
+      migRec.includes("NOTIFY pgrst, 'reload schema'"),
+    'Reconciliation migration must map live hyphenated company slugs and reload schema cache'
   );
   assert.ok(mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_start_qc_inspection'), 'Missing rehab_start_qc_inspection RPC');
   assert.ok(mig3.includes('CREATE OR REPLACE FUNCTION public.rehab_qc_release_batch'), 'Missing updated rehab_qc_release_batch RPC');

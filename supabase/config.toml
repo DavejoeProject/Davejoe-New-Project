@@ -1,0 +1,6 @@
+# Supabase CLI configuration for Davejoe Management Tool & Rehab Global Resources Ltd
+# Ensures browser ES256/user JWTs reach the Edge Function handler with full CORS headers,
+# while admin-manage-user performs authoritative auth.getUser(token) + RBAC inside Deno.
+
+[functions.admin-manage-user]
+verify_jwt = false

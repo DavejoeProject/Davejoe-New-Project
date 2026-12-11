@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { normalizeCompanySlug } from '../lib/company';
 import { AuthService, ROLE_CONFIGS, StandardRoleKey, normalizeRoleKey } from './authService';
 
 export type ChatConversationType = 'direct' | 'project';
@@ -309,8 +310,9 @@ export function formatRoleLabel(roleSlug?: string | null, roleName?: string | nu
 }
 
 export function normalizeCompanyLabel(slug?: string | null): string {
-  if (slug === 'rehab_global') return 'Rehab Global';
-  if (slug === 'cross_company') return 'Cross-Company';
+  const canonical = normalizeCompanySlug(slug);
+  if (canonical === 'rehab_global') return 'Rehab Global';
+  if (canonical === 'cross_company') return 'Cross-Company';
   return 'Davejoe Interiors';
 }
 
@@ -408,7 +410,7 @@ export function deriveEffectiveCompanyAccess(
   }
 
   const normalized = companyAccess
-    .map((s) => String(s || '').toLowerCase().trim())
+    .map((s) => normalizeCompanySlug(s))
     .filter((s) => s === 'davejoe_interiors' || s === 'rehab_global');
 
   if (normalized.length > 0) {
@@ -418,7 +420,7 @@ export function deriveEffectiveCompanyAccess(
   if (currentRoleKey === 'rehab_inventory_cs' || currentRoleKey === 'rehab_machine_operator') {
     return ['rehab_global'];
   }
-  if (currentRoleKey) {
+  if (currentRoleKey && currentRoleKey !== 'client_partner') {
     return ['davejoe_interiors'];
   }
   return [];

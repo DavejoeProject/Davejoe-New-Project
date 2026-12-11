@@ -61,27 +61,43 @@ BEGIN
   END IF;
 END $$;
 
--- Ensure Management & Executive Director retain all rehab.* permissions (including discount)
+-- Ensure Management & Executive Director retain Rehab oversight permissions EXCEPT QC inspect/release
+-- (QC release/inspection is granted ONLY per explicit user authorization via user_permissions)
 INSERT INTO public.role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM public.roles r
 JOIN public.permissions p ON lower(COALESCE(p.code, p.name)) LIKE 'rehab.%'
 WHERE lower(r.slug) IN ('management', 'executive_director')
+  AND lower(COALESCE(p.code, p.name)) NOT IN ('rehab.qc.inspect', 'rehab.qc.release')
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
--- Do NOT grant Rehab QC or Rehab production permissions automatically to every Technical user.
--- Designated Technical QC Officers receive 'rehab_global' via user_company_access plus
+-- Do NOT grant Rehab QC or Rehab production permissions automatically to any role.
+-- Designated QC Officers receive 'rehab_global' via user_company_access plus
 -- explicit per-user permissions ('rehab.qc.inspect', 'rehab.qc.release') via user_permissions.
 DELETE FROM public.role_permissions rp
 USING public.roles r, public.permissions p
 WHERE rp.role_id = r.id
   AND rp.permission_id = p.id
-  AND lower(r.slug) = 'technical'
-  AND lower(COALESCE(p.code, p.name)) IN (
-    'rehab.qc.inspect',
-    'rehab.qc.release',
-    'rehab.finished_goods.view',
-    'rehab.production.view'
+  AND (
+    (
+      lower(r.slug) = 'technical'
+      AND lower(COALESCE(p.code, p.name)) IN (
+        'rehab.qc.inspect',
+        'rehab.qc.release',
+        'rehab.finished_goods.view',
+        'rehab.production.view'
+      )
+    )
+    OR (
+      lower(r.slug) IN (
+        'management',
+        'executive_director',
+        'admin',
+        'rehab_inventory_cs',
+        'rehab_machine_operator'
+      )
+      AND lower(COALESCE(p.code, p.name)) IN ('rehab.qc.inspect', 'rehab.qc.release')
+    )
   );
 
 -- ------------------------------------------------------------------------------
