@@ -71,7 +71,11 @@ JOIN public.permissions p
   ON lower(COALESCE(p.code, p.name)) = 'chat.archive.view'
   OR (lower(COALESCE(p.module, '')) = 'communication' AND lower(COALESCE(p.action, '')) = 'view')
 WHERE lower(r.slug) IN ('management', 'executive_director')
-ON CONFLICT (role_id, permission_id) DO NOTHING;
+  AND NOT EXISTS (
+    SELECT 1 FROM public.role_permissions rp
+    WHERE rp.role_id = r.id AND rp.permission_id = p.id
+  )
+ON CONFLICT DO NOTHING;
 
 -- ------------------------------------------------------------------------------
 -- 2. CORE CHAT TABLES
@@ -79,7 +83,7 @@ ON CONFLICT (role_id, permission_id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.chat_conversations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_type text NOT NULL CHECK (conversation_type IN ('direct', 'project')),
-  company_id uuid REFERENCES public.companies(id) ON DELETE SET NULL,
+  company_id uuid,
   company_slug text NOT NULL DEFAULT 'davejoe_interiors'
     CHECK (company_slug IN ('davejoe_interiors', 'rehab_global', 'cross_company')),
   project_id uuid REFERENCES public.projects(id) ON DELETE CASCADE,
@@ -99,6 +103,21 @@ CREATE TABLE IF NOT EXISTS public.chat_conversations (
     OR (conversation_type = 'direct' AND project_id IS NULL)
   )
 );
+
+DO $$
+BEGIN
+  IF to_regclass('public.companies') IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_constraint
+       WHERE conname = 'fk_chat_conversations_company'
+         AND conrelid = 'public.chat_conversations'::regclass
+     )
+  THEN
+    ALTER TABLE public.chat_conversations
+      ADD CONSTRAINT fk_chat_conversations_company
+      FOREIGN KEY (company_id) REFERENCES public.companies(id) ON DELETE SET NULL;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.chat_participants (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -252,6 +271,190 @@ AS $$
   );
 $$;
 
+DO $$
+BEGIN
+  IF to_regclass('public.user_company_access') IS NOT NULL THEN
+    ALTER TABLE public.user_company_access ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+  END IF;
+  IF to_regclass('public.companies') IS NOT NULL THEN
+    ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.chat_get_user_company_slugs(
+  p_user_id uuid
+)
+RETURNS text[]
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_slugs text[];
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN ARRAY[]::text[];
+  END IF;
+
+  IF to_regclass('public.user_company_access') IS NOT NULL THEN
+    IF to_regclass('public.companies') IS NOT NULL THEN
+      EXECUTE $q$
+        SELECT COALESCE(array_agg(DISTINCT resolved_slug ORDER BY resolved_slug), ARRAY[]::text[])
+        FROM (
+          SELECT lower(COALESCE(
+            NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
+            NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
+            ''
+          )) AS resolved_slug
+          FROM public.user_company_access uca
+          LEFT JOIN public.companies c
+            ON c.id::text = NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_id', '')), '')
+          WHERE uca.user_id = $1
+            AND COALESCE(
+              (to_jsonb(uca)->>'is_active')::boolean,
+              lower(COALESCE(to_jsonb(uca)->>'status', 'active')) = 'active'
+            ) = true
+            AND NULLIF(trim(COALESCE(to_jsonb(uca)->>'revoked_at', '')), '') IS NULL
+            AND COALESCE((to_jsonb(c)->>'is_active')::boolean, true) = true
+        ) t
+        WHERE resolved_slug <> ''
+      $q$
+      INTO v_slugs
+      USING p_user_id;
+    ELSE
+      EXECUTE $q$
+        SELECT COALESCE(array_agg(DISTINCT resolved_slug ORDER BY resolved_slug), ARRAY[]::text[])
+        FROM (
+          SELECT lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))) AS resolved_slug
+          FROM public.user_company_access uca
+          WHERE uca.user_id = $1
+            AND COALESCE(
+              (to_jsonb(uca)->>'is_active')::boolean,
+              lower(COALESCE(to_jsonb(uca)->>'status', 'active')) = 'active'
+            ) = true
+            AND NULLIF(trim(COALESCE(to_jsonb(uca)->>'revoked_at', '')), '') IS NULL
+        ) t
+        WHERE resolved_slug <> ''
+      $q$
+      INTO v_slugs
+      USING p_user_id;
+    END IF;
+
+    IF v_slugs IS NOT NULL AND array_length(v_slugs, 1) IS NOT NULL THEN
+      RETURN v_slugs;
+    END IF;
+  END IF;
+
+  -- Fallback strictly derived from canonical user_roles when user_company_access has no rows yet
+  SELECT COALESCE(
+    array_agg(DISTINCT slug_item ORDER BY slug_item),
+    ARRAY[]::text[]
+  )
+  INTO v_slugs
+  FROM (
+    SELECT
+      CASE
+        WHEN lower(COALESCE(r.slug, '')) IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN 'rehab_global'
+        WHEN lower(COALESCE(r.slug, '')) IN ('management', 'executive_director') THEN unnest(ARRAY['davejoe_interiors', 'rehab_global'])
+        ELSE 'davejoe_interiors'
+      END AS slug_item
+    FROM public.user_roles ur
+    JOIN public.roles r ON r.id = ur.role_id
+    WHERE ur.user_id = p_user_id
+  ) sub;
+
+  RETURN COALESCE(v_slugs, ARRAY[]::text[]);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.chat_get_user_company_slugs(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.chat_get_user_company_slugs(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.chat_user_has_company_access(
+  p_company_slug text,
+  p_user_id uuid DEFAULT auth.uid()
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_slug text := lower(trim(COALESCE(p_company_slug, '')));
+  v_explicit_active boolean;
+BEGIN
+  IF p_user_id IS NULL OR v_slug = '' OR NOT public.auth_is_active(p_user_id) THEN
+    RETURN false;
+  END IF;
+
+  IF p_user_id = auth.uid() AND to_regprocedure('public.auth_has_company_access(text, uuid)') IS NOT NULL THEN
+    BEGIN
+      IF v_slug = 'rehab_global' THEN
+        RETURN public.auth_has_company_access('rehab_global', p_user_id);
+      ELSIF v_slug = 'davejoe_interiors' THEN
+        RETURN public.auth_has_company_access('davejoe_interiors', p_user_id);
+      END IF;
+    EXCEPTION WHEN undefined_column OR undefined_table THEN
+      NULL;
+    END;
+  END IF;
+
+  IF to_regclass('public.user_company_access') IS NOT NULL THEN
+    IF to_regclass('public.companies') IS NOT NULL THEN
+      EXECUTE $q$
+        SELECT (
+          COALESCE(
+            (to_jsonb(uca)->>'is_active')::boolean,
+            lower(COALESCE(to_jsonb(uca)->>'status', 'active')) = 'active'
+          )
+          AND NULLIF(trim(COALESCE(to_jsonb(uca)->>'revoked_at', '')), '') IS NULL
+          AND COALESCE((to_jsonb(c)->>'is_active')::boolean, true)
+        )
+        FROM public.user_company_access uca
+        LEFT JOIN public.companies c
+          ON c.id::text = NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_id', '')), '')
+        WHERE uca.user_id = $1
+          AND lower(COALESCE(
+            NULLIF(trim(COALESCE(to_jsonb(uca)->>'company_slug', '')), ''),
+            NULLIF(trim(COALESCE(to_jsonb(c)->>'slug', '')), ''),
+            ''
+          )) = $2
+        LIMIT 1
+      $q$
+      INTO v_explicit_active
+      USING p_user_id, v_slug;
+    ELSE
+      EXECUTE $q$
+        SELECT (
+          COALESCE(
+            (to_jsonb(uca)->>'is_active')::boolean,
+            lower(COALESCE(to_jsonb(uca)->>'status', 'active')) = 'active'
+          )
+          AND NULLIF(trim(COALESCE(to_jsonb(uca)->>'revoked_at', '')), '') IS NULL
+        )
+        FROM public.user_company_access uca
+        WHERE uca.user_id = $1
+          AND lower(trim(COALESCE(to_jsonb(uca)->>'company_slug', ''))) = $2
+        LIMIT 1
+      $q$
+      INTO v_explicit_active
+      USING p_user_id, v_slug;
+    END IF;
+
+    IF v_explicit_active IS NOT NULL THEN
+      RETURN v_explicit_active;
+    END IF;
+  END IF;
+
+  RETURN v_slug = ANY(public.chat_get_user_company_slugs(p_user_id));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.chat_user_has_company_access(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.chat_user_has_company_access(text, uuid) TO authenticated;
+
 -- ------------------------------------------------------------------------------
 -- 4. STRICT ROW-LEVEL SECURITY POLICIES
 -- ------------------------------------------------------------------------------
@@ -353,6 +556,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+#variable_conflict use_column
 DECLARE
   v_uid uuid := auth.uid();
   v_is_client boolean := false;
@@ -376,25 +580,15 @@ BEGIN
     RETURN;
   END IF;
 
-  v_has_davejoe := public.auth_has_company_access('davejoe_interiors', v_uid);
-  v_has_rehab := public.auth_has_company_access('rehab_global', v_uid);
+  v_has_davejoe := public.chat_user_has_company_access('davejoe_interiors', v_uid);
+  v_has_rehab := public.chat_user_has_company_access('rehab_global', v_uid);
 
   IF NOT v_has_davejoe AND NOT v_has_rehab THEN
     RETURN;
   END IF;
 
   RETURN QUERY
-  WITH target_companies AS (
-    SELECT
-      uca.user_id,
-      array_agg(DISTINCT lower(c.slug) ORDER BY lower(c.slug)) AS slugs
-    FROM public.user_company_access uca
-    JOIN public.companies c ON c.id = uca.company_id
-    WHERE uca.is_active = true
-      AND c.is_active = true
-    GROUP BY uca.user_id
-  ),
-  ranked_roles AS (
+  WITH ranked_roles AS (
     SELECT DISTINCT ON (ur.user_id)
       ur.user_id,
       lower(COALESCE(r.slug, '')) AS role_slug,
@@ -412,60 +606,54 @@ BEGIN
         WHEN 'rehab_machine_operator' THEN 5
         ELSE 10
       END
+  ),
+  staff_with_companies AS (
+    SELECT
+      p.id AS user_id,
+      public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email) AS full_name,
+      p.avatar_url,
+      p.job_title,
+      rr.role_slug,
+      rr.role_name,
+      public.chat_get_user_company_slugs(p.id) AS resolved_slugs
+    FROM public.profiles p
+    JOIN ranked_roles rr ON rr.user_id = p.id
+    WHERE p.id <> v_uid
+      AND lower(p.status::text) = 'active'
+  ),
+  filtered_staff AS (
+    SELECT
+      sc.user_id,
+      sc.full_name,
+      sc.avatar_url,
+      sc.job_title,
+      sc.role_slug,
+      sc.role_name,
+      sc.resolved_slugs AS company_slugs,
+      CASE
+        WHEN 'rehab_global' = ANY(sc.resolved_slugs)
+         AND 'davejoe_interiors' = ANY(sc.resolved_slugs) THEN 'Davejoe & Rehab'
+        WHEN 'rehab_global' = ANY(sc.resolved_slugs)
+          OR sc.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN 'Rehab Global'
+        ELSE 'Davejoe Interiors'
+      END AS primary_company
+    FROM staff_with_companies sc
+    WHERE (
+      (v_has_davejoe AND 'davejoe_interiors' = ANY(sc.resolved_slugs))
+      OR (v_has_rehab AND 'rehab_global' = ANY(sc.resolved_slugs))
+    )
   )
   SELECT
-    p.id AS user_id,
-    public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email) AS full_name,
-    p.avatar_url,
-    p.job_title,
-    rr.role_slug,
-    rr.role_name,
-    COALESCE(
-      tc.slugs,
-      CASE
-        WHEN rr.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN ARRAY['rehab_global']::text[]
-        ELSE ARRAY['davejoe_interiors']::text[]
-      END
-    ) AS company_slugs,
-    CASE
-      WHEN 'rehab_global' = ANY(COALESCE(tc.slugs, ARRAY[]::text[]))
-       AND 'davejoe_interiors' = ANY(COALESCE(tc.slugs, ARRAY[]::text[])) THEN 'Davejoe & Rehab'
-      WHEN 'rehab_global' = ANY(COALESCE(tc.slugs, ARRAY[]::text[]))
-        OR rr.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN 'Rehab Global'
-      ELSE 'Davejoe Interiors'
-    END AS primary_company
-  FROM public.profiles p
-  JOIN ranked_roles rr ON rr.user_id = p.id
-  LEFT JOIN target_companies tc ON tc.user_id = p.id
-  WHERE p.id <> v_uid
-    AND lower(p.status::text) = 'active'
-    AND (
-      (
-        v_has_davejoe
-        AND 'davejoe_interiors' = ANY(
-          COALESCE(
-            tc.slugs,
-            CASE
-              WHEN rr.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN ARRAY['rehab_global']::text[]
-              ELSE ARRAY['davejoe_interiors']::text[]
-            END
-          )
-        )
-      )
-      OR (
-        v_has_rehab
-        AND 'rehab_global' = ANY(
-          COALESCE(
-            tc.slugs,
-            CASE
-              WHEN rr.role_slug IN ('rehab_inventory_cs', 'rehab_machine_operator') THEN ARRAY['rehab_global']::text[]
-              ELSE ARRAY['davejoe_interiors']::text[]
-            END
-          )
-        )
-      )
-    )
-  ORDER BY full_name ASC;
+    fs.user_id,
+    fs.full_name,
+    fs.avatar_url,
+    fs.job_title,
+    fs.role_slug,
+    fs.role_name,
+    fs.company_slugs,
+    fs.primary_company
+  FROM filtered_staff fs
+  ORDER BY fs.full_name ASC;
 END;
 $$;
 
@@ -494,6 +682,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+#variable_conflict use_column
 DECLARE
   v_uid uuid := auth.uid();
 BEGIN
@@ -536,11 +725,15 @@ BEGIN
     SELECT
       mp.project_id,
       wm.profile_id AS user_id,
-      COALESCE(NULLIF(trim(pwa.role_on_project), ''), NULLIF(trim(wm.trade), ''), 'Project Team') AS project_role
+      COALESCE(
+        NULLIF(trim(COALESCE(to_jsonb(pwa)->>'role_on_project', '')), ''),
+        NULLIF(trim(COALESCE(to_jsonb(wm)->>'trade', '')), ''),
+        'Project Team'
+      ) AS project_role
     FROM my_projects mp
     JOIN public.project_workforce_assignments pwa ON pwa.project_id = mp.project_id
     JOIN public.workforce_members wm ON wm.id = pwa.workforce_member_id
-    WHERE COALESCE(pwa.is_active, true) = true
+    WHERE COALESCE((to_jsonb(pwa)->>'is_active')::boolean, true) = true
       AND wm.profile_id IS NOT NULL
   ),
   compulsory_leadership AS (
@@ -614,36 +807,52 @@ BEGIN
         WHEN 'procurement' THEN 6
         ELSE 10
       END
+  ),
+  final_contacts AS (
+    SELECT
+      d.project_id,
+      d.project_code,
+      d.project_name,
+      d.client_id,
+      d.user_id,
+      public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email) AS full_name,
+      p.avatar_url,
+      sr.role_slug,
+      sr.role_name,
+      d.project_role,
+      (d.is_compulsory_leadership OR sr.role_slug IN ('management', 'executive_director', 'admin')) AS is_compulsory_leadership,
+      CASE sr.role_slug
+        WHEN 'management' THEN 1
+        WHEN 'executive_director' THEN 2
+        WHEN 'admin' THEN 3
+        WHEN 'supervisor' THEN 4
+        WHEN 'technical' THEN 5
+        WHEN 'procurement' THEN 6
+        ELSE 10
+      END AS role_sort_order
+    FROM deduped d
+    JOIN public.profiles p ON p.id = d.user_id
+    JOIN staff_roles sr ON sr.user_id = d.user_id
+    WHERE lower(p.status::text) = 'active'
   )
   SELECT
-    d.project_id,
-    d.project_code,
-    d.project_name,
-    d.client_id,
-    d.user_id,
-    public.chat_resolve_display_name(p.first_name, p.last_name, p.display_name, p.email) AS full_name,
-    p.avatar_url,
-    sr.role_slug,
-    sr.role_name,
-    d.project_role,
-    (d.is_compulsory_leadership OR sr.role_slug IN ('management', 'executive_director', 'admin')) AS is_compulsory_leadership
-  FROM deduped d
-  JOIN public.profiles p ON p.id = d.user_id
-  JOIN staff_roles sr ON sr.user_id = d.user_id
-  WHERE lower(p.status::text) = 'active'
+    fc.project_id,
+    fc.project_code,
+    fc.project_name,
+    fc.client_id,
+    fc.user_id,
+    fc.full_name,
+    fc.avatar_url,
+    fc.role_slug,
+    fc.role_name,
+    fc.project_role,
+    fc.is_compulsory_leadership
+  FROM final_contacts fc
   ORDER BY
-    d.project_name ASC,
-    (d.is_compulsory_leadership OR sr.role_slug IN ('management', 'executive_director', 'admin')) DESC,
-    CASE sr.role_slug
-      WHEN 'management' THEN 1
-      WHEN 'executive_director' THEN 2
-      WHEN 'admin' THEN 3
-      WHEN 'supervisor' THEN 4
-      WHEN 'technical' THEN 5
-      WHEN 'procurement' THEN 6
-      ELSE 10
-    END,
-    full_name ASC;
+    fc.project_name ASC,
+    fc.is_compulsory_leadership DESC,
+    fc.role_sort_order ASC,
+    fc.full_name ASC;
 END;
 $$;
 
@@ -712,34 +921,23 @@ BEGIN
   END IF;
 
   -- Verify shared authorized company scope
-  IF public.auth_has_company_access('davejoe_interiors', v_uid)
-     AND EXISTS (
-       SELECT 1 FROM public.user_company_access uca
-       JOIN public.companies c ON c.id = uca.company_id
-       WHERE uca.user_id = p_recipient_user_id AND uca.is_active = true AND lower(c.slug) = 'davejoe_interiors'
-     )
+  IF public.chat_user_has_company_access('davejoe_interiors', v_uid)
+     AND public.chat_user_has_company_access('davejoe_interiors', p_recipient_user_id)
   THEN
     v_shared_company := 'davejoe_interiors';
-  ELSIF public.auth_has_company_access('rehab_global', v_uid)
-     AND EXISTS (
-       SELECT 1 FROM public.user_company_access uca
-       JOIN public.companies c ON c.id = uca.company_id
-       WHERE uca.user_id = p_recipient_user_id AND uca.is_active = true AND lower(c.slug) = 'rehab_global'
-     )
-  THEN
-    v_shared_company := 'rehab_global';
-  ELSIF public.auth_has_company_access('rehab_global', v_uid)
-     AND EXISTS (
-       SELECT 1 FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
-       WHERE ur.user_id = p_recipient_user_id AND lower(r.slug) IN ('rehab_inventory_cs', 'rehab_machine_operator')
-     )
+  ELSIF public.chat_user_has_company_access('rehab_global', v_uid)
+     AND public.chat_user_has_company_access('rehab_global', p_recipient_user_id)
   THEN
     v_shared_company := 'rehab_global';
   ELSE
     RAISE EXCEPTION 'Cross-company direct messaging is not authorized for this recipient.' USING ERRCODE = '42501';
   END IF;
 
-  SELECT id INTO v_company_id FROM public.companies WHERE lower(slug) = v_shared_company LIMIT 1;
+  IF to_regclass('public.companies') IS NOT NULL THEN
+    EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
+    INTO v_company_id
+    USING v_shared_company;
+  END IF;
 
   v_pair_key := least(v_uid::text, p_recipient_user_id::text) || ':' || greatest(v_uid::text, p_recipient_user_id::text);
 
@@ -908,7 +1106,7 @@ BEGIN
       FROM public.project_workforce_assignments pwa
       JOIN public.workforce_members wm ON wm.id = pwa.workforce_member_id
       WHERE pwa.project_id = p_project_id
-        AND COALESCE(pwa.is_active, true) = true
+        AND COALESCE((to_jsonb(pwa)->>'is_active')::boolean, true) = true
         AND wm.profile_id = v_staff_user_id
     ) INTO v_staff_authorized;
   END IF;
@@ -917,7 +1115,11 @@ BEGIN
     RAISE EXCEPTION 'Only assigned project personnel or Management, Executive Director, and Admin contacts can participate in this project chat.' USING ERRCODE = '42501';
   END IF;
 
-  SELECT id INTO v_company_id FROM public.companies WHERE lower(slug) = 'davejoe_interiors' LIMIT 1;
+  IF to_regclass('public.companies') IS NOT NULL THEN
+    EXECUTE 'SELECT id FROM public.companies WHERE lower(slug) = $1 LIMIT 1'
+    INTO v_company_id
+    USING 'davejoe_interiors';
+  END IF;
 
   v_pair_key := p_project_id::text || ':' || least(v_client_user_id::text, v_staff_user_id::text) || ':' || greatest(v_client_user_id::text, v_staff_user_id::text);
 
@@ -1574,5 +1776,7 @@ BEGIN
     END LOOP;
   END IF;
 END $$;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;

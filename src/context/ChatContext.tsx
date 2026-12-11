@@ -358,10 +358,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (directoryLoaded && !force) return;
       setLoadingDirectory(true);
       setDirectoryError(null);
-      const res = await ChatService.getAuthorizedStaffDirectory({ companyAccess });
+      const res = await ChatService.getAuthorizedStaffDirectory({
+        companyAccess,
+        currentRoleKey,
+      });
       setStaffRoles(res.roles);
       setStaffDirectory(res.staff);
-      setMigrationPending((prev) => prev || res.migrationPending);
+      setMigrationPending(res.migrationPending);
       setDirectoryError(res.error);
       setDirectoryLoaded(!res.error);
       setLoadingDirectory(false);
@@ -376,7 +379,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDirectoryError(null);
       const res = await ChatService.getClientProjectContacts(projectId || null);
       setClientProjectContacts(res.contacts);
-      setMigrationPending((prev) => prev || res.migrationPending);
+      setMigrationPending(res.migrationPending);
       setDirectoryError(res.error);
       setLoadingClientContacts(false);
     },

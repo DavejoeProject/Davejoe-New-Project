@@ -154,18 +154,45 @@ export const COMPULSORY_CLIENT_LEADERSHIP_ROLES = [
   'admin',
 ] as const;
 
+const CHAT_SCHEMA_IDENTIFIERS = [
+  'chat_conversations',
+  'chat_participants',
+  'chat_messages',
+  'chat_message_receipts',
+  'chat_get_authorized_staff_directory',
+  'chat_get_client_project_contacts',
+  'chat_get_my_conversations',
+  'chat_start_direct_conversation',
+  'chat_start_project_conversation',
+  'chat_send_message',
+  'chat_mark_conversation_delivered',
+  'chat_mark_conversation_read',
+  'get_communication_centre_conversations',
+  'get_communication_centre_messages',
+];
+
 export function isChatSchemaPendingError(error: any): boolean {
-  const code = String(error?.code || '');
+  const code = String(error?.code || '').toUpperCase();
   const msg = String(error?.message || '').toLowerCase();
+  const details = String(error?.details || '').toLowerCase();
+  const hint = String(error?.hint || '').toLowerCase();
+  const combined = `${msg} ${details} ${hint}`;
+
+  const referencesChatObject = CHAT_SCHEMA_IDENTIFIERS.some((id) => combined.includes(id));
+
+  if (code === 'PGRST202' || code === 'PGRST205') {
+    return referencesChatObject || combined.includes('schema cache');
+  }
+
+  if (code === '42P01' || code === '42883') {
+    return referencesChatObject;
+  }
+
   return (
-    code === '42P01' ||
-    code === '42883' ||
-    code === 'PGRST202' ||
-    code === 'PGRST205' ||
-    msg.includes('chat_conversations') ||
-    msg.includes('chat_get_my_conversations') ||
-    msg.includes('get_communication_centre_conversations') ||
-    (msg.includes('does not exist') && msg.includes('chat'))
+    referencesChatObject &&
+    (combined.includes('does not exist') ||
+      combined.includes('could not find the function') ||
+      combined.includes('could not find the table'))
   );
 }
 
@@ -195,12 +222,15 @@ export function sanitizeChatError(error: any, fallback = 'Unable to complete cha
     return 'Enter a message before sending.';
   }
   if (isChatSchemaPendingError(error)) {
-    return 'Live Chat database setup is pending migration 20261210000004_global_live_chat_and_communication_centre.sql.';
+    return 'Live Chat database setup is pending migration 20261210000004_global_live_chat_and_communication_centre.sql (or PostgREST schema cache reload).';
+  }
+  if (String(error?.code || '') === '42702' || lower.includes('ambiguous')) {
+    return 'Live Chat database RPC needs the latest update from migration 20261210000004_global_live_chat_and_communication_centre.sql.';
   }
   if (lower.includes('jwt') || lower.includes('token') || lower.includes('auth')) {
     return 'Your session needs to be refreshed. Sign in again if this persists.';
   }
-  return raw.length > 180 ? fallback : raw;
+  return raw.length > 220 ? fallback : raw;
 }
 
 export function canUserAccessChatWidget(params: {
@@ -358,24 +388,136 @@ export function getConversationCounterpart(
   return conversation.participants?.[0] || null;
 }
 
+export function deriveEffectiveCompanyAccess(
+  companyAccess: string[],
+  currentRoleKey?: StandardRoleKey | null
+): string[] {
+  const normalized = companyAccess
+    .map((s) => String(s || '').toLowerCase().trim())
+    .filter((s) => s === 'davejoe_interiors' || s === 'rehab_global');
+
+  if (normalized.length > 0) {
+    return Array.from(new Set(normalized));
+  }
+
+  if (currentRoleKey === 'rehab_inventory_cs' || currentRoleKey === 'rehab_machine_operator') {
+    return ['rehab_global'];
+  }
+  if (currentRoleKey === 'management' || currentRoleKey === 'executive_director') {
+    return ['davejoe_interiors', 'rehab_global'];
+  }
+  if (currentRoleKey) {
+    return ['davejoe_interiors'];
+  }
+  return [];
+}
+
+export function buildAuthorizedRoleOptions(params: {
+  availableRoles: Array<{ id?: string; name?: string | null; slug: string }>;
+  staff: ChatStaffDirectoryEntry[];
+  companyAccess: string[];
+  currentRoleKey?: StandardRoleKey | null;
+}): ChatRoleOption[] {
+  const effectiveCompanies = deriveEffectiveCompanyAccess(
+    params.companyAccess,
+    params.currentRoleKey
+  );
+  const hasDavejoe = effectiveCompanies.includes('davejoe_interiors');
+  const hasRehab = effectiveCompanies.includes('rehab_global');
+
+  const countsBySlug = new Map<string, number>();
+  for (const s of params.staff) {
+    const slug = String(s.role_slug || '').toLowerCase().trim();
+    if (!slug) continue;
+    countsBySlug.set(slug, (countsBySlug.get(slug) || 0) + 1);
+  }
+
+  // Merge DB roles with canonical ROLE_CONFIGS so newly added/departmental roles always surface
+  const mergedCandidates = new Map<string, { slug: string; name: string }>();
+  for (const r of params.availableRoles || []) {
+    const slug = String(r.slug || '').toLowerCase().trim();
+    if (!slug || slug === 'client_partner') continue;
+    mergedCandidates.set(slug, {
+      slug,
+      name: (r.name && r.name.trim()) || formatRoleLabel(slug, null),
+    });
+  }
+  for (const cfg of Object.values(ROLE_CONFIGS)) {
+    if (cfg.key === 'client_partner') continue;
+    if (!mergedCandidates.has(cfg.key)) {
+      mergedCandidates.set(cfg.key, {
+        slug: cfg.key,
+        name: cfg.label,
+      });
+    }
+  }
+
+  const roleMap = new Map<string, ChatRoleOption>();
+  for (const candidate of mergedCandidates.values()) {
+    const slug = candidate.slug;
+    const isRehabOnlyRole = slug === 'rehab_inventory_cs' || slug === 'rehab_machine_operator';
+    const isCrossCompanyLeadership = slug === 'management' || slug === 'executive_director';
+
+    if (effectiveCompanies.length > 0) {
+      if (isRehabOnlyRole && !hasRehab) continue;
+      if (!isRehabOnlyRole && !isCrossCompanyLeadership && !hasDavejoe) continue;
+    }
+
+    roleMap.set(slug, {
+      slug,
+      name: candidate.name,
+      staffCount: countsBySlug.get(slug) || 0,
+    });
+  }
+
+  for (const s of params.staff) {
+    const slug = String(s.role_slug || '').toLowerCase().trim();
+    if (!slug || slug === 'client_partner') continue;
+    if (!roleMap.has(slug)) {
+      roleMap.set(slug, {
+        slug,
+        name: s.role_name || formatRoleLabel(slug, null),
+        staffCount: countsBySlug.get(slug) || 0,
+      });
+    }
+  }
+
+  return Array.from(roleMap.values()).sort((a, b) => {
+    if (a.staffCount > 0 && b.staffCount === 0) return -1;
+    if (a.staffCount === 0 && b.staffCount > 0) return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export const ChatService = {
   async getAuthorizedStaffDirectory(params: {
     companyAccess: string[];
+    currentRoleKey?: StandardRoleKey | null;
   }): Promise<{
     roles: ChatRoleOption[];
     staff: ChatStaffDirectoryEntry[];
     migrationPending: boolean;
     error: string | null;
   }> {
+    let availableRoles: Array<{ id: string; name: string; slug: string }> = [];
     try {
-      const [dirRes, availableRoles] = await Promise.all([
-        supabase.rpc('chat_get_authorized_staff_directory'),
-        AuthService.getAvailableRoles(),
-      ]);
+      availableRoles = await AuthService.getAvailableRoles();
+    } catch {
+      availableRoles = [];
+    }
+
+    try {
+      const dirRes = await supabase.rpc('chat_get_authorized_staff_directory');
 
       if (dirRes.error) {
+        const fallbackRoles = buildAuthorizedRoleOptions({
+          availableRoles,
+          staff: [],
+          companyAccess: params.companyAccess,
+          currentRoleKey: params.currentRoleKey,
+        });
         return {
-          roles: [],
+          roles: fallbackRoles,
           staff: [],
           migrationPending: isChatSchemaPendingError(dirRes.error),
           error: sanitizeChatError(dirRes.error, 'Unable to load authorized staff directory.'),
@@ -388,52 +530,23 @@ export const ChatService = {
         company_slugs: Array.isArray(row.company_slugs) ? row.company_slugs : [],
       }));
 
-      const countsBySlug = new Map<string, number>();
-      for (const s of staff) {
-        countsBySlug.set(s.role_slug, (countsBySlug.get(s.role_slug) || 0) + 1);
-      }
-
-      const hasDavejoe = params.companyAccess.includes('davejoe_interiors');
-      const hasRehab = params.companyAccess.includes('rehab_global');
-
-      // Dynamically derive Role options from the system's active role registry, excluding client_partner
-      const roleMap = new Map<string, ChatRoleOption>();
-      for (const r of availableRoles) {
-        const slug = String(r.slug || '').toLowerCase().trim();
-        if (!slug || slug === 'client_partner') continue;
-
-        const isRehabOnlyRole = slug === 'rehab_inventory_cs' || slug === 'rehab_machine_operator';
-        if (isRehabOnlyRole && !hasRehab) continue;
-        if (!isRehabOnlyRole && !hasDavejoe && !hasRehab) continue;
-
-        roleMap.set(slug, {
-          slug,
-          name: r.name || formatRoleLabel(slug, null),
-          staffCount: countsBySlug.get(slug) || 0,
-        });
-      }
-
-      // Ensure any staff role returned by RPC is also listed
-      for (const s of staff) {
-        if (!roleMap.has(s.role_slug)) {
-          roleMap.set(s.role_slug, {
-            slug: s.role_slug,
-            name: s.role_name || formatRoleLabel(s.role_slug, null),
-            staffCount: countsBySlug.get(s.role_slug) || 0,
-          });
-        }
-      }
-
-      const roles = Array.from(roleMap.values()).sort((a, b) => {
-        if (a.staffCount > 0 && b.staffCount === 0) return -1;
-        if (a.staffCount === 0 && b.staffCount > 0) return 1;
-        return a.name.localeCompare(b.name);
+      const roles = buildAuthorizedRoleOptions({
+        availableRoles,
+        staff,
+        companyAccess: params.companyAccess,
+        currentRoleKey: params.currentRoleKey,
       });
 
       return { roles, staff, migrationPending: false, error: null };
     } catch (err: any) {
+      const fallbackRoles = buildAuthorizedRoleOptions({
+        availableRoles,
+        staff: [],
+        companyAccess: params.companyAccess,
+        currentRoleKey: params.currentRoleKey,
+      });
       return {
-        roles: [],
+        roles: fallbackRoles,
         staff: [],
         migrationPending: isChatSchemaPendingError(err),
         error: sanitizeChatError(err, 'Unable to load authorized staff directory.'),

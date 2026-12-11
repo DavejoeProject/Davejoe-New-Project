@@ -3,10 +3,12 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
   COMPULSORY_CLIENT_LEADERSHIP_ROLES,
+  buildAuthorizedRoleOptions,
   canUserAccessChatWidget,
   canUserAccessCommunicationCentre,
   computeMessageDeliveryStatus,
   formatChatDateSeparator,
+  isChatSchemaPendingError,
   sanitizeChatError,
   validateOutgoingMessage,
 } from '../src/services/chatService';
@@ -185,8 +187,71 @@ assert.equal(
 );
 assert.ok(formatChatDateSeparator(new Date().toISOString()) === 'Today');
 assert.ok(sanitizeChatError({ message: '42901 sending too quickly' }).includes('too quickly'));
+assert.equal(
+  isChatSchemaPendingError({
+    code: 'PGRST202',
+    message: 'Could not find the function public.chat_get_authorized_staff_directory() in the schema cache',
+  }),
+  true,
+  'PostgREST PGRST202 on chat RPC must be flagged as migration/schema pending'
+);
+assert.equal(
+  isChatSchemaPendingError({
+    code: '42702',
+    message: 'column reference "full_name" is ambiguous',
+  }),
+  false,
+  'PL/pgSQL runtime errors like 42702 must not be swallowed as migration pending'
+);
+assert.equal(
+  isChatSchemaPendingError({
+    code: '42P01',
+    message: 'relation "public.unrelated_table" does not exist',
+  }),
+  false,
+  'Unrelated table errors must not be flagged as chat migration pending'
+);
+
+const mgmtRoles = buildAuthorizedRoleOptions({
+  availableRoles: [],
+  staff: [],
+  companyAccess: ['davejoe_interiors', 'rehab_global'],
+  currentRoleKey: 'management',
+});
+assert.ok(
+  mgmtRoles.length === 11 &&
+    !mgmtRoles.some((r) => r.slug === 'client_partner') &&
+    mgmtRoles.some((r) => r.slug === 'rehab_inventory_cs') &&
+    mgmtRoles.some((r) => r.slug === 'supervisor'),
+  'Management directory must list all 11 Davejoe + Rehab staff roles and exclude client_partner'
+);
+
+const rehabOnlyRoles = buildAuthorizedRoleOptions({
+  availableRoles: [],
+  staff: [],
+  companyAccess: [],
+  currentRoleKey: 'rehab_inventory_cs',
+});
+assert.deepEqual(
+  rehabOnlyRoles.map((r) => r.slug).sort(),
+  ['executive_director', 'management', 'rehab_inventory_cs', 'rehab_machine_operator'],
+  'Rehab-only accounts must only see Rehab roles plus cross-company leadership'
+);
+
+const davejoeOnlyRoles = buildAuthorizedRoleOptions({
+  availableRoles: [],
+  staff: [],
+  companyAccess: ['davejoe_interiors'],
+  currentRoleKey: 'supervisor',
+});
+assert.ok(
+  !davejoeOnlyRoles.some((r) => r.slug === 'rehab_inventory_cs' || r.slug === 'rehab_machine_operator') &&
+    davejoeOnlyRoles.some((r) => r.slug === 'procurement'),
+  'Davejoe-only accounts must not see Rehab-exclusive roles'
+);
+
 assert.deepEqual([...COMPULSORY_CLIENT_LEADERSHIP_ROLES], ['management', 'executive_director', 'admin']);
-console.log('[PASS] 3. Message validation, status transitions (sent -> delivered -> read), error sanitization, and 3 compulsory client leadership roles verified.');
+console.log('[PASS] 3. Message validation, status transitions, tightened error checks, company-isolated role list building, and 3 compulsory leadership roles verified.');
 
 // ---------------------------------------------------------------------------
 // 4. FRONTEND ARCHITECTURAL, UI SECURITY & ISOLATION CHECKS
@@ -304,6 +369,14 @@ assert.ok(
   chatSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE'),
   'All 4 chat tables must be registered in supabase_realtime publication'
 );
-console.log('[PASS] 5. SQL migration security invariants (RLS, search_path, duplicate indexes, immutability, notifications, audit log, Realtime) verified.');
+assert.ok(
+  chatSql.includes('#variable_conflict use_column'),
+  'Table-returning PL/pgSQL RPCs must guard against OUT parameter column ambiguity (42702)'
+);
+assert.ok(
+  chatSql.includes("NOTIFY pgrst, 'reload schema';"),
+  'Chat migration must reload PostgREST schema cache on commit'
+);
+console.log('[PASS] 5. SQL migration security invariants (RLS, search_path, 42702 guard, PostgREST reload, duplicate indexes, immutability, notifications, audit log, Realtime) verified.');
 
 console.log('\n=== ALL GLOBAL LIVE CHAT & COMMUNICATION CENTRE VERIFICATION CHECKS PASSED ===');
