@@ -2,6 +2,8 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
+import { ChatProvider } from './context/ChatContext';
+import { FloatingChatWidget } from './components/chat/FloatingChatWidget';
 import { LoginPage } from './components/LoginPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { ManagementRouteGuard } from './components/ManagementRouteGuard';
@@ -144,6 +146,7 @@ export default function App() {
     <AuthProvider>
       <NotificationProvider>
         <BrowserRouter>
+        <ChatProvider>
         <Routes>
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<LoginPage />} />
@@ -201,6 +204,14 @@ export default function App() {
             element={
               <ExecutiveRouteGuard>
                 <ExecutiveDashboard initialModule="overview" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
+            path="/executive/communication-centre"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="communication-centre" />
               </ExecutiveRouteGuard>
             }
           />
@@ -715,6 +726,14 @@ export default function App() {
             element={
               <ManagementRouteGuard>
                 <CeoDashboard initialModule="overview" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/communication-centre"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="communication-centre" />
               </ManagementRouteGuard>
             }
           />
@@ -1463,10 +1482,14 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
 
+        {/* Global Live Chat Widget for active authenticated users */}
+        <FloatingChatWidget />
+
         {/* Progressive Web App Support: Install Prompt, Service Worker Update Toast, Offline Status */}
         <PWAInstallPrompt />
         <PWAUpdateToast />
         <PWAOfflineIndicator />
+        </ChatProvider>
         </BrowserRouter>
       </NotificationProvider>
     </AuthProvider>

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext';
+import { useOptionalChat } from '../../context/ChatContext';
 import { useAuth } from '../../hooks/useAuth';
 import { AppNotification, MODULE_LABELS } from '../../services/notificationService';
 
@@ -236,6 +237,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 }) => {
   const { currentRoleKey } = useAuth();
   const navigate = useNavigate();
+  const optionalChat = useOptionalChat();
   const {
     notifications,
     unreadCount,
@@ -289,6 +291,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     }
     setDropdownOpen(false);
     setModalOpen(false);
+
+    if (notification.source_module === 'chat' && optionalChat?.canUseChat) {
+      const targetConvId =
+        notification.metadata?.conversation_id || notification.related_record_id || null;
+      optionalChat.openWidget(targetConvId ? String(targetConvId) : null);
+      return;
+    }
 
     if (onNavigateNotification) {
       const handled = onNavigateNotification(notification);

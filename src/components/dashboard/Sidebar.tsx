@@ -50,6 +50,7 @@ import {
   Factory,
   FlaskConical,
   Gauge,
+  MessageSquareText,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -63,6 +64,7 @@ export type DashboardNavKey =
   | 'overview'
   | 'approvals'
   | 'alerts'
+  | 'communication-centre'
   // COMMERCIAL & SERVICE REQUESTS
   | 'service-requests'
   | 'client-portal'
@@ -137,6 +139,7 @@ export const SIDEBAR_SECTIONS: NavSectionConfig[] = [
       { key: 'overview', label: 'Overview', icon: LayoutDashboard },
       { key: 'approvals', label: 'Approvals', icon: CheckSquare },
       { key: 'alerts', label: 'Alerts', icon: AlertTriangle },
+      { key: 'communication-centre', label: 'Communication Centre', icon: MessageSquareText },
     ],
   },
   {
@@ -244,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userRole = 'Executive Leadership',
   onCloseMobile,
 }) => {
-  const { hasAnyPermission, hasCompanyAccess, hasPermission } = useAuth();
+  const { currentRoleKey, hasAnyPermission, hasCompanyAccess, hasPermission } = useAuth();
   const navigate = useNavigate();
   const { getModuleUnreadCount } = useNotifications();
   const avatarInitial = (userName?.trim()?.[0] || 'U').toUpperCase();
@@ -321,17 +324,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
     hasCompanyAccess('rehab_global') &&
     hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
 
+  const canAccessCommunicationCentre =
+    currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+
   const visibleSections = React.useMemo(
     () =>
       SIDEBAR_SECTIONS.map((section) => ({
         ...section,
         items: section.items.filter((item) => {
+          if (item.key === 'communication-centre') return canAccessCommunicationCentre;
           if (item.key === 'workforce-directory') return canAccessWorkforceDirectory;
           if (item.key === 'vendors-partners') return canAccessVendorsPartners;
           return true;
         }),
       })).filter((section) => section.items.length > 0),
-    [canAccessWorkforceDirectory, canAccessVendorsPartners]
+    [canAccessCommunicationCentre, canAccessWorkforceDirectory, canAccessVendorsPartners]
   );
 
   // Collapsible section state

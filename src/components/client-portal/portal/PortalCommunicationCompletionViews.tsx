@@ -21,7 +21,14 @@ import {
   Clock,
   Sparkles,
   UserCheck,
+  MessageSquare,
 } from 'lucide-react';
+import { useOptionalChat } from '../../../context/ChatContext';
+import {
+  ChatClientProjectContact,
+  ChatService,
+  getInitials,
+} from '../../../services/chatService';
 import {
   ACCOUNT_TYPE_LABELS,
   AREA_RELEASE_STANDARD_LABEL,
@@ -518,6 +525,36 @@ export const PortalMessagesVisitsView: React.FC<{ ctx: PortalCommonContext }> = 
     return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
   }, [visitDatetime]);
 
+  const optionalChat = useOptionalChat();
+  const [liveContacts, setLiveContacts] = useState<ChatClientProjectContact[]>([]);
+  const [loadingLiveContacts, setLoadingLiveContacts] = useState(false);
+  const [startingLiveChatId, setStartingLiveChatId] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    setLoadingLiveContacts(true);
+    ChatService.getClientProjectContacts(bundle.project.id).then((res) => {
+      if (!active) return;
+      if (!res.error) {
+        setLiveContacts(res.contacts);
+      }
+      setLoadingLiveContacts(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [bundle.project.id]);
+
+  const handleLaunchProjectLiveChat = async (contact: ChatClientProjectContact) => {
+    if (!optionalChat) return;
+    setStartingLiveChatId(contact.user_id);
+    const res = await optionalChat.openProjectChat(bundle.project.id, contact.user_id);
+    setStartingLiveChatId(null);
+    if (res.error) {
+      onError(res.error);
+    }
+  };
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     setSendingMsg(true);
@@ -633,6 +670,78 @@ export const PortalMessagesVisitsView: React.FC<{ ctx: PortalCommonContext }> = 
           Request Official Callback
         </button>
       </div>
+
+      {/* Live Project Team & Compulsory Leadership Chat Directory */}
+      <section className="rounded-[18px] border border-[#e5e7dd] bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.09em] text-[#18b892]">
+              Real-Time Project Messaging
+            </p>
+            <h2 className="text-base font-bold text-[#1d231e] mt-0.5">
+              Chat with Assigned Project Team &amp; Company Leadership
+            </h2>
+            <p className="text-xs text-[#646b65] mt-0.5">
+              Start a real-time thread tied strictly to <strong className="text-[#1d231e]">{bundle.project.name}</strong>. Management / CEO, Executive Director, and Admin remain directly reachable alongside your assigned team.
+            </p>
+          </div>
+          {optionalChat?.canUseChat && (
+            <button
+              type="button"
+              onClick={() => optionalChat.openWidget()}
+              className="px-3.5 h-9 rounded-[9px] border border-[#22372a] text-[#22372a] hover:bg-[#f4faf6] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-[#18b892]" />
+              <span>Open Live Chat Inbox</span>
+            </button>
+          )}
+        </div>
+
+        {loadingLiveContacts ? (
+          <div className="py-6 text-center text-xs text-[#646b65]">Loading project contacts...</div>
+        ) : liveContacts.length === 0 ? (
+          <div className="rounded-[12px] border border-dashed border-[#e5e7dd] p-4 text-xs text-[#646b65]">
+            Project team messaging contacts will appear once migration <span className="font-mono">20261210000004_global_live_chat_and_communication_centre.sql</span> is active and project staff are linked.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+            {liveContacts.map((contact) => {
+              const isOnline = optionalChat?.onlineUserIds.has(contact.user_id) || false;
+              const isBusy = startingLiveChatId === contact.user_id;
+              return (
+                <button
+                  key={`${contact.project_id}-${contact.user_id}`}
+                  type="button"
+                  disabled={isBusy || !optionalChat?.canUseChat}
+                  onClick={() => void handleLaunchProjectLiveChat(contact)}
+                  className="p-3.5 rounded-[14px] border border-[#e5e7dd] hover:border-[#18b892] bg-[#fcfcf9] hover:bg-[#f4faf6] text-left flex items-center gap-3 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <div className="relative shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-[#22372a] text-white text-xs font-bold flex items-center justify-center">
+                      {getInitials(contact.full_name)}
+                    </div>
+                    <span
+                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+                        isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold text-[#1d231e] truncate">{contact.full_name}</p>
+                    <p className="text-[11px] font-medium text-[#149f7e] truncate">
+                      {contact.is_compulsory_leadership ? contact.role_name : contact.project_role || contact.role_name}
+                    </p>
+                    <p className="text-[10.5px] text-[#646b65] mt-0.5">
+                      {isBusy ? 'Opening chat...' : isOnline ? 'Online · Message now' : 'Offline · Send message'}
+                    </p>
+                  </div>
+                  <MessageSquare className="w-4 h-4 text-[#18b892] shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Official Message Composer + Log */}

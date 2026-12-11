@@ -31,6 +31,7 @@ export type NotificationSourceModule =
   | 'quotations'
   | 'specifications'
   | 'service_requests'
+  | 'chat'
   | string;
 
 export interface AppNotification {
@@ -87,6 +88,7 @@ export const MODULE_LABELS: Record<string, string> = {
   quotations: 'Quotations',
   specifications: 'Specifications',
   service_requests: 'Service Requests',
+  chat: 'Live Chat',
 };
 
 export const NotificationService = {

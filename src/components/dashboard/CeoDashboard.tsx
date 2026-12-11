@@ -68,6 +68,7 @@ import { AppNotification } from '../../services/notificationService';
 import { AccessDenied } from '../AccessDenied';
 import { getManagementBasePath } from '../../lib/routeUtils';
 import { RehabFactoryQcModule } from '../rehab/qc/RehabFactoryQcModule';
+import { CommunicationCentreModule } from '../chat/CommunicationCentreModule';
 
 interface CeoDashboardProps {
   initialModule?: DashboardNavKey;
@@ -125,6 +126,12 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
 
   const getModuleFromPath = (): DashboardNavKey => {
     const normalizedPath = normalizeWorkspacePath(location.pathname);
+    if (
+      normalizedPath === '/management/communication-centre' ||
+      normalizedPath.startsWith('/management/communication-centre/')
+    ) {
+      return 'communication-centre';
+    }
     if (
       normalizedPath === '/management/client-partners' ||
       normalizedPath.startsWith('/management/client-partners/')
@@ -325,6 +332,11 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
   useEffect(() => {
     const normalizedPath = normalizeWorkspacePath(location.pathname);
     if (
+      normalizedPath === '/management/communication-centre' ||
+      normalizedPath.startsWith('/management/communication-centre/')
+    ) {
+      setCurrentModule('communication-centre');
+    } else if (
       normalizedPath === '/management/client-partners' ||
       normalizedPath.startsWith('/management/client-partners/')
     ) {
@@ -467,6 +479,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
   const handleSelectModule = (mod: DashboardNavKey) => {
     setCurrentModule(mod);
     const routeByModule: Partial<Record<DashboardNavKey, string>> = {
+      'communication-centre': `${basePath}/communication-centre`,
       'client-partners': `${basePath}/client-partners`,
       'client-portal': `${basePath}/client-portal`,
       'service-requests': `${basePath}/service-requests`,
@@ -743,6 +756,10 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                   onSelectModule={handleSelectModule}
                   userName={userName}
                   userRole={userRole}
+                />
+              ) : currentModule === 'communication-centre' ? (
+                <CommunicationCentreModule
+                  onBackToDashboard={() => handleSelectModule('overview')}
                 />
               ) : currentModule === 'work-packages' ? (
                 <WorkPackagesWorkspaceModule
