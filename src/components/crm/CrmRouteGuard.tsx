@@ -1,6 +1,6 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
-import { useAuth } from '../hooks/useAuth';
+import { useAuth } from '../../hooks/useAuth';
 
 export const CrmRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, profile, isLoading, isInitialized, hasPermission } = useAuth();
