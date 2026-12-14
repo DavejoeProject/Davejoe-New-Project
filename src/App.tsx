@@ -27,6 +27,8 @@ import { ClientPortalDashboard } from './components/client-portal/ClientPortalDa
 import { ClientInvitationAcceptPage } from './components/client-portal/ClientInvitationAcceptPage';
 import { ClientPortalEntryPage } from './components/client-portal/ClientPortalEntryPage';
 import { ClientPortalRouteGuard } from './components/client-portal/ClientPortalRouteGuard';
+import { CrmRouteGuard } from './components/crm/CrmRouteGuard';
+import { CrmWorkspace } from './components/crm/CrmWorkspace';
 import { FactoryInventoryCsDashboard } from './components/rehab/inventory/FactoryInventoryCsDashboard';
 import { MachineOperatorDashboard } from './components/rehab/operator/MachineOperatorDashboard';
 import { useAuth } from './hooks/useAuth';
@@ -190,6 +192,9 @@ export default function App() {
           <Route path="/chat" element={<ChatDeepLinkRedirect />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/access-denied" element={<AccessDenied />} />
+
+          {/* Company-scoped CRM workspace; guarded by granular CRM permission */}
+          <Route path="/crm" element={<CrmRouteGuard><CrmWorkspace /></CrmRouteGuard>} />
 
           {/* Dedicated Client / Project Partner Portal Entry & Session-Isolated Dashboard */}
           <Route path="/client-portal" element={<ClientPortalEntryPage />} />
