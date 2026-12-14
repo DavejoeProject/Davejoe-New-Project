@@ -1,0 +1,185 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../hooks/useAuth';
+import { normalizeCompanySlug } from '../../lib/company';
+import {
+  Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
+  ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
+  LogOut, Plus, Search, Settings2, Users
+} from 'lucide-react';
+
+type Company = { id: string; name: string; slug: string };
+type Lead = {
+  id: string; lead_number: string | null; full_name: string; organization_name: string | null;
+  email: string | null; phone: string | null; status: string; estimated_value: number | null;
+  currency: string; created_at: string;
+};
+type Stage = { id: string; name: string; stage_order: number; probability: number; is_won: boolean; is_lost: boolean };
+type Opportunity = {
+  id: string; title: string; amount: number | null; currency: string;
+  expected_close_date: string | null; stage_id: string;
+  crm_pipeline_stages?: { name: string; probability: number } | null;
+};
+type Task = { id: string; title: string; due_at: string | null; priority: string; status: string };
+
+type Tab = 'overview' | 'leads' | 'pipeline' | 'opportunities' | 'tasks' | 'activities' | 'settings';
+
+const nav: { id: Tab; label: string; icon: React.ComponentType<{size?: number}> }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'leads', label: 'Leads', icon: Users },
+  { id: 'pipeline', label: 'Sales pipeline', icon: Activity },
+  { id: 'opportunities', label: 'Opportunities', icon: BriefcaseBusiness },
+  { id: 'tasks', label: 'Tasks', icon: ClipboardList },
+  { id: 'activities', label: 'Activities', icon: CheckCircle2 },
+  { id: 'settings', label: 'Settings', icon: Settings2 },
+];
+
+const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG', {
+  style: 'currency', currency, maximumFractionDigits: 0
+}).format(amount || 0);
+
+export const CrmWorkspace: React.FC = () => {
+  const { user, profile, permissions, companyAccess, logout } = useAuth();
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [companyId, setCompanyId] = useState('');
+  const [tab, setTab] = useState<Tab>('overview');
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [stages, setStages] = useState<Stage[]>([]);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [leadCount, setLeadCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+
+  const canManageLeads = permissions.includes('crm.leads.manage');
+  const canManagePipeline = permissions.includes('crm.pipeline.manage');
+  const canManageTasks = permissions.includes('crm.tasks.manage');
+  const activeCompany = companies.find(c => c.id === companyId);
+
+  const loadCompanies = useCallback(async () => {
+    const { data, error: companyError } = await supabase.from('companies')
+      .select('id,name,slug').eq('is_active', true).order('name');
+    if (companyError) throw companyError;
+    const allowed = (data || []).filter(c =>
+      companyAccess.some(slug => normalizeCompanySlug(slug) === normalizeCompanySlug(c.slug))
+    );
+    setCompanies(allowed);
+    setCompanyId(current => allowed.some(c => c.id === current) ? current : (allowed[0]?.id || ''));
+  }, [companyAccess]);
+
+  const loadWorkspace = useCallback(async (id: string) => {
+    if (!id) return;
+    setLoading(true);
+    setError('');
+    try {
+      const [leadResult, stageResult, opportunityResult, taskResult, countResult] = await Promise.all([
+        supabase.from('crm_leads').select('id,lead_number,full_name,organization_name,email,phone,status,estimated_value,currency,created_at').eq('company_id', id).order('created_at', { ascending: false }).limit(100),
+        supabase.from('crm_pipeline_stages').select('id,name,stage_order,probability,is_won,is_lost').eq('company_id', id).eq('is_active', true).order('stage_order'),
+        supabase.from('crm_opportunities').select('id,title,amount,currency,expected_close_date,stage_id,crm_pipeline_stages(name,probability)').eq('company_id', id).order('created_at', { ascending: false }).limit(100),
+        supabase.from('crm_tasks').select('id,title,due_at,priority,status').eq('company_id', id).order('due_at', { ascending: true }).limit(100),
+        supabase.from('crm_leads').select('id', { count: 'exact', head: true }).eq('company_id', id),
+      ]);
+      const failure = leadResult.error || stageResult.error || opportunityResult.error || taskResult.error || countResult.error;
+      if (failure) throw failure;
+      setLeads(leadResult.data || []);
+      setStages(stageResult.data || []);
+      setOpportunities((opportunityResult.data || []) as Opportunity[]);
+      setTasks(taskResult.data || []);
+      setLeadCount(countResult.count || 0);
+    } catch (e: any) {
+      setError(e?.message || 'Unable to load CRM data. Check your company access and database policies.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadCompanies().catch(e => setError(e.message || 'Unable to load companies.')); }, [loadCompanies]);
+  useEffect(() => { if (companyId) loadWorkspace(companyId); }, [companyId, loadWorkspace]);
+
+  const filteredLeads = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return leads;
+    return leads.filter(l => [l.full_name, l.organization_name, l.email, l.phone, l.lead_number]
+      .some(v => String(v || '').toLowerCase().includes(term)));
+  }, [leads, search]);
+
+  const pipelineValue = opportunities.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const openTasks = tasks.filter(t => !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
+  const overdueTasks = tasks.filter(t => t.due_at && new Date(t.due_at) < new Date() && !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
+
+  return (
+    <div className="min-h-screen bg-[#f6f8f7] text-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 border-r border-slate-200 bg-white lg:flex lg:flex-col">
+        <div className="flex h-20 items-center gap-3 border-b border-slate-100 px-6">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-[#087f5b] text-white"><BriefcaseBusiness size={20}/></div>
+          <div><p className="font-bold tracking-tight">Business CRM</p><p className="text-xs text-slate-500">Sales workspace</p></div>
+        </div>
+        <div className="px-4 py-5">
+          <p className="mb-3 px-3 text-[10px] font-bold tracking-[.16em] text-slate-400">WORKSPACE</p>
+          <nav className="space-y-1">
+            {nav.map(item => {
+              const Icon = item.icon;
+              const disabled = (item.id === 'settings' && !permissions.includes('crm.settings.manage'));
+              return <button key={item.id} onClick={() => !disabled && setTab(item.id)} disabled={disabled}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition ${tab === item.id ? 'bg-emerald-50 text-[#087f5b]' : 'text-slate-600 hover:bg-slate-50'} ${disabled ? 'hidden' : ''}`}>
+                <Icon size={17}/>{item.label}
+              </button>;
+            })}
+          </nav>
+        </div>
+        <div className="mt-auto border-t border-slate-100 p-4">
+          <div className="mb-3 rounded-xl bg-slate-50 p-3">
+            <p className="text-xs font-semibold text-slate-800">{profile?.display_name || user?.email || 'Signed in'}</p>
+            <p className="mt-1 text-[11px] text-slate-500">Authorized CRM user</p>
+          </div>
+          <button onClick={() => logout()} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><LogOut size={16}/> Sign out</button>
+        </div>
+      </aside>
+
+      <main className="lg:pl-64">
+        <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
+          <div className="flex items-center gap-3">
+            <label className="relative">
+              <Building2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+              <select aria-label="Select company" value={companyId} onChange={e => setCompanyId(e.target.value)} className="h-10 max-w-[220px] appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm font-semibold outline-none focus:border-emerald-600">
+                {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select><ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+            </label>
+          </div>
+        </header>
+
+        <div className="p-5 sm:p-8">
+          {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+          {!companies.length && !loading && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Your account does not currently have an active company membership for CRM.</div>}
+          {loading ? <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500"><Loader2 className="animate-spin" size={18}/> Loading company CRM…</div> : activeCompany && <>
+            {tab === 'overview' && <>
+              <div className="mb-7 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-2xl font-bold tracking-tight">Good to see you.</h2><p className="mt-1 text-sm text-slate-500">Here is the current sales picture for {activeCompany.name}.</p></div><span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">Company workspace</span></div>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Metric label="Total leads" value={String(leadCount)} icon={<Users size={18}/>} hint="Registered prospects"/>
+                <Metric label="Open opportunities" value={String(opportunities.length)} icon={<BriefcaseBusiness size={18}/>} hint="Active deal records"/>
+                <Metric label="Pipeline value" value={money(pipelineValue, opportunities[0]?.currency || 'NGN')} icon={<CircleDollarSign size={18}/>} hint="Unweighted opportunity value"/>
+                <Metric label="Open tasks" value={String(openTasks)} icon={<ClipboardList size={18}/>} hint={overdueTasks ? `${overdueTasks} overdue` : 'No overdue tasks detected'}/>
+              </div>
+              <div className="mt-7 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
+                <section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="mb-4 flex items-center justify-between"><div><h3 className="font-bold">Recent leads</h3><p className="mt-1 text-xs text-slate-500">Latest prospects added to this company</p></div><button onClick={() => setTab('leads')} className="text-xs font-semibold text-emerald-700">View all <ArrowUpRight className="inline" size={13}/></button></div><LeadRows leads={leads.slice(0,5)}/></section>
+                <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Pipeline stages</h3><p className="mt-1 text-xs text-slate-500">Opportunity distribution by stage</p><div className="mt-5 space-y-4">{stages.map(stage => {const count=opportunities.filter(o=>o.stage_id===stage.id).length;return <div key={stage.id}><div className="mb-1.5 flex justify-between text-xs"><span className="font-medium text-slate-700">{stage.name}</span><span className="text-slate-500">{count}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-600" style={{width:`${Math.min(100,count/Math.max(1,opportunities.length)*100)}%`}}/></div></div>})}</div></section>
+              </div>
+            </>}
+            {tab === 'leads' && <section className="rounded-2xl border border-slate-200 bg-white"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5"><div><h2 className="font-bold">Leads register</h2><p className="mt-1 text-xs text-slate-500">{leadCount} leads in {activeCompany.name}</p></div><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search leads…" className="h-10 w-64 max-w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-emerald-600"/></div></div><LeadRows leads={filteredLeads}/></section>}
+            {tab === 'pipeline' && <section className="grid gap-4 xl:grid-cols-4">{stages.map(stage => {const items=opportunities.filter(o=>o.stage_id===stage.id);return <div key={stage.id} className="min-h-64 rounded-2xl border border-slate-200 bg-slate-100/70 p-3"><div className="mb-3 flex items-center justify-between px-1"><div><h3 className="text-sm font-bold">{stage.name}</h3><p className="text-[11px] text-slate-500">{stage.probability}% probability</p></div><span className="rounded-full bg-white px-2 py-1 text-xs font-semibold">{items.length}</span></div><div className="space-y-2">{items.map(item=><div key={item.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p className="text-sm font-semibold">{item.title}</p><p className="mt-2 text-sm font-bold text-emerald-700">{money(Number(item.amount||0),item.currency)}</p>{item.expected_close_date&&<p className="mt-1 text-[11px] text-slate-500">Close {new Date(item.expected_close_date).toLocaleDateString()}</p>}</div>)}</div></div>})}</section>}
+            {tab === 'opportunities' && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Opportunities</h2>{opportunities.length ? <div className="space-y-3">{opportunities.map(o=><div key={o.id} className="flex flex-wrap justify-between gap-2 border-b border-slate-100 pb-3"><div><p className="text-sm font-semibold">{o.title}</p><p className="text-xs text-slate-500">{o.crm_pipeline_stages?.name || 'Unstaged'} · {o.expected_close_date || 'No close date'}</p></div><strong className="text-sm text-emerald-700">{money(Number(o.amount||0),o.currency)}</strong></div>)}</div> : <Empty title="No opportunities yet" detail="Opportunities created from qualified leads will appear here."/>}</section>}
+            {tab === 'tasks' && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Tasks & follow-ups</h2>{tasks.length ? <div className="space-y-3">{tasks.map(t=><div key={t.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3"><div><p className="text-sm font-semibold">{t.title}</p><p className="text-xs text-slate-500">{t.due_at ? new Date(t.due_at).toLocaleString() : 'No due date'}</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs">{t.status} · {t.priority}</span></div>)}</div> : <Empty title="No tasks yet" detail="Follow-up tasks will be listed here."/>}</section>}
+            {tab === 'activities' && <Empty title="Activity timeline is next" detail="The activity feed and call/meeting logging interface will be added in the next CRM build step."/>}
+            {tab === 'settings' && <Empty title="CRM settings" detail="Lead sources, custom pipeline stages and team access controls will be configured here."/>}
+          </>}
+        </div>
+      </main>
+    </div>
+  );
+};
+
+const Metric: React.FC<{label:string;value:string;icon:React.ReactNode;hint:string}> = ({label,value,icon,hint}) => <div className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><span className="text-xs font-semibold text-slate-500">{label}</span><span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-700">{icon}</span></div><p className="mt-4 text-2xl font-bold tracking-tight">{value}</p><p className="mt-1 text-xs text-slate-400">{hint}</p></div>;
+const Empty: React.FC<{title:string;detail:string}> = ({title,detail}) => <div className="grid min-h-52 place-items-center text-center"><div><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-slate-100 text-slate-500"><ClipboardList size={20}/></div><p className="font-semibold">{title}</p><p className="mt-1 text-sm text-slate-500">{detail}</p></div></div>;
+const LeadRows: React.FC<{leads:Lead[]}> = ({leads}) => leads.length ? <div className="divide-y divide-slate-100">{leads.map(l=><div key={l.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate text-sm font-semibold">{l.full_name}</p><p className="mt-0.5 truncate text-xs text-slate-500">{l.organization_name || l.email || l.phone || 'No company/contact details'}</p></div><div className="flex items-center gap-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium capitalize text-slate-600">{l.status.replaceAll('_',' ')}</span>{l.estimated_value ? <span className="text-xs font-semibold text-slate-700">{money(Number(l.estimated_value),l.currency)}</span> : null}</div></div>)}</div> : <Empty title="No leads yet" detail="New prospects added to this company will appear here."/>;
