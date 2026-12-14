@@ -233,7 +233,9 @@ export const CrmWorkspace: React.FC = () => {
     const { error: createError } = await supabase.from('crm_opportunities').insert({
       company_id: companyId, title: lead.organization_name ? lead.organization_name + ' — ' + lead.full_name : lead.full_name,
       lead_id: lead.id, stage_id: stage.id, amount: lead.estimated_value,
-      currency: lead.currency || 'NGN', probability: stage.probability, created_by: user?.id || null
+      currency: lead.currency || 'NGN', probability: stage.probability,
+      expected_close_date:lead.expected_close_date||null,assigned_to:lead.assigned_to||null,
+      description:lead.interest_description||null,created_by: user?.id || null
     });
     if (createError) { setError(createError.message); return; }
     const { error: statusError } = await supabase.from('crm_leads').update({status:'converted'}).eq('id',lead.id).eq('company_id',companyId);
