@@ -136,8 +136,9 @@ export const CrmWorkspace: React.FC = () => {
         currency: draft.currency, expected_close_date: draft.expected_close_date || null,
         assigned_to: draft.assigned_to || null, status: editingLead ? editingLead.status : 'new', created_by: user?.id || null
       };
+      const {created_by: _creator, ...updatePayload} = leadPayload;
       const {error:saveError}=editingLead
-        ? await supabase.from('crm_leads').update(leadPayload).eq('id',editingLead.id).eq('company_id',companyId)
+        ? await supabase.from('crm_leads').update(updatePayload).eq('id',editingLead.id).eq('company_id',companyId)
         : await supabase.from('crm_leads').insert(leadPayload);
       if (saveError) throw saveError;
       setEditingLead(null);
