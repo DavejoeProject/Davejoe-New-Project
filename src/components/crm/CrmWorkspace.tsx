@@ -146,7 +146,7 @@ export const CrmWorkspace: React.FC = () => {
         supabase.from('crm_tasks').select('id,title,description,due_at,priority,status,assigned_to,lead_id,opportunity_id').eq('company_id', id).order('due_at', { ascending: true }).limit(100),
         supabase.from('crm_leads').select('id', { count: 'exact', head: true }).eq('company_id', id),
         supabase.from('crm_activities').select('id,activity_type,subject,details,occurred_at,lead_id').eq('company_id',id).order('occurred_at',{ascending:false}).limit(100),
-        supabase.from('user_company_access').select('user_id,profiles(display_name,email,first_name,last_name)').eq('company_id',id).eq('is_active',true).eq('membership_status','active'),
+        supabase.from('user_company_access').select('user_id,profiles!user_company_access_user_id_fkey(display_name,email,first_name,last_name)').eq('company_id',id).eq('is_active',true).eq('membership_status','active'),
         supabase.from('crm_lead_sources').select('id,name,description,is_active').eq('company_id',id).order('name'),
       ]);
       const failure = leadResult.error || stageResult.error || opportunityResult.error || taskResult.error || countResult.error || activityResult.error || memberResult.error || sourceResult.error;
