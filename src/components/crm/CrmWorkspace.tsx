@@ -88,52 +88,21 @@ export const CrmWorkspace: React.FC = () => {
   const activeCompany = companies.find(c => c.id === companyId);
 
   const loadCompanies = useCallback(async () => {
-    if (!user?.id) {
-      setCompanies([]);
-      setCompanyId('');
-      setLoading(false);
-      return;
-    }
-
-    // Use exact company IDs from this user's active memberships. Slug normalization
-    // can conflate legacy underscore/hyphen duplicate company records.
-    const { data: membershipRows, error: membershipError } = await supabase
-      .from('user_company_access')
-      .select('company_id')
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .eq('membership_status', 'active');
-    if (membershipError) throw membershipError;
-
-    const accessibleCompanyIds = Array.from(new Set(
-      (membershipRows || []).reduce<string[]>((ids, row) => {
-        if (row.company_id) ids.push(row.company_id);
-        return ids;
-      }, [])
-    ));
-
-    if (!accessibleCompanyIds.length) {
-      setCompanies([]);
-      setCompanyId('');
-      setLoading(false);
-      return;
-    }
-
-    const { data, error: companyError } = await supabase
-      .from('companies')
-      .select('id,name,slug')
-      .eq('is_active', true)
-      .in('id', accessibleCompanyIds)
-      .order('name');
+    const { data, error: companyError } = await (supabase as any).rpc('crm_get_marketing_companies');
     if (companyError) throw companyError;
 
-    const allowed = data || [];
+    const allowed = (data || []).map((row: any) => ({
+      id: row.company_id,
+      name: row.company_name,
+      slug: row.company_slug
+    })) as Company[];
     setCompanies(allowed);
     setCompanyId(current =>
       allowed.some(c => c.id === current) ? current : (allowed[0]?.id || '')
     );
-  }, [user?.id]);
-
+    if (!allowed.length) setLoading(false);
+  }, []);
+  
   const loadWorkspace = useCallback(async (id: string) => {
     if (!id) return;
     setLoading(true);
@@ -146,7 +115,7 @@ export const CrmWorkspace: React.FC = () => {
         supabase.from('crm_tasks').select('id,title,description,due_at,priority,status,assigned_to,lead_id,opportunity_id').eq('company_id', id).order('due_at', { ascending: true }).limit(100),
         supabase.from('crm_leads').select('id', { count: 'exact', head: true }).eq('company_id', id),
         supabase.from('crm_activities').select('id,activity_type,subject,details,occurred_at,lead_id').eq('company_id',id).order('occurred_at',{ascending:false}).limit(100),
-        supabase.from('user_company_access').select('user_id,profiles!user_company_access_user_id_fkey(display_name,email,first_name,last_name)').eq('company_id',id).eq('is_active',true).eq('membership_status','active'),
+        (supabase as any).rpc('crm_get_marketing_members', { p_company_id: id }),
         supabase.from('crm_lead_sources').select('id,name,description,is_active').eq('company_id',id).order('name'),
       ]);
       const failure = leadResult.error || stageResult.error || opportunityResult.error || taskResult.error || countResult.error || activityResult.error || memberResult.error || sourceResult.error;
@@ -163,7 +132,7 @@ export const CrmWorkspace: React.FC = () => {
       setTasks(taskResult.data || []);
       setLeadCount(countResult.count || 0);
       setActivities(activityResult.data || []);
-      setMembers((memberResult.data || []).map((row:any)=>({id:row.user_id,display_name:row.profiles?.display_name || [row.profiles?.first_name,row.profiles?.last_name].filter(Boolean).join(' ') || row.profiles?.email || 'Team member',email:row.profiles?.email || null})));
+      setMembers((memberResult.data || []).map((row:any)=>({id:row.user_id,display_name:row.display_name || row.email || 'Team member',email:row.email || null})));
     } catch (e: any) {
       setError(e?.message || 'Unable to load CRM data. Check your company access and database policies.');
     } finally {
@@ -428,7 +397,13 @@ export const CrmWorkspace: React.FC = () => {
       <main className="lg:pl-64">
         <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-5 py-4 shadow-sm shadow-slate-200/30 backdrop-blur-xl sm:px-8">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {permissions.includes('crm.capture') && <button type="button" onClick={() => navigate('/my-marketing')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100">
+              <Users size={15}/> My Marketing
+            </button>}
+            <button type="button" onClick={() => navigate('/crm/operations')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
+              <BriefcaseBusiness size={15}/> Marketing Operations
+            </button>
             <button type="button" onClick={() => navigate('/management')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
               <LayoutDashboard size={16}/> Main dashboard
             </button>
