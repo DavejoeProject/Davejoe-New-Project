@@ -67,6 +67,7 @@ export const CrmWorkspace: React.FC = () => {
   const [showOpportunityForm,setShowOpportunityForm]=useState(false);
   const [editingOpportunity,setEditingOpportunity]=useState<Opportunity|null>(null);
   const [savingOpportunity,setSavingOpportunity]=useState(false);
+  const [convertingLeadIds,setConvertingLeadIds]=useState<Set<string>>(()=>new Set());
   const [opportunityDraft,setOpportunityDraft]=useState({title:'',amount:'',currency:'NGN',stage_id:'',expected_close_date:'',assigned_to:'',description:''});
   const [tasks, setTasks] = useState<Task[]>([]);
   const [showTaskForm,setShowTaskForm]=useState(false);
@@ -283,19 +284,35 @@ export const CrmWorkspace: React.FC = () => {
   };
 
   const convertLead = async (lead: Lead) => {
-    if (!canManageOpportunities || !stages.length) return;
-    const stage = stages.find(s => !s.is_won && !s.is_lost) || stages[0];
-    const { error: createError } = await supabase.from('crm_opportunities').insert({
-      company_id: companyId, title: lead.organization_name ? lead.organization_name + ' — ' + lead.full_name : lead.full_name,
-      lead_id: lead.id, stage_id: stage.id, amount: lead.estimated_value,
-      currency: lead.currency || 'NGN', probability: stage.probability,
-      expected_close_date:lead.expected_close_date||null,assigned_to:lead.assigned_to||null,
-      description:lead.interest_description||null,created_by: user?.id || null
-    });
-    if (createError) { setError(createError.message); return; }
-    const { error: statusError } = await supabase.from('crm_leads').update({status:'converted'}).eq('id',lead.id).eq('company_id',companyId);
-    if (statusError) setError('Opportunity created, but lead status could not be updated: ' + statusError.message);
-    await loadWorkspace(companyId);
+    if (!canManageOpportunities || !companyId || !stages.length || lead.status === 'converted' || convertingLeadIds.has(lead.id)) return;
+    setConvertingLeadIds(current => new Set(current).add(lead.id));
+    setError('');
+    try {
+      // Recover safely from a prior partial conversion before attempting another insert.
+      const { data: existing, error: lookupError } = await supabase.from('crm_opportunities')
+        .select('id').eq('company_id', companyId).eq('lead_id', lead.id).limit(1).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!existing) {
+        const stage = stages.find(s => !s.is_won && !s.is_lost) || stages[0];
+        const { error: createError } = await supabase.from('crm_opportunities').insert({
+          company_id: companyId, title: lead.organization_name ? lead.organization_name + ' — ' + lead.full_name : lead.full_name,
+          lead_id: lead.id, stage_id: stage.id, amount: lead.estimated_value,
+          currency: lead.currency || 'NGN', probability: stage.probability,
+          expected_close_date:lead.expected_close_date||null,assigned_to:lead.assigned_to||null,
+          description:lead.interest_description||null,created_by: user?.id || null
+        });
+        if (createError) throw createError;
+      }
+      // If the earlier attempt created the deal but failed to update the lead, this repairs it.
+      const { error: statusError } = await supabase.from('crm_leads').update({status:'converted'})
+        .eq('id',lead.id).eq('company_id',companyId).neq('status','converted');
+      if (statusError) throw new Error('Opportunity is present, but the lead status update failed. Retry conversion to repair it. ' + statusError.message);
+      await loadWorkspace(companyId);
+    } catch (e:any) {
+      setError(e?.message || 'Unable to convert this lead.');
+    } finally {
+      setConvertingLeadIds(current => { const next = new Set(current); next.delete(lead.id); return next; });
+    }
   };
 
   const addLeadSource = async (event:React.FormEvent) => {
@@ -338,7 +355,10 @@ export const CrmWorkspace: React.FC = () => {
     completedTasks:tasks.filter(t=>t.status.toLowerCase()==='completed').length
   };
 
-  const pipelineValue = opportunities.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const currencyTotals = (items: Opportunity[]) => Array.from(new Set(items.map(item => item.currency || 'NGN')))
+    .sort().map(currency => money(items.filter(item => (item.currency || 'NGN') === currency)
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0), currency));
+  const pipelineValueLabel = currencyTotals(opportunities).join(' · ') || money(0, 'NGN');
   const openTasks = tasks.filter(t => !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
   const overdueTasks = tasks.filter(t => t.due_at && new Date(t.due_at) < new Date() && !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
 
@@ -393,7 +413,7 @@ export const CrmWorkspace: React.FC = () => {
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Metric label="Total leads" value={String(leadCount)} icon={<Users size={18}/>} hint="Registered prospects"/>
                 <Metric label="Open opportunities" value={String(opportunities.length)} icon={<BriefcaseBusiness size={18}/>} hint="Active deal records"/>
-                <Metric label="Pipeline value" value={money(pipelineValue, opportunities[0]?.currency || 'NGN')} icon={<CircleDollarSign size={18}/>} hint="Unweighted opportunity value"/>
+                <Metric label="Pipeline value" value={pipelineValueLabel} icon={<CircleDollarSign size={18}/>} hint="Separated by currency; no FX conversion"/>
                 <Metric label="Open tasks" value={String(openTasks)} icon={<ClipboardList size={18}/>} hint={overdueTasks ? `${overdueTasks} overdue` : 'No overdue tasks detected'}/>
               </div>
               <div className="mt-7 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
