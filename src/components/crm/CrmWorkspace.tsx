@@ -293,30 +293,21 @@ export const CrmWorkspace: React.FC = () => {
     setConvertingLeadIds(current => new Set(current).add(lead.id));
     setError('');
     try {
-      // Recover safely from a prior partial conversion before attempting another insert.
-      const { data: existing, error: lookupError } = await supabase.from('crm_opportunities')
-        .select('id').eq('company_id', companyId).eq('lead_id', lead.id).limit(1).maybeSingle();
-      if (lookupError) throw lookupError;
-      if (!existing) {
-        const stage = stages.find(s => !s.is_won && !s.is_lost) || stages[0];
-        const { error: createError } = await supabase.from('crm_opportunities').insert({
-          company_id: companyId, title: lead.organization_name ? lead.organization_name + ' — ' + lead.full_name : lead.full_name,
-          lead_id: lead.id, stage_id: stage.id, amount: lead.estimated_value,
-          currency: lead.currency || 'NGN', probability: stage.probability,
-          expected_close_date:lead.expected_close_date||null,assigned_to:lead.assigned_to||null,
-          description:lead.interest_description||null,created_by: user?.id || null
-        });
-        if (createError) throw createError;
-      }
-      // If the earlier attempt created the deal but failed to update the lead, this repairs it.
-      const { error: statusError } = await supabase.from('crm_leads').update({status:'converted'})
-        .eq('id',lead.id).eq('company_id',companyId).neq('status','converted');
-      if (statusError) throw new Error('Opportunity is present, but the lead status update failed. Retry conversion to repair it. ' + statusError.message);
+      // The database function performs the conversion atomically and is idempotent.
+      const { error: conversionError } = await (supabase as any).rpc('crm_convert_lead_to_opportunity', {
+        p_company_id: companyId,
+        p_lead_id: lead.id
+      });
+      if (conversionError) throw conversionError;
       await loadWorkspace(companyId);
-    } catch (e:any) {
+    } catch (e: any) {
       setError(e?.message || 'Unable to convert this lead.');
     } finally {
-      setConvertingLeadIds(current => { const next = new Set(current); next.delete(lead.id); return next; });
+      setConvertingLeadIds(current => {
+        const next = new Set(current);
+        next.delete(lead.id);
+        return next;
+      });
     }
   };
 
