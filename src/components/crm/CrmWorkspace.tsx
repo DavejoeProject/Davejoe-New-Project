@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -43,6 +44,7 @@ const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG
 
 export const CrmWorkspace: React.FC = () => {
   const { user, profile, permissions, logout } = useAuth();
+  const navigate = useNavigate();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
@@ -426,7 +428,10 @@ export const CrmWorkspace: React.FC = () => {
       <main className="lg:pl-64">
         <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-5 py-4 shadow-sm shadow-slate-200/30 backdrop-blur-xl sm:px-8">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => navigate('/management')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
+              <LayoutDashboard size={16}/> Main dashboard
+            </button>
             <label className="relative">
               <Building2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
               <select aria-label="Select company" value={companyId} onChange={e => setCompanyId(e.target.value)} className="h-10 max-w-[220px] appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm font-semibold outline-none focus:border-emerald-600">
