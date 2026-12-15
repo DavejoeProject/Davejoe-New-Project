@@ -20,16 +20,16 @@ type Opportunity={id:string;title:string;lead_id:string|null;stage_id:string;amo
 type Link={id:string;opportunity_id:string;handoff_type:string;project_id:string|null;quotation_contract_id:string|null;inventory_sale_id:string|null;verification_status:string;verified_at:string|null;verification_note:string|null};
 type Care={id:string;care_type:string;subject:string;status:string;owner_id:string|null;due_at:string|null;project_id:string|null;complaint_id:string|null;created_at:string};
 type Score={company_id:string;employee_id:string;visits_logged:number;unique_sites_visited:number;leads_originated:number;leads_qualified:number;followups_completed:number;verified_transactions_sourced:number;additional_contributions:number};
-type VisitSummary={visit_date:string;visits_completed:number;unique_sites:number;people_met:number;followups_requested:number;employee_id:string};
+type VisitSummary={visit_date:string;area:string;visits_completed:number;unique_sites:number;people_met:number;followups_requested:number;employee_id:string};
+type Task={id:string;title:string;due_at:string|null;priority:string;status:string;assigned_to:string|null;created_by:string|null;lead_id:string|null;opportunity_id:string|null};
 type Project={id:string;project_code:string;name:string};
 type Quote={id:string;reference_no:string;title:string;document_type:string;status:string;project_id:string};
 type Sale={id:string;sale_number:string;customer_name:string;business_unit:string;sale_date:string};
 type Member={user_id:string;display_name:string;email:string|null;role_slug:string};
-type Tab='overview'|'visits'|'customers'|'duplicates'|'contributions'|'referrals'|'handoffs'|'aftercare'|'scorecards';
+type Tab='overview'|'work-queue'|'visits'|'customers'|'duplicates'|'contributions'|'referrals'|'handoffs'|'aftercare'|'scorecards';
 
 const fmt=(v?:string|null)=>v?new Date(v).toLocaleString('en-NG'):'—';
 const inputClass='mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-600';
-const displayName=(p?:Profile)=>p?.display_name||[p?.first_name,p?.last_name].filter(Boolean).join(' ')||p?.email||'Employee';
 
 export const CrmOperationsWorkspace:React.FC=()=>{
  const {user,permissions}=useAuth();
@@ -43,6 +43,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
  const [success,setSuccess]=useState('');
  const [leads,setLeads]=useState<Lead[]>([]);
  const [visits,setVisits]=useState<Visit[]>([]);
+ const [tasks,setTasks]=useState<Task[]>([]);
  const [accounts,setAccounts]=useState<Account[]>([]);
  const [contacts,setContacts]=useState<Contact[]>([]);
  const [sites,setSites]=useState<Site[]>([]);
@@ -87,7 +88,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    try{
      const [
        leadR,visitR,accountR,contactR,siteR,duplicateR,contributorR,referralR,opportunityR,
-       linkR,careR,scoreR,dailyR,projectR,quoteR,saleR,memberR
+       linkR,careR,scoreR,dailyR,projectR,quoteR,saleR,memberR,taskR
      ]=await Promise.all([
        supabase.from('crm_leads').select('id,full_name,organization_name,phone,email,status,originator_id,assigned_to,created_at').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('crm_visits').select('id,visit_at,channel,outcome,notes,employee_id,account_id,site_id,contact_id').eq('company_id',id).order('visit_at',{ascending:false}).limit(500),
@@ -105,9 +106,10 @@ export const CrmOperationsWorkspace:React.FC=()=>{
        supabase.from('projects').select('id,project_code,name').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').limit(500),
        supabase.from('inventory_sales').select('id,sale_number,customer_name,business_unit,sale_date').ilike('business_unit','%rehab%').order('sale_date',{ascending:false}).limit(500),
-       (supabase as any).rpc('crm_get_marketing_members',{p_company_id:id})
+       (supabase as any).rpc('crm_get_marketing_members',{p_company_id:id}),
+       supabase.from('crm_tasks').select('id,title,due_at,priority,status,assigned_to,created_by,lead_id,opportunity_id').eq('company_id',id).order('due_at',{ascending:true}).limit(500)
      ]);
-     const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error||memberR.error;
+     const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error||memberR.error||taskR.error;
      if(fail) throw fail;
      setLeads((leadR.data||[]) as Lead[]); setVisits((visitR.data||[]) as Visit[]);
      setAccounts((accountR.data||[]) as Account[]); setContacts((contactR.data||[]) as Contact[]); setSites((siteR.data||[]) as Site[]);
@@ -117,7 +119,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
      setScores((scoreR.data||[]) as Score[]); setDaily((dailyR.data||[]) as VisitSummary[]);
      setProjects((projectR.data||[]) as Project[]); setQuotes((quoteR.data||[]) as Quote[]); setSales((saleR.data||[]) as Sale[]);
 
-     setMembers((memberR.data||[]) as Member[]);
+     setMembers((memberR.data||[]) as Member[]); setTasks((taskR.data||[]) as Task[]);
    }catch(e:any){setError(e?.message||'Unable to load CRM operations data.');}
    finally{setLoading(false);}
  },[]);
@@ -199,6 +201,18 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    }
  },decision==='accepted'?'Referral accepted and converted into a destination-company lead.':'Referral declined with a review note.');
 
+ const assignLead=(lead:Lead,assignee:string)=>run(async()=>{
+   if(!assignee) throw new Error('Choose an employee to own the follow-up.');
+   const {error:updateError}=await supabase.from('crm_leads').update({assigned_to:assignee}).eq('id',lead.id).eq('company_id',companyId);
+   if(updateError) throw updateError;
+ },'Lead follow-up owner assigned. Original source attribution remains unchanged.');
+
+ const assignTask=(task:Task,assignee:string)=>run(async()=>{
+   if(!assignee) throw new Error('Choose an employee to assign this follow-up.');
+   const {error:updateError}=await supabase.from('crm_tasks').update({assigned_to:assignee}).eq('id',task.id).eq('company_id',companyId);
+   if(updateError) throw updateError;
+ },'Follow-up task reassigned; assignment history and notification are recorded.');
+
  const runEscalation=()=>run(async()=>{
    const {error:rpcError}=await (supabase as any).rpc('crm_escalate_overdue_followups');
    if(rpcError) throw rpcError;
@@ -206,6 +220,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
 
  const nav:Array<{id:Tab;label:string;icon:React.ReactNode;visible?:boolean}>= [
    {id:'overview',label:'Overview',icon:<ChartNoAxesCombined size={16}/>},
+   {id:'work-queue',label:'Admin work queue',icon:<ClipboardCheck size={16}/>},
    {id:'visits',label:'Field visits',icon:<MapPin size={16}/>},
    {id:'customers',label:'Customers & sites',icon:<Users size={16}/>},
    {id:'duplicates',label:'Duplicate review',icon:<GitMerge size={16}/>,visible:canReview},
@@ -254,6 +269,11 @@ export const CrmOperationsWorkspace:React.FC=()=>{
          </div>
        </>}
 
+       {tab==='work-queue'&&<div className="grid gap-5 xl:grid-cols-2">
+         <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">New / unassigned leads</h3><p className="mt-1 text-sm text-slate-500">Assign a follow-up owner without changing the original employee source.</p><div className="mt-4 divide-y divide-slate-100">{leads.filter(l=>!l.assigned_to&&l.status!=='duplicate').map(l=><div key={l.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{l.full_name}</p><p className="text-xs text-slate-500">{l.organization_name||l.phone||l.email||'No contact detail'} · Source: {person(l.originator_id)}</p></div><select defaultValue="" aria-label={'Assign lead '+l.full_name} onChange={e=>e.target.value&&assignLead(l,e.target.value)} disabled={saving} className="max-w-[210px] rounded-lg border border-slate-200 px-2 py-2 text-xs"><option value="">Assign follow-up owner</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name} · {m.role_slug}</option>)}</select></div></div>)}{!leads.some(l=>!l.assigned_to&&l.status!=='duplicate')&&<p className="py-6 text-sm text-slate-400">No unassigned leads at present.</p>}</div></section>
+         <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Follow-up task queue</h3><p className="mt-1 text-sm text-slate-500">Reassign work and review overdue tasks.</p><div className="mt-4 divide-y divide-slate-100">{tasks.filter(t=>!['completed','cancelled'].includes(t.status.toLowerCase())).map(t=><div key={t.id} className="py-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold">{t.title}</p><p className="mt-1 text-xs text-slate-500">{fmt(t.due_at)} · {person(t.assigned_to)}</p></div><span className="text-xs text-slate-500">{t.priority}</span></div><div className="mt-2"><select defaultValue={t.assigned_to||''} aria-label={'Reassign task '+t.title} onChange={e=>e.target.value&&assignTask(t,e.target.value)} disabled={saving} className="w-full max-w-[240px] rounded-lg border border-slate-200 px-2 py-2 text-xs"><option value="">Assign task</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name} · {m.role_slug}</option>)}</select></div></div>)}{!tasks.some(t=>!['completed','cancelled'].includes(t.status.toLowerCase()))&&<p className="py-6 text-sm text-slate-400">No open CRM follow-up tasks.</p>}</div></section>
+       </div>}
+
        {tab==='visits'&&<section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Field visits</h3><p className="mt-1 text-sm text-slate-500">Distinct location visits, people met and visit outcomes for {activeCompany.company_name}.</p><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Visit date</th><th>Employee</th><th>Account / site</th><th>Channel</th><th>Outcome</th><th>Follow-up</th></tr></thead><tbody className="divide-y divide-slate-100">{visits.map(v=><tr key={v.id}><td className="py-3">{fmt(v.visit_at)}</td><td>{person(v.employee_id)}</td><td>{accounts.find(a=>a.id===v.account_id)?.name||sites.find(s=>s.id===v.site_id)?.name||'—'}</td><td className="capitalize">{v.channel.replaceAll('_',' ')}</td><td>{v.outcome||v.notes||'—'}</td><td>{v.follow_up_required?'Required':'—'}</td></tr>)}</tbody></table>{!visits.length&&<p className="py-6 text-sm text-slate-400">No field visits recorded yet.</p>}</div></section>}
 
        {tab==='customers'&&<div className="grid gap-5 xl:grid-cols-3">
@@ -281,7 +301,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
 
        {tab==='scorecards'&&<div className="space-y-5">
          <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Employee contribution scorecards</h3><p className="mt-1 text-sm text-slate-500">Verified work and documented activity; verbal promises are not counted as sales.</p><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Employee</th><th>Visits</th><th>Unique sites</th><th>Leads sourced</th><th>Qualified</th><th>Follow-ups done</th><th>Verified transactions</th><th>Other contributions</th></tr></thead><tbody className="divide-y divide-slate-100">{scores.map(s=><tr key={s.employee_id}><td className="py-3 font-semibold">{person(s.employee_id)}</td><td>{s.visits_logged}</td><td>{s.unique_sites_visited}</td><td>{s.leads_originated}</td><td>{s.leads_qualified}</td><td>{s.followups_completed}</td><td>{s.verified_transactions_sourced}</td><td>{s.additional_contributions}</td></tr>)}</tbody></table>{!scores.length&&<p className="py-8 text-sm text-slate-400">Employee scorecards will populate as activity is recorded.</p>}</div></section>
-         <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Daily / weekly activity summary</h3><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Date</th><th>Employee</th><th>Visits</th><th>Unique sites</th><th>People met</th><th>Follow-ups requested</th></tr></thead><tbody className="divide-y divide-slate-100">{daily.map((d,i)=><tr key={i}><td className="py-3">{new Date(d.visit_date).toLocaleDateString('en-NG')}</td><td>{person(d.employee_id)}</td><td>{d.visits_completed}</td><td>{d.unique_sites}</td><td>{d.people_met}</td><td>{d.followups_requested}</td></tr>)}</tbody></table></div></section>
+         <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Daily / weekly activity summary</h3><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Date</th><th>Employee</th><th>Area</th><th>Visits</th><th>Unique sites</th><th>People met</th><th>Follow-ups requested</th></tr></thead><tbody className="divide-y divide-slate-100">{daily.map((d,i)=><tr key={i}><td className="py-3">{new Date(d.visit_date).toLocaleDateString('en-NG')}</td><td>{person(d.employee_id)}</td><td>{d.area||'—'}</td><td>{d.visits_completed}</td><td>{d.unique_sites}</td><td>{d.people_met}</td><td>{d.followups_requested}</td></tr>)}</tbody></table></div></section>
        </div>}
      </>}
    </main>
