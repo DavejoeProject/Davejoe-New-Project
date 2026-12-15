@@ -116,7 +116,12 @@ export const CrmWorkspace: React.FC = () => {
       setLeads(leadResult.data || []);
       setStages(stageResult.data || []);
       setLeadSources(sourceResult.data || []);
-      setOpportunities((opportunityResult.data || []) as Opportunity[]);
+      setOpportunities((opportunityResult.data || []).map((row: any) => ({
+        ...row,
+        crm_pipeline_stages: Array.isArray(row.crm_pipeline_stages)
+          ? (row.crm_pipeline_stages[0] ?? null)
+          : row.crm_pipeline_stages
+      })) as Opportunity[]);
       setTasks(taskResult.data || []);
       setLeadCount(countResult.count || 0);
       setActivities(activityResult.data || []);
@@ -161,7 +166,7 @@ export const CrmWorkspace: React.FC = () => {
       if (saveError) throw saveError;
       setEditingLead(null);
       setShowLeadForm(false);
-      setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:''});
+      setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:'',source_id:''});
       await loadWorkspace(companyId);
     } catch (e: any) { setFormError(e?.message || 'Unable to save lead.'); }
     finally { setSavingLead(false); }
