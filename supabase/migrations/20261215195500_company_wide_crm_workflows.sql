@@ -958,4 +958,287 @@ grant execute on function public.crm_get_marketing_members(uuid) to authenticate
 comment on function public.crm_escalate_overdue_followups() is
  'Management-triggered idempotent escalation of follow-ups more than 24 hours overdue; pg_cron is not required.';
 
+
+-- ---------------------------------------------------------------------------
+-- 10. Assignment audit, required outcome reasons and verified-win protection
+-- ---------------------------------------------------------------------------
+create table if not exists public.crm_task_assignment_history (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  task_id uuid not null references public.crm_tasks(id) on delete cascade,
+  previous_assignee uuid references auth.users(id) on delete set null,
+  new_assignee uuid references auth.users(id) on delete set null,
+  changed_by uuid references auth.users(id) on delete set null,
+  reason text,
+  changed_at timestamptz not null default now()
+);
+create index if not exists idx_crm_task_assignment_history_task on public.crm_task_assignment_history(company_id,task_id,changed_at desc);
+alter table public.crm_task_assignment_history enable row level security;
+alter table public.crm_task_assignment_history force row level security;
+revoke all privileges on table public.crm_task_assignment_history from public,anon;
+grant select on public.crm_task_assignment_history to authenticated;
+grant all privileges on public.crm_task_assignment_history to service_role;
+create policy crm_task_assignment_history_select on public.crm_task_assignment_history
+for select to authenticated
+using (
+  public.crm_marketing_company_access(company_id,auth.uid())
+  and (
+    public.auth_has_permission_code('crm.view',auth.uid())
+    or changed_by=auth.uid() or previous_assignee=auth.uid() or new_assignee=auth.uid()
+  )
+);
+
+create or replace function public.crm_protect_followup_owner()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
+  if new.assigned_to is distinct from old.assigned_to then
+    if tg_table_name='crm_leads' and not public.auth_has_permission_code('crm.leads.manage',auth.uid()) then
+      raise exception 'Only an authorised CRM manager can reassign a lead follow-up owner' using errcode='42501';
+    elsif tg_table_name='crm_tasks' and not public.auth_has_permission_code('crm.tasks.manage',auth.uid()) then
+      raise exception 'Only an authorised CRM manager can reassign a follow-up task' using errcode='42501';
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_leads_protect_followup_owner on public.crm_leads;
+create trigger crm_leads_protect_followup_owner before update of assigned_to on public.crm_leads
+for each row execute function public.crm_protect_followup_owner();
+drop trigger if exists crm_tasks_protect_followup_owner on public.crm_tasks;
+create trigger crm_tasks_protect_followup_owner before update of assigned_to on public.crm_tasks
+for each row execute function public.crm_protect_followup_owner();
+
+create or replace function public.crm_log_task_assignment_change()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.assigned_to is distinct from old.assigned_to then
+    insert into public.crm_task_assignment_history(company_id,task_id,previous_assignee,new_assignee,changed_by,reason)
+    values(new.company_id,new.id,old.assigned_to,new.assigned_to,auth.uid(),'Follow-up owner changed');
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_log_task_assignment_change() from public,anon,authenticated;
+drop trigger if exists crm_tasks_assignment_history on public.crm_tasks;
+create trigger crm_tasks_assignment_history after update of assigned_to on public.crm_tasks
+for each row execute function public.crm_log_task_assignment_change();
+
+create or replace function public.crm_validate_lead_outcome()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
+  if new.status='lost' and nullif(trim(coalesce(new.lost_reason,'')),'') is null then
+    raise exception 'A reason is required when a lead is marked Lost';
+  end if;
+  if new.status='deferred' and nullif(trim(coalesce(new.deferred_reason,'')),'') is null then
+    raise exception 'A reason is required when a lead is Deferred';
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_leads_validate_outcome on public.crm_leads;
+create trigger crm_leads_validate_outcome before insert or update of status,lost_reason,deferred_reason on public.crm_leads
+for each row execute function public.crm_validate_lead_outcome();
+
+create or replace function public.crm_validate_account_contact_preferences()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
+  if new.relationship_status='do_not_contact' then
+    new.opt_out:=true;
+  end if;
+  if new.opt_out and nullif(trim(coalesce(new.opt_out_reason,'')),'') is null then
+    raise exception 'A reason is required when a customer account opts out of contact';
+  end if;
+  if new.do_not_contact and new.marketing_opt_in then
+    raise exception 'A contact marked Do Not Contact cannot be opted in for marketing messages';
+  end if;
+  if new.marketing_opt_in and new.consent_recorded_at is null then
+    raise exception 'Record when marketing consent was given';
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_accounts_validate_contact_preferences on public.crm_accounts;
+create trigger crm_accounts_validate_contact_preferences before insert or update of relationship_status,opt_out,opt_out_reason on public.crm_accounts
+for each row execute function public.crm_validate_account_contact_preferences();
+drop trigger if exists crm_contacts_validate_contact_preferences on public.crm_contacts;
+create trigger crm_contacts_validate_contact_preferences before insert or update of do_not_contact,marketing_opt_in,consent_recorded_at on public.crm_contacts
+for each row execute function public.crm_validate_account_contact_preferences();
+
+create or replace function public.crm_validate_task_completion_outcome()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
+  if new.status='completed' and old.status is distinct from 'completed'
+     and nullif(trim(coalesce(new.outcome,'')),'') is null then
+    raise exception 'Record the follow-up outcome before completing this task';
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_tasks_require_completion_outcome on public.crm_tasks;
+create trigger crm_tasks_require_completion_outcome before update of status on public.crm_tasks
+for each row execute function public.crm_validate_task_completion_outcome();
+
+create or replace function public.crm_enforce_verified_opportunity_wins()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_is_won_stage boolean;
+begin
+  select s.is_won into v_is_won_stage
+  from public.crm_pipeline_stages s
+  where s.id=new.stage_id and s.company_id=new.company_id;
+
+  if new.outcome_status='won' or coalesce(v_is_won_stage,false) then
+    if not exists (
+      select 1 from public.crm_business_links b
+      where b.company_id=new.company_id and b.opportunity_id=new.id
+        and b.verification_status='verified'
+        and b.handoff_type<>'internal_supply'
+    ) then
+      raise exception 'An opportunity can only be marked Won after an authorised project, quotation or Rehab sale handoff is verified';
+    end if;
+    new.outcome_status:='won';
+  end if;
+  if new.outcome_status='lost' and nullif(trim(coalesce(new.lost_reason,'')),'') is null then
+    raise exception 'A reason is required when an opportunity is marked Lost';
+  end if;
+  if new.outcome_status in ('deferred','nurture') and nullif(trim(coalesce(new.deferred_reason,'')),'') is null then
+    raise exception 'A reason is required when an opportunity is Deferred or moved to Nurture';
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_opportunities_enforce_verified_wins on public.crm_opportunities;
+create trigger crm_opportunities_enforce_verified_wins before insert or update of stage_id,outcome_status,lost_reason,deferred_reason on public.crm_opportunities
+for each row execute function public.crm_enforce_verified_opportunity_wins();
+
+create or replace function public.crm_set_opportunity_outcome(
+  p_opportunity_id uuid,
+  p_outcome text,
+  p_reason text default null
+)
+returns void language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare
+  v_user uuid:=auth.uid();
+  v_company uuid;
+  v_lost_stage uuid;
+begin
+  if v_user is null or not public.auth_has_permission_code('crm.opportunities.manage',v_user) then
+    raise exception 'CRM opportunity management permission is required' using errcode='42501';
+  end if;
+  if p_outcome not in ('open','lost','deferred','nurture') then
+    raise exception 'Choose Open, Lost, Deferred or Nurture. Won is set only by verified business handoff.';
+  end if;
+  if p_outcome in ('lost','deferred','nurture') and nullif(trim(coalesce(p_reason,'')),'') is null then
+    raise exception 'A reason is required for Lost, Deferred or Nurture';
+  end if;
+  select company_id into v_company from public.crm_opportunities where id=p_opportunity_id;
+  if v_company is null or not public.crm_marketing_company_access(v_company,v_user) then
+    raise exception 'Opportunity not found or not authorised';
+  end if;
+  if p_outcome='lost' then
+    select id into v_lost_stage from public.crm_pipeline_stages
+    where company_id=v_company and is_active=true and is_lost=true
+    order by stage_order limit 1;
+  end if;
+  update public.crm_opportunities
+  set outcome_status=p_outcome,
+      lost_reason=case when p_outcome='lost' then trim(p_reason) else null end,
+      deferred_reason=case when p_outcome in ('deferred','nurture') then trim(p_reason) else null end,
+      outcome_notes=case when p_outcome='open' then null else trim(p_reason) end,
+      stage_id=case when p_outcome='lost' and v_lost_stage is not null then v_lost_stage else stage_id end,
+      updated_at=now()
+  where id=p_opportunity_id and company_id=v_company;
+end;
+$function$;
+revoke all on function public.crm_set_opportunity_outcome(uuid,text,text) from public,anon;
+grant execute on function public.crm_set_opportunity_outcome(uuid,text,text) to authenticated;
+
+create or replace function public.crm_mark_opportunity_won_after_verification()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_won_stage uuid; v_probability numeric(5,2);
+begin
+  if new.verification_status='verified' and old.verification_status is distinct from 'verified'
+     and new.handoff_type<>'internal_supply' then
+    select id,probability into v_won_stage,v_probability
+    from public.crm_pipeline_stages
+    where company_id=new.company_id and is_active=true and is_won=true
+    order by stage_order limit 1;
+    update public.crm_opportunities
+    set outcome_status='won',
+        stage_id=coalesce(v_won_stage,stage_id),
+        probability=coalesce(v_probability,100),
+        outcome_notes=coalesce(outcome_notes,'Verified business handoff: '||new.id::text),
+        updated_at=now()
+    where id=new.opportunity_id and company_id=new.company_id;
+  end if;
+  return new;
+end;
+$function$;
+drop trigger if exists crm_business_links_mark_opportunity_won on public.crm_business_links;
+create trigger crm_business_links_mark_opportunity_won after update of verification_status on public.crm_business_links
+for each row execute function public.crm_mark_opportunity_won_after_verification();
+
+-- Management-created customer-care cases use the same task and notification pipeline.
+create or replace function public.crm_create_customer_care(
+  p_company_id uuid,
+  p_care_type text,
+  p_subject text,
+  p_due_at timestamptz,
+  p_account_id uuid default null,
+  p_contact_id uuid default null,
+  p_project_id uuid default null,
+  p_complaint_id uuid default null,
+  p_owner_id uuid default null,
+  p_description text default null
+)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_case uuid; v_owner uuid; v_project uuid;
+begin
+  if v_user is null or not public.crm_marketing_company_access(p_company_id,v_user)
+     or not public.auth_has_permission_code('crm.view',v_user) then
+    raise exception 'CRM management permission is required' using errcode='42501';
+  end if;
+  if p_care_type not in ('after_sales','satisfaction','complaint','reorder','reactivation','referral') then
+    raise exception 'Choose a valid customer-care type';
+  end if;
+  if nullif(trim(coalesce(p_subject,'')),'') is null or p_due_at is null then
+    raise exception 'A customer-care subject and due date are required';
+  end if;
+  v_owner:=coalesce(p_owner_id,v_user);
+  if not exists(select 1 from public.crm_get_marketing_members(p_company_id) m where m.user_id=v_owner) then
+    raise exception 'Select an active follow-up owner in the selected company';
+  end if;
+  if p_complaint_id is not null then
+    select project_id into v_project from public.client_requests_complaints where id=p_complaint_id;
+    if v_project is null or not exists(select 1 from public.projects p where p.id=v_project and p.company_id=p_company_id) then
+      raise exception 'The linked complaint does not belong to a project in this company';
+    end if;
+  end if;
+  insert into public.crm_customer_care(company_id,account_id,contact_id,project_id,complaint_id,care_type,
+    subject,description,owner_id,due_at,created_by)
+  values(p_company_id,p_account_id,p_contact_id,coalesce(p_project_id,v_project),p_complaint_id,p_care_type,
+    trim(p_subject),nullif(trim(p_description),''),v_owner,p_due_at,v_user)
+  returning id into v_case;
+  insert into public.crm_tasks(company_id,account_id,contact_id,customer_care_id,title,description,due_at,
+    priority,status,assigned_to,created_by,task_type)
+  values(p_company_id,p_account_id,p_contact_id,v_case,trim(p_subject),nullif(trim(p_description),''),p_due_at,
+    'normal','open',v_owner,v_user,'customer_care');
+  return v_case;
+end;
+$function$;
+revoke all on function public.crm_create_customer_care(uuid,text,text,timestamptz,uuid,uuid,uuid,uuid,uuid,text) from public,anon;
+grant execute on function public.crm_create_customer_care(uuid,text,text,timestamptz,uuid,uuid,uuid,uuid,uuid,text) to authenticated;
+
+comment on table public.crm_task_assignment_history is 'Immutable assignment history for follow-up tasks.';
+comment on function public.crm_set_opportunity_outcome(uuid,text,text) is 'Lost, Deferred and Nurture outcomes require a reason. Won is reserved for verified business handoffs.';
+comment on function public.crm_create_customer_care(uuid,text,text,timestamptz,uuid,uuid,uuid,uuid,uuid,text) is 'Creates a customer-care case and its assigned follow-up task atomically.';
+
 commit;
