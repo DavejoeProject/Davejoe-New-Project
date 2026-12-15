@@ -6,6 +6,8 @@ import { useAuth } from '../../hooks/useAuth';
 
 type Company = { company_id: string; company_name: string; company_slug: string };
 type Lead = { id: string; full_name: string; organization_name: string | null; phone: string | null; email: string | null; status: string; interest_description: string | null; created_at: string };
+type Account = {id:string;name:string;relationship_status:string;area:string|null;city:string|null};
+type Opportunity = {id:string;title:string;created_at:string;amount:number|null;currency:string};
 type Visit = { id: string; visit_at: string; channel: string; outcome: string | null; notes: string | null; promised_item: string | null; follow_up_required: boolean; site_id: string | null };
 type FollowUp = { id: string; title: string; description: string | null; due_at: string | null; priority: string; status: string; outcome: string | null; task_type: string };
 type Contribution = { id: string; contribution_type: string; notes: string | null; recorded_at: string; lead_id: string | null; opportunity_id: string | null };
@@ -26,6 +28,8 @@ export const MyMarketingWorkspace: React.FC = () => {
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [contributions, setContributions] = useState<Contribution[]>([]);
@@ -37,7 +41,7 @@ export const MyMarketingWorkspace: React.FC = () => {
   const [completionNotes, setCompletionNotes] = useState<Record<string,string>>({});
   const [leadDraft, setLeadDraft] = useState({
     full_name:'', organization_name:'', phone:'', alternate_phone:'', email:'', job_title:'',
-    customer_segment:'developer', account_name:'', site_name:'', area:'', city:'', site_address:'',
+    customer_segment:'developer', existing_account_id:'', account_name:'', site_name:'', area:'', city:'', site_address:'',
     interest_description:'', source_channel:'cold_visit', preferred_contact_method:'call', marketing_opt_in:false
   });
   const [visitDraft, setVisitDraft] = useState({
@@ -45,7 +49,8 @@ export const MyMarketingWorkspace: React.FC = () => {
     site_address:'', contact_name:'', contact_title:'', phone:'', email:'', outcome:'', notes:'',
     promised_item:'', follow_up_required:false, follow_up_due_at:''
   });
-  const [taskDraft, setTaskDraft] = useState({ title:'', description:'', due_at:localDateTime(), priority:'normal' });
+  const [taskDraft, setTaskDraft] = useState({ title:'', description:'', due_at:localDateTime(), priority:'normal', account_id:'', contact_id:'' });
+  const [contributionDraft, setContributionDraft] = useState({ record_type:'lead', record_id:'', contribution_type:'inspection_support', notes:'' });
   const [referralDraft, setReferralDraft] = useState({
     target_company_slug:'rehab-global-resources', lead_id:'', customer_name:'',
     organization_name:'', phone:'', email:'', interest_description:''
@@ -69,7 +74,7 @@ export const MyMarketingWorkspace: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const [leadResult, visitResult, taskResult, contributionResult, referralResult] = await Promise.all([
+      const [leadResult, visitResult, taskResult, contributionResult, referralResult, accountResult, opportunityResult] = await Promise.all([
         supabase.from('crm_leads').select('id,full_name,organization_name,phone,email,status,interest_description,created_at')
           .eq('company_id',id).eq('originator_id',user.id).order('created_at',{ascending:false}).limit(100),
         supabase.from('crm_visits').select('id,visit_at,channel,outcome,notes,promised_item,follow_up_required,site_id')
@@ -79,15 +84,20 @@ export const MyMarketingWorkspace: React.FC = () => {
         supabase.from('crm_contributors').select('id,contribution_type,notes,recorded_at,lead_id,opportunity_id')
           .eq('company_id',id).eq('employee_id',user.id).order('recorded_at',{ascending:false}).limit(200),
         supabase.from('crm_cross_company_referrals').select('id,customer_name,organization_name,target_company_id,status,created_at')
-          .eq('source_company_id',id).eq('originator_id',user.id).order('created_at',{ascending:false}).limit(100)
+          .eq('source_company_id',id).eq('originator_id',user.id).order('created_at',{ascending:false}).limit(100),
+        supabase.from('crm_accounts').select('id,name,relationship_status,area,city').eq('company_id',id).is('merged_into_account_id',null).order('name').limit(200),
+        supabase.from('crm_opportunities').select('id,title,created_at,amount,currency').eq('company_id',id)
+          .or('originator_id.eq.'+user.id+',assigned_to.eq.'+user.id+',created_by.eq.'+user.id).order('created_at',{ascending:false}).limit(100)
       ]);
-      const failure = leadResult.error || visitResult.error || taskResult.error || contributionResult.error || referralResult.error;
+      const failure = leadResult.error || visitResult.error || taskResult.error || contributionResult.error || referralResult.error || accountResult.error || opportunityResult.error;
       if (failure) throw failure;
       setLeads((leadResult.data||[]) as Lead[]);
       setVisits((visitResult.data||[]) as Visit[]);
       setFollowups((taskResult.data||[]) as FollowUp[]);
       setContributions((contributionResult.data||[]) as Contribution[]);
       setReferrals((referralResult.data||[]) as Referral[]);
+      setAccounts((accountResult.data||[]) as Account[]);
+      setOpportunities((opportunityResult.data||[]) as Opportunity[]);
     } catch (e: any) {
       setError(e?.message || 'Unable to load your marketing workspace.');
     } finally {
@@ -138,11 +148,12 @@ export const MyMarketingWorkspace: React.FC = () => {
         p_account_name:leadDraft.account_name.trim()||null,p_site_name:leadDraft.site_name.trim()||null,
         p_area:leadDraft.area.trim()||null,p_city:leadDraft.city.trim()||null,
         p_site_address:leadDraft.site_address.trim()||null,
-        p_preferred_contact_method:leadDraft.preferred_contact_method||null,p_marketing_opt_in:leadDraft.marketing_opt_in
+        p_preferred_contact_method:leadDraft.preferred_contact_method||null,p_marketing_opt_in:leadDraft.marketing_opt_in,
+        p_existing_account_id:leadDraft.existing_account_id||null
       });
       if(rpcError) throw rpcError;
       setLeadDraft({full_name:'',organization_name:'',phone:'',alternate_phone:'',email:'',job_title:'',
-        customer_segment:'developer',account_name:'',site_name:'',area:'',city:'',site_address:'',
+        customer_segment:'developer',existing_account_id:'',account_name:'',site_name:'',area:'',city:'',site_address:'',
         interest_description:'',source_channel:'cold_visit',preferred_contact_method:'call',marketing_opt_in:false});
       setTab('leads');
     },'Lead saved. Your original source attribution has been recorded.');
@@ -175,12 +186,27 @@ export const MyMarketingWorkspace: React.FC = () => {
     await runSave(async()=>{
       const {error:rpcError}=await (supabase as any).rpc('crm_create_marketing_followup',{
         p_company_id:companyId,p_title:taskDraft.title.trim(),p_due_at:new Date(taskDraft.due_at).toISOString(),
-        p_priority:taskDraft.priority,p_description:taskDraft.description.trim()||null
+        p_priority:taskDraft.priority,p_description:taskDraft.description.trim()||null,
+        p_account_id:taskDraft.account_id||null,p_contact_id:taskDraft.contact_id||null
       });
       if(rpcError) throw rpcError;
-      setTaskDraft({title:'',description:'',due_at:localDateTime(),priority:'normal'});
+      setTaskDraft({title:'',description:'',due_at:localDateTime(),priority:'normal',account_id:'',contact_id:''});
       setTab('followups');
     },'Follow-up saved and assigned to you.');
+  };
+
+  const saveContribution = async (event:React.FormEvent) => {
+    event.preventDefault();
+    await runSave(async()=>{
+      if(!contributionDraft.record_id) throw new Error('Select a lead or opportunity.');
+      const row:any={company_id:companyId,employee_id:user?.id,recorded_by:user?.id,
+        contribution_type:contributionDraft.contribution_type,notes:contributionDraft.notes.trim()||null};
+      if(contributionDraft.record_type==='lead') row.lead_id=contributionDraft.record_id;
+      else row.opportunity_id=contributionDraft.record_id;
+      const {error:insertError}=await supabase.from('crm_contributors').insert(row);
+      if(insertError) throw insertError;
+      setContributionDraft({record_type:'lead',record_id:'',contribution_type:'inspection_support',notes:''});
+    },'Your contribution has been recorded separately from the original lead source.');
   };
 
   const submitReferral = async (event:React.FormEvent) => {
@@ -289,7 +315,8 @@ export const MyMarketingWorkspace: React.FC = () => {
               <Field label="Person's role / title"><input value={leadDraft.job_title} onChange={e=>setLeadDraft(p=>({...p,job_title:e.target.value}))} className={inputClass}/></Field>
               <Field label="Customer segment"><select value={leadDraft.customer_segment} onChange={e=>setLeadDraft(p=>({...p,customer_segment:e.target.value}))} className={inputClass}>{['developer','homeowner','contractor','architect','engineer','facility_manager','distributor','corporate','other'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></Field>
               <Field label="Source channel"><select value={leadDraft.source_channel} onChange={e=>setLeadDraft(p=>({...p,source_channel:e.target.value}))} className={inputClass}><ChannelOptions/></select></Field>
-              <Field label="Customer / account name"><input value={leadDraft.account_name} onChange={e=>setLeadDraft(p=>({...p,account_name:e.target.value}))} placeholder="Company or individual name" className={inputClass}/></Field>
+              <Field label="Existing customer / account (optional)"><select value={leadDraft.existing_account_id} onChange={e=>setLeadDraft(p=>({...p,existing_account_id:e.target.value}))} className={inputClass}><option value="">Create or match by account name</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.relationship_status.replaceAll('_',' ')}</option>)}</select></Field>
+              {!leadDraft.existing_account_id&&<Field label="New customer / account name"><input value={leadDraft.account_name} onChange={e=>setLeadDraft(p=>({...p,account_name:e.target.value}))} placeholder="Company or individual name" className={inputClass}/></Field>}
               <Field label="Site / project name"><input value={leadDraft.site_name} onChange={e=>setLeadDraft(p=>({...p,site_name:e.target.value}))} className={inputClass}/></Field>
               <Field label="Area"><input value={leadDraft.area} onChange={e=>setLeadDraft(p=>({...p,area:e.target.value}))} placeholder="e.g. Ikorodu" className={inputClass}/></Field>
               <Field label="City"><input value={leadDraft.city} onChange={e=>setLeadDraft(p=>({...p,city:e.target.value}))} className={inputClass}/></Field>
@@ -332,14 +359,23 @@ export const MyMarketingWorkspace: React.FC = () => {
           {tab==='followups'&&<section className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><FollowupGroup title="Today" items={groups.today}/><FollowupGroup title="Upcoming" items={groups.upcoming}/><FollowupGroup title="Overdue" items={groups.overdue}/><FollowupGroup title="Completed" items={groups.completed}/></div>
             <div className="grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
-              <form onSubmit={saveFollowup} className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Create follow-up</h3><p className="mt-1 text-xs text-slate-500">The task will be assigned to you.</p><div className="mt-4 space-y-3"><Field label="Next action *"><input required value={taskDraft.title} onChange={e=>setTaskDraft(p=>({...p,title:e.target.value}))} placeholder="Call about paint sample" className={inputClass}/></Field><Field label="Due date and time *"><input required type="datetime-local" value={taskDraft.due_at} onChange={e=>setTaskDraft(p=>({...p,due_at:e.target.value}))} className={inputClass}/></Field><Field label="Priority"><select value={taskDraft.priority} onChange={e=>setTaskDraft(p=>({...p,priority:e.target.value}))} className={inputClass}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></Field><Field label="Details"><textarea rows={3} value={taskDraft.description} onChange={e=>setTaskDraft(p=>({...p,description:e.target.value}))} className={inputClass}/></Field><button disabled={saving} className="w-full rounded-xl bg-[#087f5b] px-4 py-2.5 text-sm font-bold text-white">Save follow-up</button></div></form>
+              <form onSubmit={saveFollowup} className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Create follow-up</h3><p className="mt-1 text-xs text-slate-500">The task will be assigned to you.</p><div className="mt-4 space-y-3"><Field label="Next action *"><input required value={taskDraft.title} onChange={e=>setTaskDraft(p=>({...p,title:e.target.value}))} placeholder="Call about paint sample" className={inputClass}/></Field><Field label="Due date and time *"><input required type="datetime-local" value={taskDraft.due_at} onChange={e=>setTaskDraft(p=>({...p,due_at:e.target.value}))} className={inputClass}/></Field><Field label="Priority"><select value={taskDraft.priority} onChange={e=>setTaskDraft(p=>({...p,priority:e.target.value}))} className={inputClass}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></Field><Field label="Related customer / account"><select value={taskDraft.account_id} onChange={e=>setTaskDraft(p=>({...p,account_id:e.target.value,contact_id:''}))} className={inputClass}><option value="">No linked account</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+                <Field label="Details"><textarea rows={3} value={taskDraft.description} onChange={e=>setTaskDraft(p=>({...p,description:e.target.value}))} className={inputClass}/></Field><button disabled={saving} className="w-full rounded-xl bg-[#087f5b] px-4 py-2.5 text-sm font-bold text-white">Save follow-up</button></div></form>
               <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">My follow-up queue</h3><div className="mt-4 divide-y divide-slate-100">{followups.map(t=><div key={t.id} className="py-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-semibold">{t.title}</p><p className="mt-1 text-xs text-slate-500">{prettyDate(t.due_at)} · {t.description||'No additional notes'}</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{t.status.replaceAll('_',' ')} · {t.priority}</span></div>{!['completed','cancelled'].includes(t.status.toLowerCase())&&<div className="mt-2 flex flex-wrap gap-2"><input value={completionNotes[t.id]||''} onChange={e=>setCompletionNotes(p=>({...p,[t.id]:e.target.value}))} placeholder="Record outcome before completing" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs"/><button disabled={saving} onClick={()=>setTaskCompleted(t,true)} type="button" className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">Complete</button></div>}{t.status.toLowerCase()==='completed'&&<div className="mt-2 flex items-center justify-between gap-2"><p className="text-xs text-slate-500">Outcome: {t.outcome||'Not recorded'}</p><button disabled={saving} onClick={()=>setTaskCompleted(t,false)} type="button" className="text-xs font-semibold text-emerald-700">Reopen</button></div>}</div>)}{!followups.length&&<p className="py-8 text-sm text-slate-400">Your follow-ups will appear here.</p>}</div></section>
             </div>
           </section>}
 
-          {tab==='contributions'&&<section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-lg font-bold">My Contributions</h3><p className="mt-1 text-sm text-slate-500">Lead origin, inspection support, technical input, follow-up, quotation and closing contributions are credited separately.</p>
-            <div className="mt-4 divide-y divide-slate-100">{contributions.map(c=><div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold capitalize">{c.contribution_type.replaceAll('_',' ')}</p><p className="mt-1 text-xs text-slate-500">{c.notes||'Contribution recorded'}</p></div><span className="text-xs text-slate-400">{prettyDate(c.recorded_at)}</span></div>)}{!contributions.length&&<p className="py-8 text-sm text-slate-400">Your credited contributions will appear here.</p>}</div>
-          </section>}
+          {tab==='contributions'&&<div className="grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
+            <form onSubmit={saveContribution} className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Record my contribution</h3><p className="mt-1 text-xs text-slate-500">Your original-source credit is automatic and cannot be replaced here.</p><div className="mt-4 space-y-3">
+              <Field label="Related record"><select value={contributionDraft.record_type} onChange={e=>setContributionDraft(p=>({...p,record_type:e.target.value,record_id:''}))} className={inputClass}><option value="lead">My lead</option><option value="opportunity">My opportunity / deal</option></select></Field>
+              <Field label="Lead / opportunity"><select required value={contributionDraft.record_id} onChange={e=>setContributionDraft(p=>({...p,record_id:e.target.value}))} className={inputClass}><option value="">Select record</option>{contributionDraft.record_type==='lead'?leads.map(l=><option key={l.id} value={l.id}>{l.full_name}</option>):opportunities.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
+              <Field label="Contribution type"><select value={contributionDraft.contribution_type} onChange={e=>setContributionDraft(p=>({...p,contribution_type:e.target.value}))} className={inputClass}>{['first_contact','inspection_support','technical_support','follow_up_owner','quotation_negotiation','closer','relationship_owner'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></Field>
+              <Field label="Notes / evidence"><textarea rows={3} value={contributionDraft.notes} onChange={e=>setContributionDraft(p=>({...p,notes:e.target.value}))} className={inputClass}/></Field>
+              <button disabled={saving||!contributionDraft.record_id} className="w-full rounded-xl bg-[#087f5b] px-4 py-2.5 text-sm font-bold text-white">Record contribution</button>
+            </div></form>
+            <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-lg font-bold">My Contributions</h3><p className="mt-1 text-sm text-slate-500">Lead origin, inspection support, technical input, follow-up, quotation and closing contributions are credited separately.</p>
+              <div className="mt-4 divide-y divide-slate-100">{contributions.map(c=><div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold capitalize">{c.contribution_type.replaceAll('_',' ')}</p><p className="mt-1 text-xs text-slate-500">{c.notes||'Contribution recorded'}</p></div><span className="text-xs text-slate-400">{prettyDate(c.recorded_at)}</span></div>)}{!contributions.length&&<p className="py-8 text-sm text-slate-400">Your credited contributions will appear here.</p>}</div>
+            </section></div>}
 
           {tab==='referrals'&&<section className="grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
             <form onSubmit={submitReferral} className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Refer to Other Company</h3><p className="mt-1 text-xs text-slate-500">The destination company will review the referral. Your original source credit is preserved.</p>
