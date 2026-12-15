@@ -1052,6 +1052,13 @@ begin
   if new.opt_out and nullif(trim(coalesce(new.opt_out_reason,'')),'') is null then
     raise exception 'A reason is required when a customer account opts out of contact';
   end if;
+  return new;
+end;
+$function$;
+create or replace function public.crm_validate_contact_preferences()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
   if new.do_not_contact and new.marketing_opt_in then
     raise exception 'A contact marked Do Not Contact cannot be opted in for marketing messages';
   end if;
@@ -1066,7 +1073,7 @@ create trigger crm_accounts_validate_contact_preferences before insert or update
 for each row execute function public.crm_validate_account_contact_preferences();
 drop trigger if exists crm_contacts_validate_contact_preferences on public.crm_contacts;
 create trigger crm_contacts_validate_contact_preferences before insert or update of do_not_contact,marketing_opt_in,consent_recorded_at on public.crm_contacts
-for each row execute function public.crm_validate_account_contact_preferences();
+for each row execute function public.crm_validate_contact_preferences();
 
 create or replace function public.crm_validate_task_completion_outcome()
 returns trigger language plpgsql security invoker set search_path=public,pg_temp
