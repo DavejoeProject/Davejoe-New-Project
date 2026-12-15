@@ -741,6 +741,33 @@ $function$;
 revoke all on function public.crm_escalate_overdue_followups() from public,anon;
 grant execute on function public.crm_escalate_overdue_followups() to authenticated;
 
+-- Manager-only directory for assigning CRM work without depending on UCA rows.
+create or replace function public.crm_get_marketing_members(p_company_id uuid)
+returns table(user_id uuid,display_name text,email text,role_slug text)
+language sql stable security definer set search_path=public,pg_temp
+as $function$
+ select p.id,
+   coalesce(nullif(trim(p.display_name),''),nullif(trim(concat_ws(' ',p.first_name,p.last_name)),''),p.email),
+   p.email,
+   r.slug
+ from public.profiles p
+ join public.user_roles ur on ur.user_id=p.id
+ join public.roles r on r.id=ur.role_id
+ join public.companies c on c.id=p_company_id
+ where p.status::text='active'
+   and c.is_active=true
+   and public.crm_marketing_company_access(p_company_id,auth.uid())
+   and public.auth_has_permission_code('crm.view',auth.uid())
+   and (
+     r.slug in ('admin','management','executive_director')
+     or (c.slug='davejoe-interiors' and r.slug in ('supervisor','technical','artisan','procurement','accounts','social_media_manager','crm_sales'))
+     or (c.slug='rehab-global-resources' and r.slug in ('rehab_inventory_cs','rehab_machine_operator','crm_sales'))
+   )
+ order by p.email;
+$function$;
+revoke all on function public.crm_get_marketing_members(uuid) from public,anon;
+grant execute on function public.crm_get_marketing_members(uuid) to authenticated;
+
 comment on function public.crm_escalate_overdue_followups() is
  'Management-triggered idempotent escalation of follow-ups more than 24 hours overdue; pg_cron is not required.';
 
