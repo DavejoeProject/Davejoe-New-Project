@@ -126,7 +126,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
      setMembers((memberR.data||[]) as Member[]); setTasks((taskR.data||[]) as Task[]);
    }catch(e:any){setError(e?.message||'Unable to load CRM operations data.');}
    finally{setLoading(false);}
- },[]);
+ },[companies]);
 
  useEffect(()=>{loadCompanies().catch((e:any)=>{setError(e?.message||'Unable to load companies.');setLoading(false);});},[loadCompanies]);
  useEffect(()=>{if(companyId) loadData(companyId);},[companyId,loadData]);
