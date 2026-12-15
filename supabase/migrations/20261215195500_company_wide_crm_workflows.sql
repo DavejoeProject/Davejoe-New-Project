@@ -143,6 +143,34 @@ drop trigger if exists crm_opportunities_assignment_history on public.crm_opport
 create trigger crm_opportunities_assignment_history after update of assigned_to on public.crm_opportunities
 for each row execute function public.crm_log_assignment_change();
 
+create or replace function public.crm_notify_lead_assignment()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.assigned_to is not null and (tg_op='INSERT' or new.assigned_to is distinct from old.assigned_to) then
+    insert into public.notifications(
+      recipient_user_id,actor_user_id,title,message,notification_type,source_module,severity,
+      related_table,related_record_id,action_route,event_key,metadata
+    )
+    select new.assigned_to,auth.uid(),'CRM lead assigned to you',
+      'You are now the follow-up owner for '||coalesce(new.full_name,'a CRM lead')||'.',
+      'assignment','crm','normal','crm_leads',new.id,'/my-marketing',
+      'crm-lead-assigned:'||new.id::text||':'||new.assigned_to::text,
+      jsonb_build_object('company_id',new.company_id,'lead_id',new.id)
+    where not exists (
+      select 1 from public.notifications n
+      where n.recipient_user_id=new.assigned_to
+        and n.event_key='crm-lead-assigned:'||new.id::text||':'||new.assigned_to::text
+    );
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_notify_lead_assignment() from public,anon,authenticated;
+drop trigger if exists crm_leads_notify_assignment on public.crm_leads;
+create trigger crm_leads_notify_assignment after insert or update of assigned_to on public.crm_leads
+for each row execute function public.crm_notify_lead_assignment();
+
 create or replace function public.crm_notify_task_assignment()
 returns trigger language plpgsql security definer set search_path=public,pg_temp
 as $function$
