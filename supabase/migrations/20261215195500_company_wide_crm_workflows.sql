@@ -282,7 +282,6 @@ begin
         and regexp_replace(coalesce(c.phone,''),'[^0-9]','','g')=regexp_replace(p_phone,'[^0-9]','','g'))
       or (nullif(lower(trim(coalesce(p_email,''))),'') is not null and lower(trim(coalesce(c.email,'')))=lower(trim(p_email)))
     )
-    and (c.originator_id=v_user or c.created_by=v_user or public.auth_has_permission_code('crm.view',v_user))
   order by c.created_at asc limit 1;
 
   if v_contact is null then
@@ -432,7 +431,6 @@ begin
        or (nullif(lower(trim(coalesce(p_email,''))),'') is not null and lower(trim(coalesce(c.email,'')))=lower(trim(p_email)))
        or (lower(trim(c.full_name))=lower(trim(p_contact_name)) and coalesce(c.job_title,'')=coalesce(p_contact_title,''))
       )
-      and (c.originator_id=v_user or c.created_by=v_user or public.auth_has_permission_code('crm.view',v_user))
     order by c.created_at asc limit 1;
     if v_contact is null then
       insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,email,originator_id,created_by)
@@ -652,8 +650,10 @@ begin
   if not found or not public.crm_marketing_company_access(v_review.company_id,v_user) then
     raise exception 'Duplicate review not found or not authorised';
   end if;
-  if p_decision in ('not_duplicate','dismiss') then
-    update public.crm_duplicate_reviews set status=p_decision,review_reason=trim(p_reason),reviewed_by=v_user,reviewed_at=now()
+  if p_decision in ('not_duplicate','dismiss','dismissed') then
+    update public.crm_duplicate_reviews
+    set status=case when p_decision='not_duplicate' then 'not_duplicate' else 'dismissed' end,
+        review_reason=trim(p_reason),reviewed_by=v_user,reviewed_at=now()
     where id=p_review_id;
     return;
   end if;
@@ -1296,5 +1296,115 @@ grant execute on function public.crm_create_customer_care(uuid,text,text,timesta
 comment on table public.crm_task_assignment_history is 'Immutable assignment history for follow-up tasks.';
 comment on function public.crm_set_opportunity_outcome(uuid,text,text) is 'Lost, Deferred and Nurture outcomes require a reason. Won is reserved for verified business handoffs.';
 comment on function public.crm_create_customer_care(uuid,text,text,timestamptz,uuid,uuid,uuid,uuid,uuid,text) is 'Creates a customer-care case and its assigned follow-up task atomically.';
+
+
+-- Enforce company and employee-visible relationship links on direct table writes as well as RPC paths.
+create or replace function public.crm_validate_relationship_links()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_account uuid;
+begin
+  if tg_table_name='crm_leads' then
+    if new.account_id is not null then
+      select a.id into v_account from public.crm_accounts a
+      where a.id=new.account_id and a.company_id=new.company_id;
+      if v_account is null then raise exception 'Selected customer account is not available to your user'; end if;
+    end if;
+    if new.contact_id is not null and not exists(
+      select 1 from public.crm_contacts c
+      where c.id=new.contact_id and c.company_id=new.company_id
+        and (new.account_id is null or c.account_id=new.account_id)
+    ) then raise exception 'Selected contact is not available under this customer account'; end if;
+    if new.site_id is not null and not exists(
+      select 1 from public.crm_sites s
+      where s.id=new.site_id and s.company_id=new.company_id
+        and (new.account_id is null or s.account_id=new.account_id)
+    ) then raise exception 'Selected site is not available under this customer account'; end if;
+  elsif tg_table_name='crm_opportunities' then
+    if new.account_id is not null and not exists(select 1 from public.crm_accounts a where a.id=new.account_id and a.company_id=new.company_id) then
+      raise exception 'Selected customer account is not available to your user';
+    end if;
+    if new.site_id is not null and not exists(select 1 from public.crm_sites s where s.id=new.site_id and s.company_id=new.company_id and (new.account_id is null or s.account_id=new.account_id)) then
+      raise exception 'Selected site is not available under this customer account';
+    end if;
+  elsif tg_table_name='crm_tasks' then
+    if new.account_id is not null and not exists(select 1 from public.crm_accounts a where a.id=new.account_id and a.company_id=new.company_id) then
+      raise exception 'Selected customer account is not available to your user';
+    end if;
+    if new.contact_id is not null and not exists(select 1 from public.crm_contacts c where c.id=new.contact_id and c.company_id=new.company_id and (new.account_id is null or c.account_id=new.account_id)) then
+      raise exception 'Selected contact is not available under this customer account';
+    end if;
+    if new.lead_id is not null and not exists(select 1 from public.crm_leads l where l.id=new.lead_id and l.company_id=new.company_id) then
+      raise exception 'Selected lead is not available to your user';
+    end if;
+    if new.opportunity_id is not null and not exists(select 1 from public.crm_opportunities o where o.id=new.opportunity_id and o.company_id=new.company_id) then
+      raise exception 'Selected opportunity is not available to your user';
+    end if;
+  elsif tg_table_name='crm_activities' then
+    if new.lead_id is not null and not exists(select 1 from public.crm_leads l where l.id=new.lead_id and l.company_id=new.company_id) then
+      raise exception 'Selected lead is not available to your user';
+    end if;
+    if new.opportunity_id is not null and not exists(select 1 from public.crm_opportunities o where o.id=new.opportunity_id and o.company_id=new.company_id) then
+      raise exception 'Selected opportunity is not available to your user';
+    end if;
+    if new.account_id is not null and not exists(select 1 from public.crm_accounts a where a.id=new.account_id and a.company_id=new.company_id) then
+      raise exception 'Selected customer account is not available to your user';
+    end if;
+    if new.site_id is not null and not exists(select 1 from public.crm_sites s where s.id=new.site_id and s.company_id=new.company_id and (new.account_id is null or s.account_id=new.account_id)) then
+      raise exception 'Selected site is not available under this customer account';
+    end if;
+  elsif tg_table_name='crm_visits' then
+    if new.account_id is not null and not exists(select 1 from public.crm_accounts a where a.id=new.account_id and a.company_id=new.company_id) then
+      raise exception 'Selected customer account is not available to your user';
+    end if;
+    if new.contact_id is not null and not exists(select 1 from public.crm_contacts c where c.id=new.contact_id and c.company_id=new.company_id and (new.account_id is null or c.account_id=new.account_id)) then
+      raise exception 'Selected contact is not available under this customer account';
+    end if;
+    if new.site_id is not null and not exists(select 1 from public.crm_sites s where s.id=new.site_id and s.company_id=new.company_id and (new.account_id is null or s.account_id=new.account_id)) then
+      raise exception 'Selected site is not available under this customer account';
+    end if;
+    if new.lead_id is not null and not exists(select 1 from public.crm_leads l where l.id=new.lead_id and l.company_id=new.company_id) then
+      raise exception 'Selected lead is not available to your user';
+    end if;
+    if new.opportunity_id is not null and not exists(select 1 from public.crm_opportunities o where o.id=new.opportunity_id and o.company_id=new.company_id) then
+      raise exception 'Selected opportunity is not available to your user';
+    end if;
+  elsif tg_table_name='crm_contributors' then
+    if new.lead_id is not null and not exists(select 1 from public.crm_leads l where l.id=new.lead_id and l.company_id=new.company_id) then
+      raise exception 'Selected lead is not available to your user';
+    end if;
+    if new.opportunity_id is not null and not exists(select 1 from public.crm_opportunities o where o.id=new.opportunity_id and o.company_id=new.company_id) then
+      raise exception 'Selected opportunity is not available to your user';
+    end if;
+  elsif tg_table_name='crm_accounts' then
+    if new.linked_client_id is not null and not exists(select 1 from public.clients c where c.id=new.linked_client_id and c.company_id=new.company_id) then
+      raise exception 'Selected client record is not available to your user';
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+
+drop trigger if exists crm_leads_validate_relationship_links on public.crm_leads;
+create trigger crm_leads_validate_relationship_links before insert or update of account_id,contact_id,site_id on public.crm_leads
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_opportunities_validate_relationship_links on public.crm_opportunities;
+create trigger crm_opportunities_validate_relationship_links before insert or update of account_id,site_id on public.crm_opportunities
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_tasks_validate_relationship_links on public.crm_tasks;
+create trigger crm_tasks_validate_relationship_links before insert or update of account_id,contact_id,lead_id,opportunity_id on public.crm_tasks
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_activities_validate_relationship_links on public.crm_activities;
+create trigger crm_activities_validate_relationship_links before insert or update of account_id,site_id,lead_id,opportunity_id on public.crm_activities
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_visits_validate_relationship_links on public.crm_visits;
+create trigger crm_visits_validate_relationship_links before insert or update of account_id,site_id,contact_id,lead_id,opportunity_id on public.crm_visits
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_contributors_validate_relationship_links on public.crm_contributors;
+create trigger crm_contributors_validate_relationship_links before insert or update of lead_id,opportunity_id on public.crm_contributors
+for each row execute function public.crm_validate_relationship_links();
+drop trigger if exists crm_accounts_validate_linked_client on public.crm_accounts;
+create trigger crm_accounts_validate_linked_client before insert or update of linked_client_id on public.crm_accounts
+for each row execute function public.crm_validate_relationship_links();
 
 commit;
