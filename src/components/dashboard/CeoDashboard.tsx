@@ -480,6 +480,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
     setCurrentModule(mod);
     const routeByModule: Partial<Record<DashboardNavKey, string>> = {
       'communication-centre': `${basePath}/communication-centre`,
+      crm: '/crm',
       'client-partners': `${basePath}/client-partners`,
       'client-portal': `${basePath}/client-portal`,
       'service-requests': `${basePath}/service-requests`,
