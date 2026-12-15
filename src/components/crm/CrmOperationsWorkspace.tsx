@@ -16,9 +16,10 @@ type Site={id:string;account_id:string;name:string;area:string|null;city:string|
 type Duplicate={id:string;lead_id:string;candidate_lead_id:string;match_type:string;match_score:number;status:string;detected_at:string;review_reason:string|null};
 type Contributor={id:string;employee_id:string;contribution_type:string;lead_id:string|null;opportunity_id:string|null;notes:string|null;recorded_at:string};
 type Referral={id:string;source_company_id:string;target_company_id:string;source_lead_id:string|null;originator_id:string;customer_name:string;organization_name:string|null;phone:string|null;status:string;created_at:string;review_note:string|null};
-type Opportunity={id:string;title:string;lead_id:string|null;stage_id:string;amount:number|null;currency:string;originator_id:string|null;assigned_to:string|null;account_id:string|null;created_at:string};
+type Opportunity={id:string;title:string;lead_id:string|null;stage_id:string;amount:number|null;currency:string;originator_id:string|null;assigned_to:string|null;account_id:string|null;outcome_status:string;lost_reason:string|null;deferred_reason:string|null;created_at:string};
 type Link={id:string;opportunity_id:string;handoff_type:string;project_id:string|null;quotation_contract_id:string|null;inventory_sale_id:string|null;verification_status:string;verified_at:string|null;verification_note:string|null};
-type Care={id:string;care_type:string;subject:string;status:string;owner_id:string|null;due_at:string|null;project_id:string|null;complaint_id:string|null;created_at:string};
+type Care={id:string;care_type:string;subject:string;description:string|null;status:string;owner_id:string|null;due_at:string|null;project_id:string|null;complaint_id:string|null;resolution_summary:string|null;created_at:string};
+type Complaint={id:string;reference_no:string;subject:string;project_id:string;client_id:string;status:string};
 type Score={company_id:string;employee_id:string;visits_logged:number;unique_sites_visited:number;leads_originated:number;leads_qualified:number;followups_completed:number;verified_transactions_sourced:number;additional_contributions:number};
 type VisitSummary={visit_date:string;area:string;visits_completed:number;unique_sites:number;people_met:number;followups_requested:number;employee_id:string};
 type Task={id:string;title:string;due_at:string|null;priority:string;status:string;assigned_to:string|null;created_by:string|null;lead_id:string|null;opportunity_id:string|null};
@@ -53,6 +54,10 @@ export const CrmOperationsWorkspace:React.FC=()=>{
  const [opportunities,setOpportunities]=useState<Opportunity[]>([]);
  const [links,setLinks]=useState<Link[]>([]);
  const [care,setCare]=useState<Care[]>([]);
+ const [complaints,setComplaints]=useState<Complaint[]>([]);
+ const [careDraft,setCareDraft]=useState({care_type:'satisfaction',subject:'',description:'',due_at:'',account_id:'',contact_id:'',project_id:'',complaint_id:'',owner_id:''});
+ const [careResolutions,setCareResolutions]=useState<Record<string,string>>({});
+ const [outcomeDrafts,setOutcomeDrafts]=useState<Record<string,{outcome:string;reason:string}>>({});
  const [scores,setScores]=useState<Score[]>([]);
  const [daily,setDaily]=useState<VisitSummary[]>([]);
  const [projects,setProjects]=useState<Project[]>([]);
@@ -98,7 +103,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
        supabase.from('crm_duplicate_reviews').select('id,lead_id,candidate_lead_id,match_type,match_score,status,detected_at,review_reason').eq('company_id',id).eq('status','pending').order('detected_at',{ascending:false}),
        supabase.from('crm_contributors').select('id,employee_id,contribution_type,lead_id,opportunity_id,notes,recorded_at').eq('company_id',id).order('recorded_at',{ascending:false}).limit(500),
        supabase.from('crm_cross_company_referrals').select('id,source_company_id,target_company_id,source_lead_id,originator_id,customer_name,organization_name,phone,status,created_at,review_note').or('source_company_id.eq.'+id+',target_company_id.eq.'+id).order('created_at',{ascending:false}),
-       supabase.from('crm_opportunities').select('id,title,lead_id,stage_id,amount,currency,originator_id,assigned_to,account_id,created_at').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
+       supabase.from('crm_opportunities').select('id,title,lead_id,stage_id,amount,currency,originator_id,assigned_to,account_id,outcome_status,lost_reason,deferred_reason,created_at').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('crm_business_links').select('id,opportunity_id,handoff_type,project_id,quotation_contract_id,inventory_sale_id,verification_status,verified_at,verification_note').eq('company_id',id).order('created_at',{ascending:false}),
        supabase.from('crm_customer_care').select('id,care_type,subject,status,owner_id,due_at,project_id,complaint_id,created_at').eq('company_id',id).order('due_at',{ascending:true}),
        supabase.from('crm_employee_scorecards').select('company_id,employee_id,visits_logged,unique_sites_visited,leads_originated,leads_qualified,followups_completed,verified_transactions_sourced,additional_contributions').eq('company_id',id),
@@ -111,15 +116,21 @@ export const CrmOperationsWorkspace:React.FC=()=>{
      const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error||memberR.error||taskR.error;
      if(fail) throw fail;
      const accessibleProjectIds=(projectR.data||[]).map((p:any)=>p.id);
-     const quoteResult=accessibleProjectIds.length
-       ? await supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').in('project_id',accessibleProjectIds).limit(500)
-       : {data:[],error:null};
+     const [quoteResult,complaintResult]=await Promise.all([
+       accessibleProjectIds.length
+         ? supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').in('project_id',accessibleProjectIds).limit(500)
+         : Promise.resolve({data:[],error:null}),
+       accessibleProjectIds.length
+         ? supabase.from('client_requests_complaints').select('id,reference_no,subject,project_id,client_id,status').in('project_id',accessibleProjectIds).order('created_at',{ascending:false}).limit(500)
+         : Promise.resolve({data:[],error:null})
+     ]);
      if(quoteResult.error) throw quoteResult.error;
+     if(complaintResult.error) throw complaintResult.error;
      setLeads((leadR.data||[]) as Lead[]); setVisits((visitR.data||[]) as Visit[]);
      setAccounts((accountR.data||[]) as Account[]); setContacts((contactR.data||[]) as Contact[]); setSites((siteR.data||[]) as Site[]);
      setDuplicates((duplicateR.data||[]) as Duplicate[]); setContributors((contributorR.data||[]) as Contributor[]);
      setReferrals((referralR.data||[]) as Referral[]); setOpportunities((opportunityR.data||[]) as Opportunity[]);
-     setLinks((linkR.data||[]) as Link[]); setCare((careR.data||[]) as Care[]);
+     setLinks((linkR.data||[]) as Link[]); setCare((careR.data||[]) as Care[]); setComplaints((complaintResult.data||[]) as Complaint[]);
      setScores((scoreR.data||[]) as Score[]); setDaily((dailyR.data||[]) as VisitSummary[]);
      setProjects((projectR.data||[]) as Project[]); setQuotes((quoteResult.data||[]) as Quote[]); setSales((saleR.data||[]) as Sale[]);
 
@@ -217,6 +228,41 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    if(updateError) throw updateError;
  },'Follow-up task reassigned; assignment history and notification are recorded.');
 
+ const createCustomerCare=(event:React.FormEvent)=>{event.preventDefault();return run(async()=>{
+   if(!careDraft.subject.trim()||!careDraft.due_at) throw new Error('A subject and due date are required.');
+   const {error:rpcError}=await (supabase as any).rpc('crm_create_customer_care',{
+     p_company_id:companyId,
+     p_care_type:careDraft.care_type,
+     p_subject:careDraft.subject.trim(),
+     p_due_at:new Date(careDraft.due_at).toISOString(),
+     p_account_id:careDraft.account_id||null,
+     p_contact_id:careDraft.contact_id||null,
+     p_project_id:careDraft.project_id||null,
+     p_complaint_id:careDraft.complaint_id||null,
+     p_owner_id:careDraft.owner_id||null,
+     p_description:careDraft.description.trim()||null
+   });
+   if(rpcError) throw rpcError;
+   setCareDraft({care_type:'satisfaction',subject:'',description:'',due_at:'',account_id:'',contact_id:'',project_id:'',complaint_id:'',owner_id:''});
+ },'Customer-care case and follow-up task created.');};
+
+ const resolveCustomerCare=(item:Care)=>run(async()=>{
+   const resolution=careResolutions[item.id]?.trim();
+   if(!resolution) throw new Error('Enter a resolution summary before closing this case.');
+   const {error:updateError}=await supabase.from('crm_customer_care').update({
+     status:'resolved',resolution_summary:resolution,resolved_by:user?.id,resolved_at:new Date().toISOString()
+   }).eq('id',item.id).eq('company_id',companyId);
+   if(updateError) throw updateError;
+ },'Customer-care case resolved with its history retained.');
+
+ const setOpportunityOutcome=(item:Opportunity)=>run(async()=>{
+   const draft=outcomeDrafts[item.id]||{outcome:'open',reason:''};
+   const {error:rpcError}=await (supabase as any).rpc('crm_set_opportunity_outcome',{
+     p_opportunity_id:item.id,p_outcome:draft.outcome,p_reason:draft.reason.trim()||null
+   });
+   if(rpcError) throw rpcError;
+ },'Opportunity outcome updated. A Won outcome can only come from verified business handoff.');
+
  const runEscalation=()=>run(async()=>{
    const {error:rpcError}=await (supabase as any).rpc('crm_escalate_overdue_followups');
    if(rpcError) throw rpcError;
@@ -273,9 +319,12 @@ export const CrmOperationsWorkspace:React.FC=()=>{
          </div>
        </>}
 
-       {tab==='work-queue'&&<div className="grid gap-5 xl:grid-cols-2">
+       {tab==='work-queue'&&<div className="space-y-5">
+         <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Opportunity outcomes</h3><p className="mt-1 text-sm text-slate-500">Lost, Deferred and Nurture require reasons. Won is reserved for verified business handoffs.</p><div className="mt-4 divide-y divide-slate-100">{opportunities.filter(o=>o.outcome_status!=='won').map(o=>{const draft=outcomeDrafts[o.id]||{outcome:o.outcome_status||'open',reason:''};return <div key={o.id} className="grid gap-2 py-3 md:grid-cols-[1fr_180px_1fr_auto] md:items-end"><div><p className="text-sm font-semibold">{o.title}</p><p className="mt-1 text-xs text-slate-500">{leadName(o.lead_id)} · {o.amount==null?'Value not set':new Intl.NumberFormat('en-NG',{style:'currency',currency:o.currency||'NGN',maximumFractionDigits:0}).format(o.amount)}</p></div><Field label="Outcome"><select value={draft.outcome} onChange={e=>setOutcomeDrafts(p=>({...p,[o.id]:{...draft,outcome:e.target.value}}))} className={inputClass}><option value="open">Open</option><option value="lost">Lost</option><option value="deferred">Deferred</option><option value="nurture">Nurture</option></select></Field><Field label="Reason (required for Lost / Deferred / Nurture)"><input value={draft.reason} onChange={e=>setOutcomeDrafts(p=>({...p,[o.id]:{...draft,reason:e.target.value}}))} className={inputClass}/></Field><button onClick={()=>setOpportunityOutcome(o)} disabled={saving||(['lost','deferred','nurture'].includes(draft.outcome)&&!draft.reason.trim())} className="rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-40">Save outcome</button></div>;})}{!opportunities.filter(o=>o.outcome_status!=='won').length&&<p className="py-6 text-sm text-slate-400">No open opportunities needing an outcome decision.</p>}</div></section>
+         <div className="grid gap-5 xl:grid-cols-2">
          <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">New / unassigned leads</h3><p className="mt-1 text-sm text-slate-500">Assign a follow-up owner without changing the original employee source.</p><div className="mt-4 divide-y divide-slate-100">{leads.filter(l=>!l.assigned_to&&l.status!=='duplicate').map(l=><div key={l.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{l.full_name}</p><p className="text-xs text-slate-500">{l.organization_name||l.phone||l.email||'No contact detail'} · Source: {person(l.originator_id)}</p></div><select defaultValue="" aria-label={'Assign lead '+l.full_name} onChange={e=>e.target.value&&assignLead(l,e.target.value)} disabled={saving} className="max-w-[210px] rounded-lg border border-slate-200 px-2 py-2 text-xs"><option value="">Assign follow-up owner</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name} · {m.role_slug}</option>)}</select></div></div>)}{!leads.some(l=>!l.assigned_to&&l.status!=='duplicate')&&<p className="py-6 text-sm text-slate-400">No unassigned leads at present.</p>}</div></section>
          <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Follow-up task queue</h3><p className="mt-1 text-sm text-slate-500">Reassign work and review overdue tasks.</p><div className="mt-4 divide-y divide-slate-100">{tasks.filter(t=>!['completed','cancelled'].includes(t.status.toLowerCase())).map(t=><div key={t.id} className="py-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold">{t.title}</p><p className="mt-1 text-xs text-slate-500">{fmt(t.due_at)} · {person(t.assigned_to)}</p></div><span className="text-xs text-slate-500">{t.priority}</span></div><div className="mt-2"><select defaultValue={t.assigned_to||''} aria-label={'Reassign task '+t.title} onChange={e=>e.target.value&&assignTask(t,e.target.value)} disabled={saving} className="w-full max-w-[240px] rounded-lg border border-slate-200 px-2 py-2 text-xs"><option value="">Assign task</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name} · {m.role_slug}</option>)}</select></div></div>)}{!tasks.some(t=>!['completed','cancelled'].includes(t.status.toLowerCase()))&&<p className="py-6 text-sm text-slate-400">No open CRM follow-up tasks.</p>}</div></section>
+         </div>
        </div>}
 
        {tab==='visits'&&<section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Field visits</h3><p className="mt-1 text-sm text-slate-500">Distinct location visits, people met and visit outcomes for {activeCompany.company_name}.</p><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Visit date</th><th>Employee</th><th>Account / site</th><th>Channel</th><th>Outcome</th><th>Follow-up</th></tr></thead><tbody className="divide-y divide-slate-100">{visits.map(v=><tr key={v.id}><td className="py-3">{fmt(v.visit_at)}</td><td>{person(v.employee_id)}</td><td>{accounts.find(a=>a.id===v.account_id)?.name||sites.find(s=>s.id===v.site_id)?.name||'—'}</td><td className="capitalize">{v.channel.replaceAll('_',' ')}</td><td>{v.outcome||v.notes||'—'}</td><td>{v.follow_up_required?'Required':'—'}</td></tr>)}</tbody></table>{!visits.length&&<p className="py-6 text-sm text-slate-400">No field visits recorded yet.</p>}</div></section>}
@@ -301,7 +350,21 @@ export const CrmOperationsWorkspace:React.FC=()=>{
          <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Business verification register</h3><div className="mt-4 divide-y divide-slate-100">{links.map(l=><div key={l.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{opportunityName(l.opportunity_id)}</p><p className="mt-1 text-xs text-slate-500 capitalize">{l.handoff_type.replaceAll('_',' ')} · {l.project_id?'Project linked':l.quotation_contract_id?'Quotation linked':'Sales record linked'}</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{l.verification_status}</span></div>{l.verification_status==='pending'&&canVerify&&<div className="mt-2 flex flex-wrap gap-2"><input value={handoffReasons[l.id]||''} onChange={e=>setHandoffReasons(p=>({...p,[l.id]:e.target.value}))} placeholder="Reason if rejecting" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs"/><button onClick={()=>verifyHandoff(l,'rejected')} disabled={saving} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">Reject</button><button onClick={()=>verifyHandoff(l,'verified')} disabled={saving} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">Verify</button></div>}{l.verified_at&&<p className="mt-2 text-xs text-slate-500">Verified {fmt(l.verified_at)}</p>}</div>)}{!links.length&&<p className="py-8 text-sm text-slate-400">No business handoffs have been linked yet.</p>}</div></section>
        </div>}
 
-       {tab==='aftercare'&&<section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Customers & after-sales</h3><p className="mt-1 text-sm text-slate-500">After verification, a customer-care task is created for satisfaction checks and future needs. Existing project complaints remain in the platform complaint workflow.</p><div className="mt-4 divide-y divide-slate-100">{care.map(c=><div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{c.subject}</p><p className="mt-1 text-xs text-slate-500 capitalize">{c.care_type.replaceAll('_',' ')} · Owner: {person(c.owner_id)} · Due {fmt(c.due_at)}</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{c.status.replaceAll('_',' ')}</span></div>)}{!care.length&&<p className="py-8 text-sm text-slate-400">No after-sales cases yet.</p>}</div></section>}
+       {tab==='aftercare'&&<section className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Customers & after-sales</h3><p className="mt-1 text-sm text-slate-500">After verification, a customer-care task is created for satisfaction checks and future needs. Existing project complaints remain in the platform complaint workflow.</p>
+          <form onSubmit={createCustomerCare} className="mt-5 grid gap-3 rounded-xl bg-slate-50 p-4 md:grid-cols-2">
+            <Field label="Care type"><select value={careDraft.care_type} onChange={e=>setCareDraft(p=>({...p,care_type:e.target.value}))} className={inputClass}>{['after_sales','satisfaction','complaint','reorder','reactivation','referral'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></Field>
+            <Field label="Subject *"><input required value={careDraft.subject} onChange={e=>setCareDraft(p=>({...p,subject:e.target.value}))} className={inputClass}/></Field>
+            <Field label="Customer account"><select value={careDraft.account_id} onChange={e=>setCareDraft(p=>({...p,account_id:e.target.value,contact_id:''}))} className={inputClass}><option value="">Not linked</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+            <Field label="Contact"><select value={careDraft.contact_id} onChange={e=>setCareDraft(p=>({...p,contact_id:e.target.value}))} className={inputClass}><option value="">Not linked</option>{contacts.filter(x=>!careDraft.account_id||x.account_id===careDraft.account_id).map(x=><option key={x.id} value={x.id}>{x.full_name}</option>)}</select></Field>
+            <Field label="Related project"><select value={careDraft.project_id} onChange={e=>setCareDraft(p=>({...p,project_id:e.target.value}))} className={inputClass}><option value="">Not linked</option>{projects.map(p=><option key={p.id} value={p.id}>{p.project_code} · {p.name}</option>)}</select></Field>
+            <Field label="Existing complaint (optional)"><select value={careDraft.complaint_id} onChange={e=>setCareDraft(p=>({...p,complaint_id:e.target.value}))} className={inputClass}><option value="">No complaint linked</option>{complaints.map(x=><option key={x.id} value={x.id}>{x.reference_no} · {x.subject}</option>)}</select></Field>
+            <Field label="Follow-up owner"><select value={careDraft.owner_id} onChange={e=>setCareDraft(p=>({...p,owner_id:e.target.value}))} className={inputClass}><option value="">Assign to me</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name} · {m.role_slug}</option>)}</select></Field>
+            <Field label="Due date and time *"><input required type="datetime-local" value={careDraft.due_at} onChange={e=>setCareDraft(p=>({...p,due_at:e.target.value}))} className={inputClass}/></Field>
+            <div className="md:col-span-2"><Field label="Details"><textarea rows={2} value={careDraft.description} onChange={e=>setCareDraft(p=>({...p,description:e.target.value}))} className={inputClass}/></Field></div>
+            <div className="md:col-span-2 flex justify-end"><button disabled={saving} className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Create customer-care case</button></div>
+          </form>
+        </div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="divide-y divide-slate-100">{care.map(c=><div key={c.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-semibold">{c.subject}</p><p className="mt-1 text-xs text-slate-500 capitalize">{c.care_type.replaceAll('_',' ')} · Owner: {person(c.owner_id)} · Due {fmt(c.due_at)}</p>{c.description&&<p className="mt-1 text-xs text-slate-500">{c.description}</p>}</div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{c.status.replaceAll('_',' ')}</span></div>{!['resolved','closed'].includes(c.status)&&<div className="mt-2 flex flex-wrap gap-2"><input value={careResolutions[c.id]||''} onChange={e=>setCareResolutions(p=>({...p,[c.id]:e.target.value}))} placeholder="Resolution summary before closing" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs"/><button onClick={()=>resolveCustomerCare(c)} disabled={saving} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">Resolve case</button></div>}{c.resolution_summary&&<p className="mt-2 text-xs text-slate-500">Resolution: {c.resolution_summary}</p>}</div>)}{!care.length&&<p className="py-8 text-sm text-slate-400">No after-sales cases yet.</p>}</div></section></section>}
 
        {tab==='scorecards'&&<div className="space-y-5">
          <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Employee contribution scorecards</h3><p className="mt-1 text-sm text-slate-500">Verified work and documented activity; verbal promises are not counted as sales.</p><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="border-b border-slate-100 text-xs uppercase text-slate-400"><tr><th className="py-3">Employee</th><th>Visits</th><th>Unique sites</th><th>Leads sourced</th><th>Qualified</th><th>Follow-ups done</th><th>Verified transactions</th><th>Other contributions</th></tr></thead><tbody className="divide-y divide-slate-100">{scores.map(s=><tr key={s.employee_id}><td className="py-3 font-semibold">{person(s.employee_id)}</td><td>{s.visits_logged}</td><td>{s.unique_sites_visited}</td><td>{s.leads_originated}</td><td>{s.leads_qualified}</td><td>{s.followups_completed}</td><td>{s.verified_transactions_sourced}</td><td>{s.additional_contributions}</td></tr>)}</tbody></table>{!scores.length&&<p className="py-8 text-sm text-slate-400">Employee scorecards will populate as activity is recorded.</p>}</div></section>
