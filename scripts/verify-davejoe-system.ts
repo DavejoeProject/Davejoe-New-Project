@@ -346,15 +346,86 @@ const checks: { name: string; pass: boolean }[] = [
   },
 ];
 
+const crmHardeningPath = path.join(rootDir, 'supabase/migrations/20261215210000_crm_hardening_and_completeness.sql');
+const crmRouteGuardPath = path.join(rootDir, 'src/components/crm/CrmRouteGuard.tsx');
+const myMarketingPath = path.join(rootDir, 'src/components/crm/MyMarketingWorkspace.tsx');
+const crmOpsPath = path.join(rootDir, 'src/components/crm/CrmOperationsWorkspace.tsx');
+const crmWorkspacePath = path.join(rootDir, 'src/components/crm/CrmWorkspace.tsx');
+
+const crmHardeningSql = fs.readFileSync(crmHardeningPath, 'utf8');
+const crmRouteGuardTs = fs.readFileSync(crmRouteGuardPath, 'utf8');
+const myMarketingTs = fs.readFileSync(myMarketingPath, 'utf8');
+const crmOpsTs = fs.readFileSync(crmOpsPath, 'utf8');
+const crmWorkspaceTs = fs.readFileSync(crmWorkspacePath, 'utf8');
+
+const crmMarketingCompanyAccessBlock =
+  crmHardeningSql.match(/create or replace function public\.crm_marketing_company_access[\s\S]*?\$function\$;/i)?.[0] || '';
+const crmEscalateBlock =
+  crmHardeningSql.match(/create or replace function public\.crm_escalate_overdue_followups[\s\S]*?\$function\$;/i)?.[0] || '';
+
+const crmChecks: { name: string; pass: boolean }[] = [
+  {
+    name: 'CRM hardening migration removes crm.view company-wide bypass and enforces crm_is_company_manager',
+    pass:
+      Boolean(crmMarketingCompanyAccessBlock) &&
+      !crmMarketingCompanyAccessBlock.includes("auth_has_permission_code('crm.view'") &&
+      crmHardeningSql.includes('public.crm_is_company_manager') &&
+      crmHardeningSql.includes("'crm.operations.manage'") &&
+      crmHardeningSql.includes("'crm.reports.view'") &&
+      crmHardeningSql.includes("and r.slug = 'client_partner'"),
+  },
+  {
+    name: 'CRM escalation, duplicate detection, Rehab handoff & scorecard views uphold strict invariants',
+    pass:
+      Boolean(crmEscalateBlock) &&
+      crmEscalateBlock.includes('public.crm_user_belongs_to_company(v_task.company_id, ur.user_id)') &&
+      crmHardeningSql.includes("check (match_type in ('phone', 'email', 'organization', 'account', 'site', 'contact', 'manual'))") &&
+      crmHardeningSql.includes("lower(coalesce(v_sale.business_unit, '')) <> 'rehab_global'") &&
+      crmHardeningSql.includes("when p_decision = 'confirmed_duplicate' then 'confirmed_duplicate'") &&
+      crmHardeningSql.includes('with (security_invoker = true)') &&
+      crmHardeningSql.includes('crm-visit-evidence'),
+  },
+  {
+    name: 'CrmRouteGuard & CrmWorkspace gate /crm/operations with management CRM permissions',
+    pass:
+      crmRouteGuardTs.includes('export const CrmOperationsRouteGuard') &&
+      crmRouteGuardTs.includes("'crm.operations.manage'") &&
+      crmWorkspaceTs.includes('canAccessOperations') &&
+      !crmWorkspaceTs.includes("navigate('/management')"),
+  },
+  {
+    name: 'MyMarketingWorkspace provides all 8 sections, assigned+originated leads, rich visit capture, and mobile bottom bar',
+    pass:
+      myMarketingTs.includes("'performance'") &&
+      myMarketingTs.includes('My Performance') &&
+      myMarketingTs.includes('p_existing_account_id') &&
+      myMarketingTs.includes('p_task_type') &&
+      myMarketingTs.includes('p_evidence_url') &&
+      myMarketingTs.includes('assigned_to.eq.') &&
+      myMarketingTs.includes('Mobile quick navigation'),
+  },
+  {
+    name: 'CrmOperationsWorkspace provides Customer 360 profile, confirmed_duplicate, attribution audit log, and filtered CSV reports',
+    pass:
+      crmOpsTs.includes('Customer 360° Relationship Profile') &&
+      crmOpsTs.includes('confirmed_duplicate') &&
+      crmOpsTs.includes('Immutable attribution audit log') &&
+      crmOpsTs.includes('downloadCsv(') &&
+      crmOpsTs.includes('verified_revenue_ngn') &&
+      crmOpsTs.includes('follow_up_required'),
+  },
+];
+
 let allStaticPassed = true;
-for (const c of checks) {
+for (const c of [...checks, ...crmChecks]) {
   if (!c.pass) allStaticPassed = false;
   console.log(`  - ${c.name} - ${c.pass ? 'PASS' : 'FAIL'}`);
 }
 
 if (!allStaticPassed) {
-  console.error('FAILED: One or more static RBAC or auth integrity invariants failed.');
+  console.error('FAILED: One or more static RBAC, CRM isolation, or auth integrity invariants failed.');
   process.exit(1);
 }
 
 console.log('\n=== ALL SYSTEM AUTOMATED CHECKS COMPLETED: PASS ===');
+

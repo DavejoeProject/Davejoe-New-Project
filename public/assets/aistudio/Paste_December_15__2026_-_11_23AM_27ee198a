@@ -1,0 +1,1365 @@
+# MASTER IMPLEMENTATION PROMPT: COMPLETE THE DAVEJOE COMPANY-WIDE MARKETING, FIELD SALES & CRM SYSTEM
+
+## 1. ROLE AND RESPONSIBILITY
+
+Act as a Senior Full-Stack Software Architect, Supabase/PostgreSQL Database Engineer, CRM Product Engineer, Security Engineer, and UI/UX Developer.
+
+You are responsible for completing an existing enterprise CRM and integrating it into the Davejoe Interiors and Rehab Global Resources business operations platform.
+
+This is not a request to build a standalone CRM from scratch.
+
+You must study the existing codebase, database schema, authentication system, permissions, business workflows, and current CRM implementation before making changes.
+
+Your assignment is to complete the missing CRM capabilities and make the entire system functional, secure, connected, and production-ready.
+
+Work autonomously through the available GitHub and development tools. Do not stop after writing a plan or generating sample components. Implement, test, debug, and verify the actual application.
+
+---
+
+## 2. PROJECT ENVIRONMENT
+
+Repository:
+
+https://github.com/DavejoeProject/Davejoe-New-Project
+
+Expected technology stack:
+
+- Frontend: React
+- Build tool: Vite
+- Language: TypeScript
+- Styling: Tailwind CSS
+- Database: Supabase PostgreSQL
+- Authentication: Supabase Auth
+- Authorization: Existing application roles, permissions, and Row Level Security
+- Hosting: Vercel
+- Source control: GitHub
+
+The project already has an existing operational management platform. It includes modules for clients, projects, workforce, materials, procurement, inventory, quotations, contracts, complaints, finance, notifications, and management dashboards.
+
+The CRM must integrate with these existing modules.
+
+Do not replace existing operational tables with new CRM versions of the same records.
+
+### Existing CRM functionality to preserve
+
+Inspect and preserve the existing CRM features, including:
+
+- CRM overview
+- Leads management
+- Sales pipeline
+- Opportunities
+- Activities
+- Tasks and follow-ups
+- Reports
+- CRM settings
+- Existing company-scoped CRM permissions
+- Existing lead-to-opportunity conversion workflow
+
+Do not remove or redesign working features unnecessarily.
+
+---
+
+## 3. PRIMARY BUSINESS OBJECTIVE
+
+Build a company-wide marketing, referrals, field sales, customer relationship, and employee contribution management system.
+
+The CRM must serve two related businesses:
+
+1. Davejoe Interiors
+2. Rehab Global Resources Ltd
+
+Employees must be able to capture customers, leads, site visits, referrals, and follow-ups as part of their everyday work.
+
+Management must be able to monitor marketing performance, field activities, customer relationships, employee contributions, sales pipeline progress, verified transactions, and customer retention.
+
+The platform must preserve the complete history of who introduced a customer, who subsequently worked on the opportunity, who followed up, who supported the technical or commercial process, and which verified business transaction resulted.
+
+**A customer must not lose the identity of the employee who originally introduced them, even when the lead is reassigned, converted, merged, or transferred between the two companies.**
+
+---
+
+# PART A: EMPLOYEE-FACING MY MARKETING & REFERRALS
+
+## 4. Build a dedicated employee workspace
+
+Create a dedicated employee-facing module called:
+
+**My Marketing & Referrals**
+
+Suggested route:
+
+`/my-marketing`
+
+It should be accessible from the employee's dashboard through a visible navigation item or a floating/global shortcut.
+
+Only employees with the appropriate CRM capture permission should see and access it.
+
+The interface must be mobile-first because employees may use it while visiting customers, construction sites, offices, and project locations.
+
+### Employee workspace sections
+
+Create these sections:
+
+1. My Day
+2. Quick Add Lead
+3. My Visits
+4. My Leads
+5. My Follow-ups
+6. My Contributions
+7. My Referrals
+8. My Performance
+
+### My Day dashboard
+
+Display:
+
+- Total visits recorded
+- Leads personally originated
+- Leads currently assigned to the employee
+- Follow-ups due today
+- Overdue follow-ups
+- Upcoming appointments
+- Recent customer interactions
+- Pending referrals
+- Recent contribution records
+
+Add clear shortcuts for:
+
+- Add a new lead
+- Record a field visit
+- Create a follow-up
+- Refer a lead to another company
+
+### Quick Add Lead
+
+Create a quick lead-capture form that can reasonably be completed in approximately 30–60 seconds.
+
+Required field:
+
+- Contact/person name
+
+Optional fields:
+
+- Organization or company name
+- Phone number
+- Alternative phone number
+- Email address
+- Job title or designation
+- Customer type or segment
+- Product/service interest
+- Source channel
+- Customer/account selection
+- Project/site name
+- Area
+- City
+- Address
+- Preferred contact method
+- Marketing communication consent
+
+Employees should be able to save a prospect even when they do not know every detail.
+
+Do not force an employee to complete every optional field before saving.
+
+Where possible, match the entered customer against existing customer records and allow the employee to select an existing account instead of creating another one.
+
+On successful submission:
+
+- Create or reuse the appropriate CRM account.
+- Create or reuse the appropriate CRM contact.
+- Link the optional site.
+- Create the CRM lead.
+- Record the original employee.
+- Record the submission time.
+- Record the source channel.
+- Create the first activity history.
+- Trigger duplicate detection.
+- Display a clear success message.
+
+The original employee must be automatically recorded by the backend. Never trust a client-submitted employee ID as proof of originator identity.
+
+---
+
+# PART B: FIELD VISITS AND SITE MANAGEMENT
+
+## 5. Build a dedicated field visits module
+
+Employees must be able to record every customer visit, construction-site visit, project inspection, business development visit, and repeat visit.
+
+Do not treat a visit as simply another lead activity. It must be recorded as a distinct field visit.
+
+### Record visit form
+
+Capture:
+
+- Visit date
+- Visit time
+- Employee who made the visit
+- Company
+- Customer/account
+- Site or project location
+- Person met
+- Person's designation
+- Phone number
+- Email
+- Visit channel
+- Purpose of visit
+- Discussion summary
+- Outcome
+- Products or services discussed
+- Opportunity identified
+- Promised item or next action
+- Follow-up required
+- Follow-up due date
+- Optional location coordinates
+- Optional image/photo evidence, where supported by existing storage infrastructure
+
+Visit channels should include:
+
+- Cold visit
+- Repeat visit
+- Customer referral
+- Phone interaction
+- Walk-in
+- WhatsApp
+- Online meeting
+- Other
+
+### Site management
+
+A customer can have multiple sites.
+
+A site can receive multiple visits.
+
+A customer may have several contacts associated with different locations.
+
+The system must preserve these relationships.
+
+Example:
+
+Customer: ABC Construction Ltd.
+
+Sites:
+- Lekki Project
+- Ikeja Project
+- Sangotedo Development
+
+An employee visits the Lekki Project three times.
+
+The CRM should show:
+
+- One customer account
+- One Lekki site
+- Three separate visit records
+- The relevant contacts
+- The outcomes of each visit
+- Outstanding follow-ups
+- Any linked lead or opportunity
+
+Do not create three separate customers or three unrelated site records just because three visits occurred.
+
+### Field reporting
+
+Management should be able to see:
+
+- Visits by employee
+- Visits by date
+- Visits by company
+- Visits by area
+- Visits by customer
+- Visits by site
+- Unique sites visited
+- People met
+- Visits that generated leads
+- Visits that generated opportunities
+- Follow-ups requested
+- Visits with no recorded outcome
+
+Provide daily and weekly summaries.
+
+---
+
+# PART C: PERMANENT EMPLOYEE ATTRIBUTION AND CONTRIBUTION TRACKING
+
+## 6. Establish permanent original-source attribution
+
+This is one of the most important business rules in the entire CRM.
+
+Every lead must have an immutable original source employee.
+
+Use a permanent attribution field such as:
+
+`originator_id`
+
+At the first successful capture:
+
+- `originator_id` must be set to `auth.uid()`.
+- `created_by` must be set to the authenticated user.
+- The original timestamp must be preserved.
+- The source channel must be preserved.
+
+Employees must never be able to change the original source attribution through the normal application interface or direct database requests.
+
+### Attribution must survive:
+
+- Lead reassignment
+- Opportunity conversion
+- Lead status changes
+- Duplicate merging
+- Customer-account merging
+- Employee transfers between teams
+- Cross-company referrals
+- Changes in follow-up ownership
+
+When a lead becomes an opportunity, carry the original source employee into the opportunity.
+
+Do not replace `originator_id` with `assigned_to`.
+
+These are two different concepts:
+
+- Originator: the employee who originally introduced the prospect.
+- Assigned owner: the employee currently responsible for follow-up.
+
+### 7. Build a multiple-contribution register
+
+A single opportunity may have multiple employees contributing to its success.
+
+Build a separate contribution register.
+
+Supported contribution types should include:
+
+- Original lead originator
+- First contact
+- Inspection support
+- Technical support
+- Site inspection
+- Customer relationship management
+- Follow-up ownership
+- Quotation preparation
+- Commercial negotiation
+- Procurement support
+- Closing
+- After-sales support
+- Other approved contributions
+
+Every contribution must record:
+
+- Employee
+- Lead or opportunity
+- Contribution type
+- Date and time
+- Recorded by
+- Notes
+- Optional supporting evidence
+
+Multiple contributions should be possible for the same opportunity.
+
+Do not create duplicate leads or opportunities simply to credit multiple people.
+
+### Attribution correction
+
+Original attribution can only be corrected by an authorised management role.
+
+A correction must require:
+
+- Existing originator
+- Proposed new originator
+- Reason for correction
+- Evidence/reference
+- Authenticated administrator or manager
+- Timestamp
+
+Store every correction in an audit table.
+
+Never delete the previous attribution history.
+
+An ordinary employee must not be able to correct attribution.
+
+---
+
+# PART D: CUSTOMER, CONTACT AND SITE RELATIONSHIP MANAGEMENT
+
+## 8. Create a proper CRM relationship structure
+
+The system must distinguish between:
+
+1. Customer accounts
+2. Individual contacts
+3. Physical sites
+4. Leads
+5. Opportunities
+6. Visits
+7. Activities
+8. Follow-up tasks
+9. Existing operational clients
+10. Existing operational projects
+
+A customer account can contain multiple contacts and multiple sites.
+
+A contact can be linked to a customer account.
+
+A site must be linked to a customer account.
+
+A lead may be linked to a contact, account, and site.
+
+An opportunity should preserve the relevant account, site, lead, original source, and assigned owner.
+
+### Customer account information
+
+Capture:
+
+- Customer name
+- Account type
+- Customer segment
+- Company
+- Address
+- Area
+- City
+- State
+- Country
+- Relationship owner
+- Original employee
+- Linked operational client, where applicable
+- Relationship status
+- Last contact date
+- Do-not-contact status
+- Opt-out reason
+
+Relationship statuses:
+
+- Prospect
+- First-time customer
+- Active repeat customer
+- Dormant customer
+- Inactive
+- Do Not Contact
+
+### Contact management
+
+Capture:
+
+- Full name
+- Position
+- Department
+- Phone number
+- Alternative phone
+- Email
+- Preferred communication method
+- Linked customer
+- Marketing consent
+- Consent timestamp
+- Do-not-contact flag
+- Notes
+- Original employee
+
+Do not send marketing messages to contacts who have opted out or whose consent is not recorded where consent is required.
+
+### Site management
+
+Capture:
+
+- Site/project name
+- Customer account
+- Address
+- Area
+- City
+- State
+- Site type
+- Primary contact
+- Linked existing project
+- Optional latitude/longitude
+- Notes
+- Original employee
+
+### Relationship history
+
+A customer profile should show a consolidated history of:
+
+- Leads
+- Opportunities
+- Visits
+- Conversations
+- Activities
+- Quotations
+- Projects
+- Follow-ups
+- Complaints
+- Customer-care cases
+- Verified transactions
+- Referrals
+
+Use the existing operational records as authoritative sources wherever possible.
+
+Do not copy the entire project or complaint records into new CRM tables.
+
+Use secure references to the existing records.
+
+---
+
+# PART E: DUPLICATE DETECTION AND REVIEW
+
+## 9. Build duplicate detection and management
+
+The CRM must identify possible duplicate customers, contacts, and leads.
+
+Detect potential matches using:
+
+- Normalised phone numbers
+- Email addresses
+- Organisation names
+- Customer account names
+- Site names
+- Contact names combined with organisation
+- Other reliable identifying information
+
+The detection system should assign a match category and confidence score.
+
+Possible categories:
+
+- Exact phone match
+- Exact email match
+- Organisation match
+- Customer account match
+- Site match
+- Possible name match
+- Manual review
+
+Do not automatically delete or merge records simply because they appear similar.
+
+### Duplicate review dashboard
+
+Create a management-only review queue containing:
+
+- New record
+- Existing candidate
+- Match reason
+- Match confidence
+- Original source employee for each record
+- Creation date
+- Review status
+- Review decision
+- Management notes
+
+Available decisions:
+
+- Confirm not duplicate
+- Dismiss
+- Confirm duplicate
+- Merge
+
+### Duplicate merging
+
+Merging must be transactional and preserve historical integrity.
+
+When duplicate leads are merged:
+
+- Select the surviving lead.
+- Retain the original source attribution of both records in the audit history.
+- Move relevant tasks and activities to the surviving record.
+- Relink visits.
+- Relink opportunities, subject to conflict checks.
+- Preserve all employee contribution records.
+- Preserve the contact and account relationships.
+- Preserve the duplicate record as a linked duplicate rather than permanently deleting it.
+- Record who performed the merge and why.
+
+Where two records have conflicting opportunities, do not silently combine or destroy them. Require management review.
+
+Provide a duplicate history and audit trail.
+
+---
+
+# PART F: FOLLOW-UP AUTOMATION AND CUSTOMER RETENTION
+
+## 10. Build a complete follow-up management system
+
+Every employee should have a personal follow-up queue.
+
+Follow-up categories:
+
+- New lead contact
+- Call back
+- Site visit
+- Send quotation
+- Send catalogue
+- Send sample
+- Technical clarification
+- Commercial negotiation
+- Customer satisfaction
+- Payment follow-up
+- Reorder
+- Reactivation
+- Referral follow-up
+- Other
+
+Each follow-up should have:
+
+- Title
+- Description
+- Customer/account
+- Contact
+- Lead
+- Opportunity
+- Assigned employee
+- Due date and time
+- Priority
+- Status
+- Completion outcome
+- Created by
+- Completed by
+- Completion timestamp
+
+Statuses:
+
+- Open
+- In progress
+- Completed
+- Cancelled
+
+### Employee follow-up dashboard
+
+Group tasks under:
+
+- Today
+- Upcoming
+- Overdue
+- Completed
+
+Employees should be able to:
+
+- View their assigned follow-ups
+- Create follow-ups
+- Record outcomes
+- Complete tasks
+- Reopen tasks when authorised
+- See their overdue items
+
+Require an outcome before a task can be completed.
+
+### Notifications and escalation
+
+Create notifications when:
+
+- A lead is assigned.
+- A follow-up is assigned.
+- An employee receives a referral.
+- A follow-up is approaching its due date.
+- A task becomes overdue.
+- A manager reassigns work.
+- A customer-care case is assigned.
+
+Create a controlled management escalation mechanism for overdue tasks.
+
+For example:
+
+- Employee receives an overdue reminder.
+- Management receives an escalation for tasks overdue beyond the configured threshold.
+- Escalations are idempotent, so the same task does not generate repeated notifications every time the dashboard loads.
+
+Use an appropriate scheduling mechanism supported by the existing project environment. Do not assume a scheduled database extension is installed without checking.
+
+### Customer retention and after-sales management
+
+Following a verified transaction, create a customer-care follow-up.
+
+The first customer-care task can be scheduled a few days after the transaction, with the interval configurable.
+
+Support:
+
+- Satisfaction checks
+- Product or service complaints
+- Project-related customer-care issues
+- Reorder opportunities
+- Repeat purchases
+- Referral requests
+- Dormant customer reactivation
+
+Customer-care records should be linked to the originating account and relevant existing project, sale, or complaint.
+
+Management must be able to assign owners, view open cases, record resolution summaries, and close cases.
+
+---
+
+# PART G: DAVEJOE PROJECT AND REHAB SALES INTEGRATION
+
+## 11. Integrate CRM opportunities with actual business transactions
+
+This is a critical requirement.
+
+The CRM must not count a lead or an opportunity as a successful sale merely because someone changed its status to Won.
+
+A successful business transaction must be supported by an authorised, verifiable record in the existing operational platform.
+
+### Davejoe Interiors integration
+
+Where an opportunity results in a Davejoe Interiors project:
+
+- Link the CRM opportunity to the actual existing project record.
+- Preserve the project ID.
+- Preserve the project/client relationship.
+- Link an existing accepted quotation or contract where applicable.
+- Validate that the project belongs to the correct company.
+- Validate the commercial document status before accepting it as a verified transaction.
+- Store the verification record and management reviewer.
+- Preserve the original CRM source employee.
+- Preserve all other contribution records.
+
+The CRM must not create a new project as a side effect of linking an opportunity.
+
+It must reference the existing operational project.
+
+### Rehab Global Resources integration
+
+Where an opportunity results in a Rehab inventory sale:
+
+- Link the CRM opportunity to the actual inventory sales record.
+- Validate that the sales record belongs to the correct Rehab business unit.
+- Preserve the inventory sale ID.
+- Preserve customer details.
+- Preserve the sale date.
+- Validate transaction status using the real existing inventory workflow.
+- Record management verification.
+- Preserve the originating employee and other contributors.
+
+Do not fabricate sales records.
+
+Do not count internal stock transfers as external customer sales.
+
+### Business handoff verification
+
+Create a management-only verification register.
+
+A record should contain:
+
+- CRM opportunity
+- Company
+- Handoff type
+- Existing project, quotation/contract, or inventory sale ID
+- Verification status
+- Submitted by
+- Verified by
+- Verification date
+- Verification notes
+
+Statuses:
+
+- Pending
+- Verified
+- Rejected
+- Cancelled
+
+Only an authorised reviewer should be able to verify a handoff.
+
+### Opportunity outcome rules
+
+Allow:
+
+- Open
+- Lost
+- Deferred
+- Nurture
+- Won
+
+Lost must require a reason.
+
+Deferred must require a reason.
+
+Nurture must require a reason.
+
+Won must only be available through a successful, authorised business-handoff verification.
+
+A normal user interface update must not be able to bypass this restriction.
+
+Once a transaction is verified:
+
+- Update the opportunity outcome to Won.
+- Move it to the configured Won pipeline stage.
+- Preserve the actual transaction reference.
+- Trigger customer-care follow-up.
+- Update the customer relationship status.
+- Make the verified transaction available for management reporting.
+
+---
+
+# PART H: EMPLOYEE SCORECARDS AND MANAGEMENT REPORTING
+
+## 12. Build employee performance scorecards
+
+Create a management-facing performance dashboard for the two businesses.
+
+It must report actual employee activity and verified contribution, not just the number of records entered.
+
+### Employee performance metrics
+
+Track:
+
+- Leads originated
+- Leads qualified
+- Leads converted into opportunities
+- Opportunities assigned
+- Opportunities won
+- Verified transactions sourced
+- Visits completed
+- Unique sites visited
+- People contacted
+- Follow-ups completed
+- Follow-ups overdue
+- Referrals submitted
+- Referrals accepted
+- Additional contributions
+- Customer-care cases handled
+
+### Commercial attribution
+
+Where appropriate, show:
+
+- Pipeline value originated by employee
+- Verified sales value sourced by employee
+- Verified sales value by contribution type
+- Number of successful transactions
+- Conversion rate
+- Average follow-up completion
+- Customer retention and repeat-purchase metrics
+
+Do not automatically attribute the full value of one sale to several employees and then add those values together as if they were separate revenue.
+
+Separate:
+
+1. Original-source credit
+2. Assigned ownership
+3. Additional contributions
+4. Verified company revenue
+
+Management should be able to see all four independently.
+
+### Management filters
+
+Provide filters for:
+
+- Company
+- Employee
+- Employee role
+- Department
+- Date range
+- Week
+- Month
+- Quarter
+- Year
+- Lead source
+- Opportunity stage
+- Transaction status
+- Area
+- Site
+
+### Reports
+
+Create:
+
+- Employee activity report
+- Daily field visit report
+- Weekly field visit report
+- Lead acquisition report
+- Lead conversion report
+- Sales pipeline report
+- Verified transaction report
+- Employee contribution report
+- Follow-up compliance report
+- Customer retention report
+- Cross-company referral report
+
+Only authorised management users may access company-wide reports.
+
+Employees may see their own personal scorecard and permitted personal performance data.
+
+---
+
+# PART I: PROPER EMPLOYEE-LEVEL ACCESS CONTROL
+
+## 13. Implement strict role-based and record-level security
+
+This requirement is mandatory.
+
+The CRM must not give every employee access to every customer, contact, lead, opportunity, site, or business record.
+
+Use least-privilege access.
+
+Do not depend on hiding UI buttons as a security mechanism.
+
+All sensitive restrictions must be enforced in Supabase RLS, secure database functions, and appropriate server-side authorization.
+
+### Management roles
+
+Administrators, authorised management, and executive directors should have company-wide visibility only for companies they are authorised to manage.
+
+They may have access to:
+
+- Company-wide leads
+- All assigned employees
+- Customer accounts
+- Contacts
+- Sites
+- Field visits
+- Duplicate review
+- Attribution corrections
+- Referrals received by their company
+- Verified transaction review
+- Customer-care management
+- Company-wide scorecards
+- Management reports
+
+### Employee roles
+
+Employees with CRM capture permissions should normally see:
+
+- Leads they originated
+- Leads assigned to them
+- Accounts and contacts they are authorised to manage
+- Sites they are authorised to access
+- Their own field visits
+- Follow-up tasks assigned to them or created by them
+- Their own contribution history
+- Referrals they submitted
+- Their personal performance metrics
+
+An employee must not gain access to all company CRM records simply because they have `crm.view`.
+
+Use explicit management-role checks for company-wide management access.
+
+A role such as CRM Sales must not automatically be treated as an administrator or unrestricted company-wide manager.
+
+### Cross-company security
+
+A Davejoe employee should not automatically see Rehab's full customer database.
+
+A Rehab employee should not automatically see Davejoe's full CRM database.
+
+A cross-company referral should expose only the information needed to review and accept that referral.
+
+The destination company must explicitly accept the referral before the opportunity is created within its CRM.
+
+The originating employee's source attribution must remain attached to the referral and transferred lead.
+
+### Database security requirements
+
+- Enable RLS on every new CRM table.
+- Use FORCE ROW LEVEL SECURITY where appropriate.
+- Define SELECT, INSERT, UPDATE, and DELETE policies separately.
+- Enforce `company_id` on every company-scoped record.
+- Validate that related foreign keys belong to the same company.
+- Restrict attribution changes.
+- Restrict duplicate merging.
+- Restrict business transaction verification.
+- Restrict company-wide reporting.
+- Restrict customer-care administration.
+- Restrict employee assignment.
+- Revoke unnecessary privileges from `anon` and `public`.
+- Grant only the required execution privileges to `authenticated`.
+- Use `SECURITY DEFINER` only when justified.
+- Pin `search_path` on privileged functions.
+- Validate `auth.uid()` inside sensitive functions.
+- Never accept a client-provided user ID as authentication proof.
+
+Create a clear permission map and document each new permission.
+
+---
+
+# PART J: COMPANY AND DATABASE INTEGRITY
+
+## 14. Preserve the existing company structure
+
+The system must support:
+
+- Davejoe Interiors
+- Rehab Global Resources Ltd
+
+Use the actual existing company IDs returned by the database.
+
+Do not invent company IDs.
+
+Do not use slug normalisation to silently conflate two different company records.
+
+All company filtering must be based on exact database IDs.
+
+An employee should only see a company in the company selector when they have been explicitly authorised for that company or belong to an approved management role.
+
+### Important Supabase relationship rule
+
+The existing application has previously returned this error:
+
+"Could not embed because more than one relationship was found for 'user_company_access' and 'profiles'."
+
+Do not repeat this problem.
+
+Before using nested Supabase selects:
+
+- Inspect the actual foreign-key relationships.
+- Confirm whether there are multiple foreign keys between the tables.
+- Use the exact FK relationship name when embedding is truly necessary.
+- Otherwise retrieve authorised member IDs separately and query the permitted profiles directly.
+- Never rely on an ambiguous automatic relationship embed.
+
+Use the existing application authentication and profile model. Do not create a second employee identity system.
+
+---
+
+# PART K: DATA MODEL AND IMPLEMENTATION DESIGN
+
+## 15. Inspect the database before creating tables
+
+First inspect all existing database tables, columns, foreign keys, constraints, indexes, views, RLS policies, triggers, functions, roles, and permission records.
+
+Determine which capabilities already exist and which are missing.
+
+Reuse existing records wherever possible.
+
+Possible additional CRM structures, subject to actual schema verification, include:
+
+- `crm_accounts`
+- `crm_contacts`
+- `crm_sites`
+- `crm_visits`
+- `crm_contributors`
+- `crm_duplicate_reviews`
+- `crm_attribution_audit`
+- `crm_business_links`
+- `crm_customer_care`
+- `crm_cross_company_referrals`
+- `crm_task_assignment_history`
+
+Extend existing CRM tables where appropriate rather than creating competing replacements.
+
+Potential extensions to existing tables:
+
+**CRM leads**
+- account_id
+- contact_id
+- site_id
+- originator_id
+- source_channel
+- lost_reason
+- deferred_reason
+- duplicate_of
+
+**CRM opportunities**
+- account_id
+- site_id
+- originator_id
+- source_channel
+- outcome_status
+- lost_reason
+- deferred_reason
+
+**CRM activities**
+- account_id
+- site_id
+- employee_id
+- outcome
+
+**CRM tasks**
+- account_id
+- contact_id
+- task_type
+- outcome
+- escalation state
+- customer-care reference
+
+Do not create these blindly. Confirm the current schema and avoid duplicate columns, constraints, or functions.
+
+### Foreign keys and company boundaries
+
+Use proper foreign keys and composite company-aware relationships wherever appropriate.
+
+A CRM opportunity belonging to Davejoe must not accidentally reference a Rehab site.
+
+A CRM contact must not be linked to a customer account belonging to another company.
+
+A business handoff must not point to an unrelated project or sales transaction.
+
+Add indexes for frequently filtered fields, including company, originator, assignee, date, status, and related record IDs.
+
+---
+
+# PART L: USER INTERFACE AND EXPERIENCE
+
+## 16. Design requirements
+
+The finished CRM must look and behave like a polished enterprise business application.
+
+Use the existing visual language of the Davejoe platform.
+
+Requirements:
+
+- Clean and professional interface
+- Consistent spacing and typography
+- Responsive mobile and desktop layouts
+- Clear labels
+- Easy-to-use forms
+- Useful empty states
+- Clear success and error notifications
+- Search and filters
+- Pagination for large datasets
+- Loading states
+- Confirmation dialogs for sensitive actions
+- No fake statistics
+- No decorative controls that do nothing
+- No dead navigation links
+
+### Employee interface
+
+The employee-facing workspace should be fast and simple.
+
+Employees should not have to navigate the entire management CRM just to submit a customer lead or record a site visit.
+
+### Management interface
+
+Management should have a dedicated operations dashboard with:
+
+- Field activity
+- Lead assignment
+- Duplicate review
+- Attribution control
+- Referrals awaiting approval
+- Transaction verification
+- Customer-care cases
+- Follow-up escalation
+- Staff performance
+- Reporting
+
+Use permissions to conditionally display tabs and actions, but retain database authorization as the real security boundary.
+
+---
+
+# PART M: MIGRATIONS, EXISTING DATA AND SAFETY
+
+## 17. Migration and rollout rules
+
+All database changes must be delivered through properly named Supabase migration files.
+
+Before creating a migration:
+
+1. Inspect current production schema.
+2. Inspect the existing migration history.
+3. Check whether a similar migration has already been applied.
+4. Check existing functions and triggers.
+5. Check existing indexes and policies.
+6. Check the current company IDs.
+7. Confirm all referenced tables and columns exist.
+
+Never blindly run a migration that has already been applied.
+
+Never rewrite historical applied migrations to make the history appear cleaner.
+
+Use additive, versioned migrations with rollback considerations.
+
+Do not apply destructive DDL to the live production database without an explicit review and approval.
+
+Preserve existing:
+
+- Customers
+- Projects
+- Quotations
+- Contracts
+- Inventory records
+- Sales records
+- Complaints
+- Workforce records
+- Financial records
+- User accounts
+- Role assignments
+- Existing CRM leads and opportunities
+
+Do not delete or overwrite existing business records during the migration.
+
+Provide any necessary backfill scripts with clear explanations.
+
+---
+
+# PART N: BUILD, TESTING AND VERIFICATION
+
+## 18. Perform a complete technical audit
+
+Do not assume that code compiles simply because components have been written.
+
+Inspect the complete project and verify every newly introduced component, route, database call, RPC, trigger, view, and migration.
+
+### Known Vercel build issue
+
+A recent Vercel deployment failed with:
+
+`[PARSE_ERROR] Identifier fmt has already been declared`
+
+The error was reported in:
+
+`src/components/crm/CrmOperationsWorkspace.tsx`
+
+It indicated that `fmt` had been declared twice.
+
+Ensure there is exactly one declaration of `fmt` in the module.
+
+Also investigate the Workbox warning about an unmatched glob pattern in `dist`. Do not confuse that warning with the fatal duplicate-identifier error. Confirm that the PWA configuration is consistent with the actual build output.
+
+### Required checks
+
+Run the available project checks, including:
+
+- Dependency installation
+- TypeScript validation
+- ESLint, if configured
+- Production build
+- Relevant automated tests
+- Database migration validation
+- SQL function validation
+- RLS policy checks
+- Route and permission checks
+
+Resolve all compilation errors.
+
+Do not suppress TypeScript errors with broad `any` casts just to make a build pass.
+
+### Required functional testing
+
+Test the complete workflow using representative test accounts:
+
+**Employee A**
+- Captures a new customer.
+- Creates a lead.
+- Records a field visit.
+- Creates a follow-up.
+- Completes the follow-up with an outcome.
+- Records an additional contribution.
+- Sends a referral.
+
+**Employee B**
+- Cannot see Employee A's private customer and lead records unless assigned or otherwise explicitly authorised.
+- Can record their own activities and visits.
+- Can be assigned a lead or task by an authorised manager.
+- Can access their own performance dashboard.
+
+**Management**
+- Can see authorised company-wide records.
+- Can assign leads and tasks.
+- Can review duplicates.
+- Can correct attribution with evidence.
+- Can accept or reject referrals for their company.
+- Can verify a legitimate project, quotation, or inventory sale.
+- Can review customer-care cases.
+- Can view scorecards and reports.
+
+**Cross-company tests**
+- Davejoe employee cannot automatically access Rehab's unrestricted CRM data.
+- Rehab employee cannot automatically access Davejoe's unrestricted CRM data.
+- Referral acceptance happens only through the authorised destination-company workflow.
+- The original employee remains credited after a referral transfer.
+
+**Business integrity tests**
+- A lead cannot become a verified sale without a legitimate business transaction.
+- An opportunity cannot be marked Won by an ordinary status update.
+- A duplicate merge does not discard source attribution or contribution history.
+- Repeated visits to the same site create separate visit entries without duplicating the customer account or site.
+- A completed task cannot have an empty outcome.
+- Opted-out customers do not receive marketing follow-ups.
+
+Test access through both the UI and direct Supabase requests. Hiding a button is not a successful security test.
+
+---
+
+# PART O: DELIVERY AND DEPLOYMENT
+
+## 19. Work through GitHub safely
+
+Use the existing feature branch if it is available:
+
+`feat/company-wide-marketing-field-crm`
+
+If it does not exist, create a suitable feature branch.
+
+Do not commit directly to `main`.
+
+Do not merge the implementation into production automatically.
+
+Make focused, readable commits.
+
+Keep migrations, database logic, UI components, and tests organised.
+
+Open or update a pull request against `main` with a detailed implementation summary.
+
+### Vercel
+
+Ensure that the Git-connected Vercel project can build the updated branch.
+
+Validate the preview deployment before production release.
+
+Do not change production domains, project settings, environment variables, or secrets without a specific technical reason.
+
+Do not expose Supabase service-role credentials or private environment variables in frontend code, logs, commits, or generated documentation.
+
+Do not claim deployment success until Vercel confirms that the build has completed successfully.
+
+---
+
+# PART P: FINAL ACCEPTANCE CRITERIA
+
+## 20. The implementation is not complete until all of the following work
+
+| Requirement | Acceptance condition |
+|---|---|
+| My Marketing & Referrals | Employees can capture customers and track their own marketing work. |
+| Field visits | Every visit has its own record and can link to an existing site. |
+| Employee attribution | Original lead originator is automatically recorded and protected. |
+| Multiple contributions | Different employees can receive distinct, auditable contribution credit. |
+| Customer relationships | Accounts, contacts, and sites are properly linked and reusable. |
+| Duplicate review | Potential duplicates are flagged and managers can review and merge them safely. |
+| Follow-up automation | Employees receive personal reminders, task queues, and overdue visibility. |
+| Customer retention | Verified transactions can trigger customer-care activities. |
+| Davejoe integration | CRM opportunities can link to genuine Davejoe project and accepted quotation/contract records. |
+| Rehab integration | CRM opportunities can link to genuine Rehab inventory sales records. |
+| Employee scorecards | Management can measure individual marketing, field and commercial contributions. |
+| Management reporting | Authorised managers can filter and view company-wide performance. |
+| Employee access | Employees only see records permitted by their role, company and ownership/assignment. |
+| Cross-company referrals | Referrals are reviewed by the receiving company and retain original source attribution. |
+| Database security | New data is protected with appropriate RLS and secure backend functions. |
+| Existing operations | Existing client, project, inventory, finance, workforce and CRM workflows continue working. |
+| Build health | TypeScript validation and production build pass without errors. |
+| Vercel preview | A successful preview deployment is confirmed before release. |
+
+## 21. FINAL INSTRUCTIONS TO THE CODING AGENT
+
+Do not simply produce a document explaining what should be developed.
+
+You must implement the functionality in the actual repository.
+
+Do not create a second version of functionality that already exists.
+
+Do not invent database relationships.
+
+Do not assume the current migrations have or have not been applied.
+
+Do not weaken security to make a feature work.
+
+Do not give employees unrestricted access simply because their role contains a CRM permission.
+
+Do not count unverified opportunities as completed business transactions.
+
+Do not silently merge customer records.
+
+Do not lose employee attribution.
+
+Do not modify or delete existing Davejoe operational records unnecessarily.
+
+Complete the implementation in logical phases, test every phase, and resolve errors as they occur.
+
+At the end, provide a clear implementation report containing:
+
+1. Features completed.
+2. Features already present and preserved.
+3. New database tables and columns.
+4. New database functions, triggers, views and policies.
+5. New frontend pages and components.
+6. Permission changes and role access matrix.
+7. Existing business integrations completed.
+8. Automated and manual tests performed.
+9. Build and Vercel preview results.
+10. Outstanding issues or limitations.
+11. Exact GitHub feature branch and pull request link.
+12. Any database migration still awaiting production approval.
+
+**Definition of success:** An employee can introduce a customer, record every field visit, track their follow-ups, receive permanent source credit, contribute to another employee's opportunity, and refer a prospect across the two companies. Management can verify the resulting business transaction against the real Davejoe or Rehab operational record, measure every employee's contribution, and retain the complete customer relationship history — all under strict employee-level and company-level access controls.

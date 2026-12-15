@@ -27,8 +27,12 @@ import { ClientPortalDashboard } from './components/client-portal/ClientPortalDa
 import { ClientInvitationAcceptPage } from './components/client-portal/ClientInvitationAcceptPage';
 import { ClientPortalEntryPage } from './components/client-portal/ClientPortalEntryPage';
 import { ClientPortalRouteGuard } from './components/client-portal/ClientPortalRouteGuard';
-import { CrmRouteGuard } from './components/crm/CrmRouteGuard';
+import { CrmRouteGuard, CrmOperationsRouteGuard } from './components/crm/CrmRouteGuard';
 import { CrmWorkspace } from './components/crm/CrmWorkspace';
+import { MarketingRouteGuard } from './components/crm/MarketingRouteGuard';
+import { MyMarketingWorkspace } from './components/crm/MyMarketingWorkspace';
+import { CrmOperationsWorkspace } from './components/crm/CrmOperationsWorkspace';
+import { MyMarketingLauncher } from './components/crm/MyMarketingLauncher';
 import { FactoryInventoryCsDashboard } from './components/rehab/inventory/FactoryInventoryCsDashboard';
 import { MachineOperatorDashboard } from './components/rehab/operator/MachineOperatorDashboard';
 import { useAuth } from './hooks/useAuth';
@@ -195,6 +199,12 @@ export default function App() {
 
           {/* Company-scoped CRM workspace; guarded by granular CRM permission */}
           <Route path="/crm" element={<CrmRouteGuard><CrmWorkspace /></CrmRouteGuard>} />
+
+          {/* Employee-facing field marketing and personal referral workspace */}
+          <Route path="/my-marketing" element={<MarketingRouteGuard><MyMarketingWorkspace /></MarketingRouteGuard>} />
+
+          {/* Management CRM operations queue; requires CRM operations, reports, verification, or duplicate-review permission */}
+          <Route path="/crm/operations" element={<CrmOperationsRouteGuard><CrmOperationsWorkspace /></CrmOperationsRouteGuard>} />
 
           {/* Dedicated Client / Project Partner Portal Entry & Session-Isolated Dashboard */}
           <Route path="/client-portal" element={<ClientPortalEntryPage />} />
@@ -1525,6 +1535,9 @@ export default function App() {
           {/* Unknown routes redirect */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+
+        {/* Company-wide employee marketing launcher, available from every staff dashboard */}
+        <MyMarketingLauncher />
 
         {/* Global Live Chat Widget for active authenticated users */}
         <FloatingChatWidget />
