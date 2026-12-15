@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Building2, CheckCircle2, ClipboardCheck, RefreshCw, ShieldCheck,
-  Users, MapPin, GitMerge, FileCheck, MessageSquareWarning, ChartNoAxesCombined, UserRound
+  ArrowLeft, Building2, RefreshCw, Users, MapPin, GitMerge, FileCheck,
+  MessageSquareWarning, ChartNoAxesCombined, UserRound
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
@@ -24,7 +24,7 @@ type VisitSummary={visit_date:string;visits_completed:number;unique_sites:number
 type Project={id:string;project_code:string;name:string};
 type Quote={id:string;reference_no:string;title:string;document_type:string;status:string;project_id:string};
 type Sale={id:string;sale_number:string;customer_name:string;business_unit:string;sale_date:string};
-type Profile={id:string;display_name:string|null;first_name:string|null;last_name:string|null;email:string|null};
+type Member={user_id:string;display_name:string;email:string|null;role_slug:string};
 type Tab='overview'|'visits'|'customers'|'duplicates'|'contributions'|'referrals'|'handoffs'|'aftercare'|'scorecards';
 
 const fmt=(v?:string|null)=>v?new Date(v).toLocaleString('en-NG'):'—';
@@ -57,7 +57,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
  const [projects,setProjects]=useState<Project[]>([]);
  const [quotes,setQuotes]=useState<Quote[]>([]);
  const [sales,setSales]=useState<Sale[]>([]);
- const [profiles,setProfiles]=useState<Profile[]>([]);
+ const [members,setMembers]=useState<Member[]>([]);
  const [reviewReasons,setReviewReasons]=useState<Record<string,string>>({});
  const [correction,setCorrection]=useState({lead_id:'',new_originator_id:'',reason:'',evidence_ref:''});
  const [contributionDraft,setContributionDraft]=useState({record_type:'lead',record_id:'',employee_id:'',contribution_type:'inspection_support',notes:''});
@@ -86,7 +86,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    try{
      const [
        leadR,visitR,accountR,contactR,siteR,duplicateR,contributorR,referralR,opportunityR,
-       linkR,careR,scoreR,dailyR,projectR,quoteR,saleR
+       linkR,careR,scoreR,dailyR,projectR,quoteR,saleR,memberR
      ]=await Promise.all([
        supabase.from('crm_leads').select('id,full_name,organization_name,phone,email,status,originator_id,assigned_to,created_at').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('crm_visits').select('id,visit_at,channel,outcome,notes,employee_id,account_id,site_id,contact_id').eq('company_id',id).order('visit_at',{ascending:false}).limit(500),
@@ -103,9 +103,10 @@ export const CrmOperationsWorkspace:React.FC=()=>{
        supabase.from('crm_daily_visit_summary').select('employee_id,visit_date,visits_completed,unique_sites,people_met,followups_requested').eq('company_id',id).order('visit_date',{ascending:false}).limit(100),
        supabase.from('projects').select('id,project_code,name').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').limit(500),
-       supabase.from('inventory_sales').select('id,sale_number,customer_name,business_unit,sale_date').ilike('business_unit','%rehab%').order('sale_date',{ascending:false}).limit(500)
+       supabase.from('inventory_sales').select('id,sale_number,customer_name,business_unit,sale_date').ilike('business_unit','%rehab%').order('sale_date',{ascending:false}).limit(500),
+       (supabase as any).rpc('crm_get_marketing_members',{p_company_id:id})
      ]);
-     const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error;
+     const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error||memberR.error;
      if(fail) throw fail;
      setLeads((leadR.data||[]) as Lead[]); setVisits((visitR.data||[]) as Visit[]);
      setAccounts((accountR.data||[]) as Account[]); setContacts((contactR.data||[]) as Contact[]); setSites((siteR.data||[]) as Site[]);
@@ -115,16 +116,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
      setScores((scoreR.data||[]) as Score[]); setDaily((dailyR.data||[]) as VisitSummary[]);
      setProjects((projectR.data||[]) as Project[]); setQuotes((quoteR.data||[]) as Quote[]); setSales((saleR.data||[]) as Sale[]);
 
-     const employeeIds=Array.from(new Set([
-       ...(contributorR.data||[]).map((x:any)=>x.employee_id),
-       ...(visitR.data||[]).map((x:any)=>x.employee_id),
-       ...(scoreR.data||[]).map((x:any)=>x.employee_id),
-       ...(leadR.data||[]).flatMap((x:any)=>[x.originator_id,x.assigned_to]).filter(Boolean)
-     ]));
-     if(employeeIds.length){
-       const {data:profileRows}=await supabase.from('profiles').select('id,display_name,first_name,last_name,email').in('id',employeeIds);
-       setProfiles((profileRows||[]) as Profile[]);
-     }else setProfiles([]);
+     setMembers((memberR.data||[]) as Member[]);
    }catch(e:any){setError(e?.message||'Unable to load CRM operations data.');}
    finally{setLoading(false);}
  },[]);
@@ -139,7 +131,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    catch(e:any){setError(e?.message||'The requested operation failed.');}
    finally{setSaving(false);}
  };
- const person=(id:string|null)=>id?displayName(profiles.find(p=>p.id===id)): 'Unassigned';
+ const person=(id:string|null)=>id?members.find(p=>p.user_id===id)?.display_name||id.slice(0,8): 'Unassigned';
  const leadName=(id:string|null)=>id?leads.find(l=>l.id===id)?.full_name||id.slice(0,8):'—';
  const opportunityName=(id:string|null)=>id?opportunities.find(o=>o.id===id)?.title||id.slice(0,8):'—';
 
