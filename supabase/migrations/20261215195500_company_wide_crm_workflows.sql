@@ -602,7 +602,18 @@ begin
     update public.crm_leads set account_id=v_primary_account where id=v_duplicate and company_id=v_review.company_id;
     update public.crm_accounts set merged_into_account_id=v_primary_account,relationship_status='inactive',updated_at=now()
       where id=v_duplicate_account and company_id=v_review.company_id;
-    v_duplicate_account:=null;
+    update public.crm_leads set account_id=v_primary_account,updated_at=now()
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_opportunities set account_id=v_primary_account
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_tasks set account_id=v_primary_account
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_activities set account_id=v_primary_account
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_visits set account_id=v_primary_account
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_customer_care set account_id=v_primary_account
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
   end if;
 
   update public.crm_leads primary_lead
