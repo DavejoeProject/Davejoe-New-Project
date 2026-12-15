@@ -446,6 +446,11 @@ begin
     raise exception 'Referral not found or destination-company permission denied' using errcode='42501';
   end if;
   if v_ref.status<>'pending' then raise exception 'Referral has already been reviewed'; end if;
+  if p_assigned_to is null or not exists (
+    select 1 from public.crm_get_marketing_members(v_ref.target_company_id) m where m.user_id=p_assigned_to
+  ) then
+    raise exception 'Select an active employee in the destination company as the follow-up owner';
+  end if;
 
   insert into public.crm_accounts(company_id,name,account_type,relationship_status,originator_id,owner_id,created_by)
   values(v_ref.target_company_id,coalesce(nullif(v_ref.organization_name,''),v_ref.customer_name),
