@@ -367,6 +367,7 @@ declare
   v_account uuid:=p_account_id;
   v_site uuid:=p_site_id;
   v_contact uuid:=p_contact_id;
+  v_related_account uuid;
   v_visit uuid;
 begin
   if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
@@ -375,6 +376,30 @@ begin
     raise exception 'You are not authorised to record visits for this company' using errcode='42501';
   end if;
   if p_visit_at is null then raise exception 'Visit date and time are required'; end if;
+
+  if v_contact is not null then
+    select c.account_id into v_related_account from public.crm_contacts c
+    where c.id=v_contact and c.company_id=p_company_id;
+    if v_related_account is null then raise exception 'Selected contact is not available to your user'; end if;
+    if v_account is not null and v_account<>v_related_account then raise exception 'Selected contact belongs to a different account'; end if;
+    v_account:=coalesce(v_account,v_related_account);
+  end if;
+  if v_site is not null then
+    select s.account_id into v_related_account from public.crm_sites s
+    where s.id=v_site and s.company_id=p_company_id;
+    if v_related_account is null then raise exception 'Selected site is not available to your user'; end if;
+    if v_account is not null and v_account<>v_related_account then raise exception 'Selected site belongs to a different account'; end if;
+    v_account:=coalesce(v_account,v_related_account);
+  end if;
+  if v_account is not null and not exists(
+    select 1 from public.crm_accounts a where a.id=v_account and a.company_id=p_company_id
+  ) then raise exception 'Selected customer account is not available to your user'; end if;
+  if p_lead_id is not null and not exists(
+    select 1 from public.crm_leads l where l.id=p_lead_id and l.company_id=p_company_id
+  ) then raise exception 'Selected lead is not available to your user'; end if;
+  if p_opportunity_id is not null and not exists(
+    select 1 from public.crm_opportunities o where o.id=p_opportunity_id and o.company_id=p_company_id
+  ) then raise exception 'Selected opportunity is not available to your user'; end if;
 
   if coalesce(p_follow_up_required,false) and p_follow_up_due_at is null then
     raise exception 'A due date is required when a field visit needs follow-up';
@@ -476,6 +501,21 @@ begin
   if nullif(trim(coalesce(p_title,'')),'') is null or p_due_at is null then
     raise exception 'A follow-up title and due date are required';
   end if;
+  if (p_lead_id is not null and p_opportunity_id is not null) then
+    raise exception 'Link a follow-up to a lead or an opportunity, not both';
+  end if;
+  if p_account_id is not null and not exists(select 1 from public.crm_accounts a where a.id=p_account_id and a.company_id=p_company_id) then
+    raise exception 'Selected customer account is not available to your user';
+  end if;
+  if p_contact_id is not null and not exists(select 1 from public.crm_contacts c where c.id=p_contact_id and c.company_id=p_company_id and (p_account_id is null or c.account_id=p_account_id)) then
+    raise exception 'Selected contact is not available to your user';
+  end if;
+  if p_lead_id is not null and not exists(select 1 from public.crm_leads l where l.id=p_lead_id and l.company_id=p_company_id) then
+    raise exception 'Selected lead is not available to your user';
+  end if;
+  if p_opportunity_id is not null and not exists(select 1 from public.crm_opportunities o where o.id=p_opportunity_id and o.company_id=p_company_id) then
+    raise exception 'Selected opportunity is not available to your user';
+  end if;
   insert into public.crm_tasks(company_id,title,description,due_at,priority,status,assigned_to,created_by,
     account_id,contact_id,lead_id,opportunity_id,task_type)
   values(p_company_id,trim(p_title),nullif(trim(p_description),''),p_due_at,coalesce(p_priority,'normal'),
@@ -504,6 +544,12 @@ begin
   if (p_source_lead_id is null)=(p_source_opportunity_id is null) then
     raise exception 'Select exactly one source lead or source opportunity';
   end if;
+  if p_source_lead_id is not null and not exists(
+    select 1 from public.crm_leads l where l.id=p_source_lead_id and l.company_id=p_source_company_id
+  ) then raise exception 'The source lead is not available to your user'; end if;
+  if p_source_opportunity_id is not null and not exists(
+    select 1 from public.crm_opportunities o where o.id=p_source_opportunity_id and o.company_id=p_source_company_id
+  ) then raise exception 'The source opportunity is not available to your user'; end if;
   if nullif(trim(coalesce(p_customer_name,'')),'') is null then raise exception 'Customer name is required'; end if;
   select c.id into v_target from public.companies c
   where c.is_active=true and c.slug=lower(trim(p_target_company_slug))
@@ -693,6 +739,9 @@ begin
  end if;
  if not public.auth_is_active(p_new_originator_id) then raise exception 'New originator must be an active user'; end if;
  select company_id into v_company from public.crm_leads where id=p_lead_id;
+ if v_company is null or not exists(select 1 from public.crm_get_marketing_members(v_company) m where m.user_id=p_new_originator_id) then
+   raise exception 'The corrected originator must be an active employee of the same company';
+ end if;
  if v_company is null or not public.crm_marketing_company_access(v_company,v_user) then raise exception 'Lead not found'; end if;
  perform set_config('app.crm_attribution_correction','approved',true);
  perform set_config('app.crm_attribution_reason',trim(p_reason),true);
