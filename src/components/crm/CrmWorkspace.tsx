@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
-import { normalizeCompanySlug } from '../../lib/company';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
@@ -43,7 +42,7 @@ const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG
 }).format(amount || 0);
 
 export const CrmWorkspace: React.FC = () => {
-  const { user, profile, permissions, companyAccess, logout } = useAuth();
+  const { user, profile, permissions, logout } = useAuth();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
@@ -87,15 +86,51 @@ export const CrmWorkspace: React.FC = () => {
   const activeCompany = companies.find(c => c.id === companyId);
 
   const loadCompanies = useCallback(async () => {
-    const { data, error: companyError } = await supabase.from('companies')
-      .select('id,name,slug').eq('is_active', true).order('name');
+    if (!user?.id) {
+      setCompanies([]);
+      setCompanyId('');
+      setLoading(false);
+      return;
+    }
+
+    // Use exact company IDs from this user's active memberships. Slug normalization
+    // can conflate legacy underscore/hyphen duplicate company records.
+    const { data: membershipRows, error: membershipError } = await supabase
+      .from('user_company_access')
+      .select('company_id')
+      .eq('user_id', user.id)
+      .eq('is_active', true)
+      .eq('membership_status', 'active');
+    if (membershipError) throw membershipError;
+
+    const accessibleCompanyIds = Array.from(new Set(
+      (membershipRows || []).reduce<string[]>((ids, row) => {
+        if (row.company_id) ids.push(row.company_id);
+        return ids;
+      }, [])
+    ));
+
+    if (!accessibleCompanyIds.length) {
+      setCompanies([]);
+      setCompanyId('');
+      setLoading(false);
+      return;
+    }
+
+    const { data, error: companyError } = await supabase
+      .from('companies')
+      .select('id,name,slug')
+      .eq('is_active', true)
+      .in('id', accessibleCompanyIds)
+      .order('name');
     if (companyError) throw companyError;
-    const allowed = (data || []).filter(c =>
-      companyAccess.some(slug => normalizeCompanySlug(slug) === normalizeCompanySlug(c.slug))
-    );
+
+    const allowed = data || [];
     setCompanies(allowed);
-    setCompanyId(current => allowed.some(c => c.id === current) ? current : (allowed[0]?.id || ''));
-  }, [companyAccess]);
+    setCompanyId(current =>
+      allowed.some(c => c.id === current) ? current : (allowed[0]?.id || '')
+    );
+  }, [user?.id]);
 
   const loadWorkspace = useCallback(async (id: string) => {
     if (!id) return;
