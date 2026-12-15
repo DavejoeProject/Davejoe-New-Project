@@ -1,0 +1,721 @@
+-- Company-wide CRM workflows: originator protection, field capture, visits, referrals, deduplication and verified after-care.
+begin;
+
+create or replace function public.crm_stamp_originator()
+returns trigger language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+begin
+  if tg_op='INSERT' then
+    new.created_by := coalesce(new.created_by,auth.uid());
+    new.originator_id := coalesce(new.originator_id,auth.uid());
+  elsif new.originator_id is distinct from old.originator_id then
+    if not public.auth_has_permission_code('crm.attribution.correct',auth.uid())
+       or current_setting('app.crm_attribution_correction',true) is distinct from 'approved'
+       or nullif(current_setting('app.crm_attribution_reason',true),'') is null
+       or nullif(current_setting('app.crm_attribution_evidence',true),'') is null then
+      raise exception 'Original source attribution is permanent. An authorised correction requires reason and evidence.'
+        using errcode='42501';
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+
+drop trigger if exists crm_leads_stamp_originator on public.crm_leads;
+create trigger crm_leads_stamp_originator before insert or update of originator_id on public.crm_leads
+for each row execute function public.crm_stamp_originator();
+
+drop trigger if exists crm_opportunities_stamp_originator on public.crm_opportunities;
+create trigger crm_opportunities_stamp_originator before insert or update of originator_id on public.crm_opportunities
+for each row execute function public.crm_stamp_originator();
+
+create or replace function public.crm_audit_lead_attribution()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.originator_id is distinct from old.originator_id then
+    insert into public.crm_attribution_audit(
+      company_id,lead_id,previous_originator_id,new_originator_id,changed_by,reason,evidence_ref,approval_status
+    ) values (
+      new.company_id,new.id,old.originator_id,new.originator_id,auth.uid(),
+      current_setting('app.crm_attribution_reason',true),
+      current_setting('app.crm_attribution_evidence',true),'approved'
+    );
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_audit_lead_attribution() from public,anon,authenticated;
+drop trigger if exists crm_leads_audit_attribution on public.crm_leads;
+create trigger crm_leads_audit_attribution after update of originator_id on public.crm_leads
+for each row execute function public.crm_audit_lead_attribution();
+
+create or replace function public.crm_register_originator_contribution()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.originator_id is not null then
+    if tg_table_name='crm_leads' then
+      insert into public.crm_contributors(company_id,lead_id,employee_id,contribution_type,recorded_by,notes)
+      values(new.company_id,new.id,new.originator_id,'originator',coalesce(auth.uid(),new.created_by),'Original source stamped at first submission')
+      on conflict do nothing;
+    elsif tg_table_name='crm_opportunities' then
+      insert into public.crm_contributors(company_id,opportunity_id,employee_id,contribution_type,recorded_by,notes)
+      values(new.company_id,new.id,new.originator_id,'originator',coalesce(auth.uid(),new.created_by),'Original source carried to opportunity')
+      on conflict do nothing;
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_register_originator_contribution() from public,anon,authenticated;
+drop trigger if exists crm_leads_register_originator on public.crm_leads;
+create trigger crm_leads_register_originator after insert on public.crm_leads
+for each row execute function public.crm_register_originator_contribution();
+drop trigger if exists crm_opportunities_register_originator on public.crm_opportunities;
+create trigger crm_opportunities_register_originator after insert on public.crm_opportunities
+for each row execute function public.crm_register_originator_contribution();
+
+create or replace function public.crm_detect_duplicate_lead()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+declare v_match record;
+begin
+  for v_match in
+    select l.id,
+      case
+        when nullif(regexp_replace(coalesce(new.phone,''),'[^0-9]','','g'),'') is not null
+          and regexp_replace(coalesce(l.phone,''),'[^0-9]','','g')=regexp_replace(new.phone,'[^0-9]','','g') then 'phone'
+        when nullif(lower(trim(coalesce(new.email,''))),'') is not null
+          and lower(trim(coalesce(l.email,'')))=lower(trim(new.email)) then 'email'
+        when nullif(trim(coalesce(new.organization_name,'')),'') is not null
+          and lower(trim(coalesce(l.organization_name,'')))=lower(trim(new.organization_name)) then 'organization'
+        when new.account_id is not null and l.account_id=new.account_id then 'account'
+        when new.site_id is not null and l.site_id=new.site_id then 'site'
+      end as match_type
+    from public.crm_leads l
+    where l.company_id=new.company_id and l.id<>new.id and l.status<>'duplicate'
+      and (
+        (nullif(regexp_replace(coalesce(new.phone,''),'[^0-9]','','g'),'') is not null
+          and regexp_replace(coalesce(l.phone,''),'[^0-9]','','g')=regexp_replace(new.phone,'[^0-9]','','g'))
+        or (nullif(lower(trim(coalesce(new.email,''))),'') is not null and lower(trim(coalesce(l.email,'')))=lower(trim(new.email)))
+        or (nullif(trim(coalesce(new.organization_name,'')),'') is not null and lower(trim(coalesce(l.organization_name,'')))=lower(trim(new.organization_name)))
+        or (new.account_id is not null and l.account_id=new.account_id)
+        or (new.site_id is not null and l.site_id=new.site_id)
+      )
+    order by l.created_at asc limit 10
+  loop
+    insert into public.crm_duplicate_reviews(company_id,lead_id,candidate_lead_id,match_type,match_score,matched_on,created_by)
+    values(new.company_id,new.id,v_match.id,v_match.match_type,
+      case when v_match.match_type in ('phone','email') then 100 else 85 end,
+      jsonb_build_object('match_type',v_match.match_type),new.created_by)
+    on conflict do nothing;
+  end loop;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_detect_duplicate_lead() from public,anon,authenticated;
+drop trigger if exists crm_leads_detect_duplicates on public.crm_leads;
+create trigger crm_leads_detect_duplicates after insert on public.crm_leads
+for each row execute function public.crm_detect_duplicate_lead();
+
+create or replace function public.crm_log_assignment_change()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.assigned_to is distinct from old.assigned_to then
+    if tg_table_name='crm_leads' then
+      insert into public.crm_assignment_history(company_id,lead_id,previous_assignee,new_assignee,changed_by,reason)
+      values(new.company_id,new.id,old.assigned_to,new.assigned_to,auth.uid(),'Lead follow-up owner changed');
+    elsif tg_table_name='crm_opportunities' then
+      insert into public.crm_assignment_history(company_id,opportunity_id,previous_assignee,new_assignee,changed_by,reason)
+      values(new.company_id,new.id,old.assigned_to,new.assigned_to,auth.uid(),'Opportunity owner changed');
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_log_assignment_change() from public,anon,authenticated;
+drop trigger if exists crm_leads_assignment_history on public.crm_leads;
+create trigger crm_leads_assignment_history after update of assigned_to on public.crm_leads
+for each row execute function public.crm_log_assignment_change();
+drop trigger if exists crm_opportunities_assignment_history on public.crm_opportunities;
+create trigger crm_opportunities_assignment_history after update of assigned_to on public.crm_opportunities
+for each row execute function public.crm_log_assignment_change();
+
+create or replace function public.crm_notify_task_assignment()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+begin
+  if new.assigned_to is not null and (
+    tg_op='INSERT' or new.assigned_to is distinct from old.assigned_to or new.due_at is distinct from old.due_at
+  ) then
+    insert into public.notifications(
+      recipient_user_id,actor_user_id,title,message,notification_type,source_module,severity,
+      related_table,related_record_id,action_route,event_key,metadata
+    )
+    select new.assigned_to,auth.uid(),'CRM follow-up assigned',
+      coalesce(new.title,'A CRM follow-up has been assigned') ||
+        case when new.due_at is not null then ' · Due '||to_char(new.due_at at time zone 'Africa/Lagos','DD Mon YYYY HH24:MI') else '' end,
+      'assignment','crm','normal','crm_tasks',new.id,'/my-marketing',
+      'crm-task-assigned:'||new.id::text||':'||coalesce(new.due_at::text,'none'),
+      jsonb_build_object('company_id',new.company_id,'task_id',new.id,'due_at',new.due_at)
+    where not exists (
+      select 1 from public.notifications n
+      where n.recipient_user_id=new.assigned_to
+        and n.event_key='crm-task-assigned:'||new.id::text||':'||coalesce(new.due_at::text,'none')
+    );
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public.crm_notify_task_assignment() from public,anon,authenticated;
+drop trigger if exists crm_tasks_notify_assignment on public.crm_tasks;
+create trigger crm_tasks_notify_assignment after insert or update of assigned_to,due_at on public.crm_tasks
+for each row execute function public.crm_notify_task_assignment();
+
+-- Fast 30–60 second employee capture. A lead, account, contact and optional site share one transaction.
+create or replace function public.crm_capture_marketing_lead(
+  p_company_id uuid,
+  p_full_name text,
+  p_organization_name text default null,
+  p_phone text default null,
+  p_email text default null,
+  p_alternate_phone text default null,
+  p_job_title text default null,
+  p_customer_segment text default 'other',
+  p_interest_description text default null,
+  p_source_channel text default 'other',
+  p_account_name text default null,
+  p_site_name text default null,
+  p_area text default null,
+  p_city text default null,
+  p_site_address text default null,
+  p_preferred_contact_method text default null,
+  p_marketing_opt_in boolean default false
+)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare
+  v_user uuid:=auth.uid();
+  v_account uuid;
+  v_contact uuid;
+  v_site uuid;
+  v_lead uuid;
+  v_account_name text;
+begin
+  if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+  if not public.crm_marketing_company_access(p_company_id,v_user)
+     or not public.auth_has_permission_code('crm.capture',v_user) then
+    raise exception 'You are not authorised to capture marketing leads for this company' using errcode='42501';
+  end if;
+  if nullif(trim(coalesce(p_full_name,'')),'') is null then raise exception 'Contact name is required'; end if;
+
+  v_account_name:=coalesce(nullif(trim(p_account_name),''),nullif(trim(p_organization_name),''),trim(p_full_name));
+  insert into public.crm_accounts(company_id,name,account_type,customer_segment,relationship_status,area,city,address,originator_id,owner_id,created_by)
+  values(p_company_id,v_account_name,
+    case when nullif(trim(coalesce(p_organization_name,'')),'') is not null then 'organization' else 'individual' end,
+    coalesce(nullif(trim(p_customer_segment),''),'other'),'prospect',
+    nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
+  returning id into v_account;
+
+  insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,alternate_phone,email,
+    preferred_contact_method,marketing_opt_in,consent_recorded_at,originator_id,created_by)
+  values(p_company_id,v_account,trim(p_full_name),nullif(trim(p_job_title),''),nullif(trim(p_phone),''),
+    nullif(trim(p_alternate_phone),''),nullif(lower(trim(p_email)),''),p_preferred_contact_method,
+    coalesce(p_marketing_opt_in,false),case when p_marketing_opt_in then now() else null end,v_user,v_user)
+  returning id into v_contact;
+
+  if nullif(trim(coalesce(p_site_name,'')),'') is not null then
+    insert into public.crm_sites(company_id,account_id,name,area,city,address,primary_contact_id,originator_id,created_by)
+    values(p_company_id,v_account,trim(p_site_name),nullif(trim(p_area),''),nullif(trim(p_city),''),
+      nullif(trim(p_site_address),''),v_contact,v_user,v_user)
+    returning id into v_site;
+  end if;
+
+  insert into public.crm_leads(company_id,full_name,organization_name,email,phone,alternate_phone,job_title,status,
+    interest_description,currency,account_id,contact_id,site_id,source_channel,originator_id,created_by)
+  values(p_company_id,trim(p_full_name),nullif(trim(p_organization_name),''),nullif(lower(trim(p_email)),''),
+    nullif(trim(p_phone),''),nullif(trim(p_alternate_phone),''),nullif(trim(p_job_title),''),'new',
+    nullif(trim(p_interest_description),''),'NGN',v_account,v_contact,v_site,
+    coalesce(nullif(trim(p_source_channel),''),'other'),v_user,v_user)
+  returning id into v_lead;
+
+  return v_lead;
+end;
+$function$;
+revoke all on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean) from public,anon;
+grant execute on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean) to authenticated;
+
+create or replace function public.crm_record_field_visit(
+  p_company_id uuid,
+  p_visit_at timestamptz,
+  p_channel text default 'cold_visit',
+  p_account_id uuid default null,
+  p_account_name text default null,
+  p_site_id uuid default null,
+  p_site_name text default null,
+  p_area text default null,
+  p_city text default null,
+  p_site_address text default null,
+  p_contact_id uuid default null,
+  p_contact_name text default null,
+  p_contact_title text default null,
+  p_phone text default null,
+  p_email text default null,
+  p_lead_id uuid default null,
+  p_opportunity_id uuid default null,
+  p_outcome text default null,
+  p_notes text default null,
+  p_promised_item text default null,
+  p_follow_up_required boolean default false,
+  p_follow_up_due_at timestamptz default null
+)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare
+  v_user uuid:=auth.uid();
+  v_account uuid:=p_account_id;
+  v_site uuid:=p_site_id;
+  v_contact uuid:=p_contact_id;
+  v_visit uuid;
+begin
+  if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+  if not public.crm_marketing_company_access(p_company_id,v_user)
+     or not public.auth_has_permission_code('crm.capture',v_user) then
+    raise exception 'You are not authorised to record visits for this company' using errcode='42501';
+  end if;
+  if p_visit_at is null then raise exception 'Visit date and time are required'; end if;
+
+  if v_account is null then
+    insert into public.crm_accounts(company_id,name,account_type,relationship_status,area,city,address,originator_id,owner_id,created_by)
+    values(p_company_id,coalesce(nullif(trim(p_account_name),''),nullif(trim(p_contact_name),''),'Field Visit Prospect'),
+      case when nullif(trim(p_account_name),'') is not null then 'organization' else 'individual' end,
+      'prospect',nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
+    returning id into v_account;
+  end if;
+
+  if v_contact is null and nullif(trim(coalesce(p_contact_name,'')),'') is not null then
+    insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,email,originator_id,created_by)
+    values(p_company_id,v_account,trim(p_contact_name),nullif(trim(p_contact_title),''),nullif(trim(p_phone),''),
+      nullif(lower(trim(p_email)),''),v_user,v_user)
+    returning id into v_contact;
+  end if;
+
+  if v_site is null and nullif(trim(coalesce(p_site_name,'')),'') is not null then
+    select s.id into v_site from public.crm_sites s
+    where s.company_id=p_company_id and s.account_id=v_account
+      and lower(trim(s.name))=lower(trim(p_site_name))
+      and lower(coalesce(s.area,''))=lower(coalesce(p_area,''))
+    order by s.created_at asc limit 1;
+    if v_site is null then
+      insert into public.crm_sites(company_id,account_id,name,area,city,address,primary_contact_id,originator_id,created_by)
+      values(p_company_id,v_account,trim(p_site_name),nullif(trim(p_area),''),nullif(trim(p_city),''),
+        nullif(trim(p_site_address),''),v_contact,v_user,v_user)
+      returning id into v_site;
+    end if;
+  end if;
+
+  insert into public.crm_visits(company_id,account_id,site_id,contact_id,lead_id,opportunity_id,employee_id,
+    visit_at,channel,outcome,notes,promised_item,follow_up_required,follow_up_due_at,created_by)
+  values(p_company_id,v_account,v_site,v_contact,p_lead_id,p_opportunity_id,v_user,p_visit_at,
+    coalesce(nullif(trim(p_channel),''),'cold_visit'),nullif(trim(p_outcome),''),nullif(trim(p_notes),''),
+    nullif(trim(p_promised_item),''),coalesce(p_follow_up_required,false),p_follow_up_due_at,v_user)
+  returning id into v_visit;
+
+  insert into public.crm_activities(company_id,lead_id,opportunity_id,account_id,site_id,employee_id,
+    activity_type,subject,details,occurred_at,created_by,outcome)
+  values(p_company_id,p_lead_id,p_opportunity_id,v_account,v_site,v_user,'site_visit',
+    coalesce(nullif(trim(p_site_name),''),'Field visit'),nullif(trim(p_notes),''),p_visit_at,v_user,nullif(trim(p_outcome),''));
+
+  if p_follow_up_required and p_follow_up_due_at is not null then
+    insert into public.crm_tasks(company_id,lead_id,opportunity_id,account_id,contact_id,title,description,
+      due_at,priority,status,assigned_to,created_by,task_type)
+    values(p_company_id,p_lead_id,p_opportunity_id,v_account,v_contact,'Follow up after field visit',
+      coalesce(nullif(trim(p_promised_item),''),nullif(trim(p_outcome),''),'Complete the promised next action'),
+      p_follow_up_due_at,'normal','open',v_user,v_user,'follow_up');
+  end if;
+
+  return v_visit;
+end;
+$function$;
+revoke all on function public.crm_record_field_visit(uuid,timestamptz,text,uuid,text,uuid,text,text,text,text,uuid,text,text,text,text,uuid,uuid,text,text,text,boolean,timestamptz) from public,anon;
+grant execute on function public.crm_record_field_visit(uuid,timestamptz,text,uuid,text,uuid,text,text,text,text,uuid,text,text,text,text,uuid,uuid,text,text,text,boolean,timestamptz) to authenticated;
+
+create or replace function public.crm_create_marketing_followup(
+  p_company_id uuid,p_title text,p_due_at timestamptz,p_priority text default 'normal',
+  p_account_id uuid default null,p_contact_id uuid default null,p_lead_id uuid default null,
+  p_opportunity_id uuid default null,p_description text default null
+)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_task uuid;
+begin
+  if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+  if not public.crm_marketing_company_access(p_company_id,v_user)
+    or not public.auth_has_permission_code('crm.capture',v_user) then
+    raise exception 'You are not authorised to create follow-ups for this company' using errcode='42501';
+  end if;
+  if nullif(trim(coalesce(p_title,'')),'') is null or p_due_at is null then
+    raise exception 'A follow-up title and due date are required';
+  end if;
+  insert into public.crm_tasks(company_id,title,description,due_at,priority,status,assigned_to,created_by,
+    account_id,contact_id,lead_id,opportunity_id,task_type)
+  values(p_company_id,trim(p_title),nullif(trim(p_description),''),p_due_at,coalesce(p_priority,'normal'),
+    'open',v_user,v_user,p_account_id,p_contact_id,p_lead_id,p_opportunity_id,'follow_up')
+  returning id into v_task;
+  return v_task;
+end;
+$function$;
+revoke all on function public.crm_create_marketing_followup(uuid,text,timestamptz,text,uuid,uuid,uuid,uuid,text) from public,anon;
+grant execute on function public.crm_create_marketing_followup(uuid,text,timestamptz,text,uuid,uuid,uuid,uuid,text) to authenticated;
+
+create or replace function public.crm_submit_cross_company_referral(
+  p_source_company_id uuid,p_target_company_slug text,p_customer_name text,
+  p_organization_name text default null,p_phone text default null,p_email text default null,
+  p_interest_description text default null,p_source_lead_id uuid default null,p_source_opportunity_id uuid default null
+)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_target uuid; v_referral uuid;
+begin
+  if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+  if not public.crm_marketing_company_access(p_source_company_id,v_user)
+    or not public.auth_has_permission_code('crm.capture',v_user) then
+    raise exception 'You are not authorised to submit referrals from this company' using errcode='42501';
+  end if;
+  if (p_source_lead_id is null)=(p_source_opportunity_id is null) then
+    raise exception 'Select exactly one source lead or source opportunity';
+  end if;
+  if nullif(trim(coalesce(p_customer_name,'')),'') is null then raise exception 'Customer name is required'; end if;
+  select c.id into v_target from public.companies c
+  where c.is_active=true and c.slug=lower(trim(p_target_company_slug))
+    and c.slug in ('davejoe-interiors','rehab-global-resources') limit 1;
+  if v_target is null or v_target=p_source_company_id then raise exception 'Select the other active company'; end if;
+  insert into public.crm_cross_company_referrals(source_company_id,target_company_id,source_lead_id,
+    source_opportunity_id,originator_id,customer_name,organization_name,phone,email,interest_description)
+  values(p_source_company_id,v_target,p_source_lead_id,p_source_opportunity_id,v_user,trim(p_customer_name),
+    nullif(trim(p_organization_name),''),nullif(trim(p_phone),''),nullif(lower(trim(p_email)),''),nullif(trim(p_interest_description),''))
+  returning id into v_referral;
+  return v_referral;
+end;
+$function$;
+revoke all on function public.crm_submit_cross_company_referral(uuid,text,text,text,text,text,text,uuid,uuid) from public,anon;
+grant execute on function public.crm_submit_cross_company_referral(uuid,text,text,text,text,text,text,uuid,uuid) to authenticated;
+
+create or replace function public.crm_accept_cross_company_referral(p_referral_id uuid,p_assigned_to uuid default null)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare
+  v_user uuid:=auth.uid();
+  v_ref public.crm_cross_company_referrals%rowtype;
+  v_lead uuid;
+  v_account uuid;
+  v_contact uuid;
+begin
+  if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+  select * into v_ref from public.crm_cross_company_referrals where id=p_referral_id for update;
+  if not found or not public.crm_marketing_company_access(v_ref.target_company_id,v_user)
+    or not public.auth_has_permission_code('crm.cross_company.manage',v_user) then
+    raise exception 'Referral not found or destination-company permission denied' using errcode='42501';
+  end if;
+  if v_ref.status<>'pending' then raise exception 'Referral has already been reviewed'; end if;
+
+  insert into public.crm_accounts(company_id,name,account_type,relationship_status,originator_id,owner_id,created_by)
+  values(v_ref.target_company_id,coalesce(nullif(v_ref.organization_name,''),v_ref.customer_name),
+    case when v_ref.organization_name is not null then 'organization' else 'individual' end,
+    'prospect',v_ref.originator_id,p_assigned_to,v_user)
+  returning id into v_account;
+
+  insert into public.crm_contacts(company_id,account_id,full_name,phone,email,originator_id,created_by)
+  values(v_ref.target_company_id,v_account,v_ref.customer_name,v_ref.phone,v_ref.email,v_ref.originator_id,v_user)
+  returning id into v_contact;
+
+  insert into public.crm_leads(company_id,full_name,organization_name,phone,email,account_id,contact_id,
+    source_channel,status,assigned_to,interest_description,originator_id,created_by)
+  values(v_ref.target_company_id,v_ref.customer_name,v_ref.organization_name,v_ref.phone,v_ref.email,
+    v_account,v_contact,'referral','new',p_assigned_to,v_ref.interest_description,v_ref.originator_id,v_user)
+  returning id into v_lead;
+
+  update public.crm_cross_company_referrals set status='accepted',target_lead_id=v_lead,reviewed_by=v_user,reviewed_at=now()
+  where id=p_referral_id;
+  return v_lead;
+end;
+$function$;
+revoke all on function public.crm_accept_cross_company_referral(uuid,uuid) from public,anon;
+grant execute on function public.crm_accept_cross_company_referral(uuid,uuid) to authenticated;
+
+create or replace function public.crm_resolve_duplicate(p_review_id uuid,p_decision text,p_reason text)
+returns void language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_review public.crm_duplicate_reviews%rowtype; v_primary uuid; v_duplicate uuid;
+begin
+  if v_user is null or not public.auth_has_permission_code('crm.duplicates.review',v_user) then
+    raise exception 'CRM duplicate-review permission is required' using errcode='42501';
+  end if;
+  if nullif(trim(coalesce(p_reason,'')),'') is null then raise exception 'A review reason is required'; end if;
+  select * into v_review from public.crm_duplicate_reviews where id=p_review_id for update;
+  if not found or not public.crm_marketing_company_access(v_review.company_id,v_user) then
+    raise exception 'Duplicate review not found or not authorised';
+  end if;
+  if p_decision in ('not_duplicate','dismiss') then
+    update public.crm_duplicate_reviews set status=p_decision,review_reason=trim(p_reason),reviewed_by=v_user,reviewed_at=now()
+    where id=p_review_id;
+    return;
+  end if;
+  if p_decision<>'merge' then raise exception 'Decision must be merge, not_duplicate or dismiss'; end if;
+
+  v_primary:=v_review.candidate_lead_id;
+  v_duplicate:=v_review.lead_id;
+  if exists(select 1 from public.crm_opportunities a join public.crm_opportunities b
+    on a.company_id=b.company_id and a.id<>b.id
+    where a.company_id=v_review.company_id and a.lead_id=v_primary and b.lead_id=v_duplicate) then
+    raise exception 'Both leads already have opportunities. Resolve their deals separately before merging.';
+  end if;
+  update public.crm_opportunities set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_tasks set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_activities set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_visits set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_contributors set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_leads set status='duplicate',duplicate_of=v_primary,updated_at=now()
+    where id=v_duplicate and company_id=v_review.company_id;
+  update public.crm_duplicate_reviews set status='merged',review_reason=trim(p_reason),reviewed_by=v_user,reviewed_at=now()
+    where id=p_review_id;
+end;
+$function$;
+revoke all on function public.crm_resolve_duplicate(uuid,text,text) from public,anon;
+grant execute on function public.crm_resolve_duplicate(uuid,text,text) to authenticated;
+
+create or replace function public.crm_correct_lead_attribution(
+ p_lead_id uuid,p_new_originator_id uuid,p_reason text,p_evidence_ref text
+)
+returns void language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_company uuid;
+begin
+ if v_user is null or not public.auth_has_permission_code('crm.attribution.correct',v_user) then
+   raise exception 'CRM attribution-correction permission is required' using errcode='42501';
+ end if;
+ if nullif(trim(coalesce(p_reason,'')),'') is null or nullif(trim(coalesce(p_evidence_ref,'')),'') is null then
+   raise exception 'A reason and evidence reference are required';
+ end if;
+ if not public.auth_is_active(p_new_originator_id) then raise exception 'New originator must be an active user'; end if;
+ select company_id into v_company from public.crm_leads where id=p_lead_id;
+ if v_company is null or not public.crm_marketing_company_access(v_company,v_user) then raise exception 'Lead not found'; end if;
+ perform set_config('app.crm_attribution_correction','approved',true);
+ perform set_config('app.crm_attribution_reason',trim(p_reason),true);
+ perform set_config('app.crm_attribution_evidence',trim(p_evidence_ref),true);
+ update public.crm_leads set originator_id=p_new_originator_id,updated_at=now() where id=p_lead_id and company_id=v_company;
+ perform set_config('app.crm_attribution_correction','',true);
+ perform set_config('app.crm_attribution_reason','',true);
+ perform set_config('app.crm_attribution_evidence','',true);
+end;
+$function$;
+revoke all on function public.crm_correct_lead_attribution(uuid,uuid,text,text) from public,anon;
+grant execute on function public.crm_correct_lead_attribution(uuid,uuid,text,text) to authenticated;
+
+create or replace function public.crm_verify_business_link(p_business_link_id uuid,p_decision text,p_reason text default null)
+returns void language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare v_user uuid:=auth.uid(); v_link public.crm_business_links%rowtype; v_project_company uuid; v_quote record; v_business_unit text;
+begin
+ if v_user is null or not public.auth_has_permission_code('crm.transactions.verify',v_user) then
+   raise exception 'CRM transaction-verification permission is required' using errcode='42501';
+ end if;
+ if p_decision not in ('verified','rejected','cancelled') then raise exception 'Invalid verification decision'; end if;
+ if p_decision<>'verified' and nullif(trim(coalesce(p_reason,'')),'') is null then raise exception 'A reason is required'; end if;
+ select * into v_link from public.crm_business_links where id=p_business_link_id for update;
+ if not found or not public.crm_marketing_company_access(v_link.company_id,v_user) then raise exception 'Business handoff not found'; end if;
+ if p_decision='verified' then
+   if v_link.handoff_type in ('davejoe_project','internal_supply') then
+     select company_id into v_project_company from public.projects where id=v_link.project_id;
+     if v_project_company is distinct from v_link.company_id then raise exception 'The linked project does not belong to this company'; end if;
+   elsif v_link.handoff_type='davejoe_quotation' then
+     select p.company_id,q.status,q.document_type into v_quote
+     from public.client_quotations_contracts q join public.projects p on p.id=q.project_id
+     where q.id=v_link.quotation_contract_id;
+     if not found or v_quote.company_id is distinct from v_link.company_id
+       or lower(coalesce(v_quote.status,'')) not in ('accepted','signed','approved') then
+       raise exception 'Only an accepted quotation/contract linked to a company project can be verified';
+     end if;
+   elsif v_link.handoff_type='rehab_inventory_sale' then
+     select business_unit into v_business_unit from public.inventory_sales where id=v_link.inventory_sale_id;
+     if not found or lower(coalesce(v_business_unit,'')) not like '%rehab%' then
+       raise exception 'The linked sales record is not identified as a Rehab sale';
+     end if;
+   end if;
+ end if;
+ update public.crm_business_links set verification_status=p_decision,verified_by=v_user,
+   verified_at=case when p_decision='verified' then now() else null end,verification_note=nullif(trim(p_reason),'')
+ where id=p_business_link_id;
+end;
+$function$;
+revoke all on function public.crm_verify_business_link(uuid,text,text) from public,anon;
+grant execute on function public.crm_verify_business_link(uuid,text,text) to authenticated;
+
+create or replace function public.crm_create_aftercare_on_verified_handoff()
+returns trigger language plpgsql security definer set search_path=public,pg_temp
+as $function$
+declare v_op public.crm_opportunities%rowtype; v_owner uuid; v_care uuid;
+begin
+ if new.verification_status='verified' and old.verification_status is distinct from 'verified'
+    and new.handoff_type<>'internal_supply' then
+   select * into v_op from public.crm_opportunities where id=new.opportunity_id and company_id=new.company_id;
+   if not found then return new; end if;
+   v_owner:=coalesce(v_op.assigned_to,v_op.originator_id,v_op.created_by);
+   insert into public.crm_customer_care(company_id,business_link_id,account_id,project_id,inventory_sale_id,
+     care_type,subject,description,owner_id,due_at,created_by)
+   values(new.company_id,new.id,v_op.account_id,new.project_id,new.inventory_sale_id,'after_sales',
+     'Post-transaction customer care',
+     'Confirm satisfaction, check service/product issues and record repeat needs or referrals.',
+     v_owner,now()+interval '3 days',new.verified_by)
+   on conflict (business_link_id) do nothing returning id into v_care;
+   if v_care is not null then
+     insert into public.crm_tasks(company_id,opportunity_id,account_id,title,description,due_at,priority,status,
+       assigned_to,created_by,task_type,customer_care_id)
+     values(new.company_id,new.opportunity_id,v_op.account_id,'Customer-care call after verified transaction',
+       'Check satisfaction and capture after-sales issues, repeat needs or referrals.',
+       now()+interval '3 days','normal','open',v_owner,new.verified_by,'after_sales',v_care);
+     if v_op.account_id is not null then
+       update public.crm_accounts set relationship_status=case
+         when relationship_status='prospect' then 'first_time_customer' else 'active_repeat' end,
+         last_contact_at=now(),updated_at=now()
+       where id=v_op.account_id and company_id=new.company_id;
+     end if;
+   end if;
+ end if;
+ return new;
+end;
+$function$;
+revoke all on function public.crm_create_aftercare_on_verified_handoff() from public,anon,authenticated;
+drop trigger if exists crm_business_links_create_aftercare on public.crm_business_links;
+create trigger crm_business_links_create_aftercare after update of verification_status on public.crm_business_links
+for each row execute function public.crm_create_aftercare_on_verified_handoff();
+
+-- Atomic lead conversion carries the original account/site and original employee into the opportunity.
+create or replace function public.crm_convert_lead_to_opportunity(p_company_id uuid,p_lead_id uuid)
+returns uuid language plpgsql security invoker set search_path=public,pg_temp
+as $function$
+declare
+ v_user uuid:=auth.uid(); v_lead public.crm_leads%rowtype; v_opportunity uuid; v_stage uuid; v_probability numeric(5,2);
+begin
+ if v_user is null then raise exception 'Authentication required' using errcode='28000'; end if;
+ if not public.crm_marketing_company_access(p_company_id,v_user) then raise exception 'Company access denied' using errcode='42501'; end if;
+ if not public.auth_has_permission_code('crm.view',v_user)
+   or not public.auth_has_permission_code('crm.leads.manage',v_user)
+   or not public.auth_has_permission_code('crm.opportunities.manage',v_user) then
+   raise exception 'CRM lead and opportunity permissions are required' using errcode='42501';
+ end if;
+ select * into v_lead from public.crm_leads where id=p_lead_id and company_id=p_company_id for update;
+ if not found then raise exception 'Lead not found in the selected company' using errcode='P0002'; end if;
+ select id into v_opportunity from public.crm_opportunities where company_id=p_company_id and lead_id=p_lead_id limit 1;
+ if v_opportunity is null then
+   select id,probability into v_stage,v_probability from public.crm_pipeline_stages
+   where company_id=p_company_id and is_active=true and not is_won and not is_lost order by stage_order limit 1;
+   if v_stage is null then raise exception 'No active open pipeline stage is configured'; end if;
+   insert into public.crm_opportunities(company_id,title,lead_id,stage_id,amount,currency,probability,
+     expected_close_date,assigned_to,description,created_by,account_id,site_id,originator_id,source_channel)
+   values(p_company_id,
+     case when nullif(trim(v_lead.organization_name),'') is not null then trim(v_lead.organization_name)||' — '||v_lead.full_name else v_lead.full_name end,
+     v_lead.id,v_stage,v_lead.estimated_value,coalesce(nullif(trim(v_lead.currency),''),'NGN'),v_probability,
+     v_lead.expected_close_date,v_lead.assigned_to,v_lead.interest_description,v_user,
+     v_lead.account_id,v_lead.site_id,coalesce(v_lead.originator_id,v_lead.created_by),v_lead.source_channel)
+   on conflict (company_id,lead_id) where lead_id is not null do nothing returning id into v_opportunity;
+   if v_opportunity is null then
+     select id into v_opportunity from public.crm_opportunities where company_id=p_company_id and lead_id=p_lead_id limit 1;
+   end if;
+   if v_opportunity is null then raise exception 'Opportunity creation did not return a record'; end if;
+ end if;
+ update public.crm_leads set status='converted',updated_at=now() where id=p_lead_id and company_id=p_company_id and status<>'converted';
+ return v_opportunity;
+end;
+$function$;
+revoke all on function public.crm_convert_lead_to_opportunity(uuid,uuid) from public,anon;
+grant execute on function public.crm_convert_lead_to_opportunity(uuid,uuid) to authenticated;
+
+-- Management reporting uses the caller's RLS permissions on the underlying CRM tables.
+create or replace view public.crm_employee_scorecards
+with (security_invoker=true) as
+with staff as (
+ select company_id,originator_id as employee_id from public.crm_leads where originator_id is not null
+ union select company_id,employee_id from public.crm_visits
+ union select company_id,employee_id from public.crm_contributors
+ union select company_id,assigned_to from public.crm_tasks where assigned_to is not null
+)
+select s.company_id,s.employee_id,
+ (select count(*) from public.crm_visits v where v.company_id=s.company_id and v.employee_id=s.employee_id) as visits_logged,
+ (select count(distinct v.site_id) from public.crm_visits v where v.company_id=s.company_id and v.employee_id=s.employee_id and v.site_id is not null) as unique_sites_visited,
+ (select count(*) from public.crm_leads l where l.company_id=s.company_id and l.originator_id=s.employee_id) as leads_originated,
+ (select count(*) from public.crm_leads l where l.company_id=s.company_id and l.originator_id=s.employee_id and l.status='qualified') as leads_qualified,
+ (select count(*) from public.crm_tasks t where t.company_id=s.company_id and t.assigned_to=s.employee_id and t.status='completed') as followups_completed,
+ (select count(*) from public.crm_business_links b join public.crm_opportunities o on o.id=b.opportunity_id and o.company_id=b.company_id
+  where b.company_id=s.company_id and b.verification_status='verified' and b.handoff_type<>'internal_supply'
+    and coalesce(o.originator_id,o.created_by)=s.employee_id) as verified_transactions_sourced,
+ (select count(*) from public.crm_contributors c where c.company_id=s.company_id and c.employee_id=s.employee_id
+   and c.contribution_type<>'originator') as additional_contributions
+from staff s;
+grant select on public.crm_employee_scorecards to authenticated;
+
+create or replace view public.crm_daily_visit_summary
+with (security_invoker=true) as
+select company_id,employee_id,(visit_at at time zone 'Africa/Lagos')::date as visit_date,
+ count(*) as visits_completed,count(distinct site_id) as unique_sites,
+ count(distinct contact_id) as people_met,
+ count(*) filter(where follow_up_required) as followups_requested
+from public.crm_visits
+group by company_id,employee_id,(visit_at at time zone 'Africa/Lagos')::date;
+grant select on public.crm_daily_visit_summary to authenticated;
+
+-- Called when management opens the CRM operations queue. Idempotent per task/assignee.
+create or replace function public.crm_escalate_overdue_followups()
+returns integer language plpgsql security definer set search_path=public,pg_temp
+as $function$
+declare v_count integer:=0; v_task record; v_manager record;
+begin
+ if auth.uid() is null or not public.auth_has_permission_code('crm.view',auth.uid()) then
+   raise exception 'CRM management permission is required' using errcode='42501';
+ end if;
+ for v_task in
+   select t.* from public.crm_tasks t
+   where t.due_at<now()-interval '24 hours' and t.status not in ('completed','cancelled')
+     and t.escalation_state<>'escalated'
+     and public.crm_marketing_company_access(t.company_id,auth.uid())
+ loop
+   if v_task.assigned_to is not null then
+     insert into public.notifications(recipient_user_id,title,message,notification_type,source_module,severity,
+       related_table,related_record_id,action_route,event_key,metadata)
+     select v_task.assigned_to,'Overdue CRM follow-up',
+       coalesce(v_task.title,'CRM follow-up')||' is overdue by more than 24 hours.',
+       'deadline_alert','crm','high','crm_tasks',v_task.id,'/my-marketing',
+       'crm-overdue-assignee:'||v_task.id::text,
+       jsonb_build_object('company_id',v_task.company_id,'task_id',v_task.id)
+     where not exists(select 1 from public.notifications n where n.recipient_user_id=v_task.assigned_to and n.event_key='crm-overdue-assignee:'||v_task.id::text);
+   end if;
+   for v_manager in
+     select distinct ur.user_id from public.user_roles ur join public.roles r on r.id=ur.role_id
+     where r.slug in ('admin','management','executive_director')
+       and public.crm_marketing_company_access(v_task.company_id,ur.user_id)
+   loop
+     insert into public.notifications(recipient_user_id,title,message,notification_type,source_module,severity,
+       related_table,related_record_id,action_route,event_key,metadata)
+     select v_manager.user_id,'CRM follow-up escalation',
+       'An assigned CRM follow-up remains overdue: '||coalesce(v_task.title,'CRM task')||'.',
+       'deadline_alert','crm','high','crm_tasks',v_task.id,'/crm/operations',
+       'crm-overdue-manager:'||v_task.id::text||':'||v_manager.user_id::text,
+       jsonb_build_object('company_id',v_task.company_id,'task_id',v_task.id)
+     where not exists(select 1 from public.notifications n where n.recipient_user_id=v_manager.user_id
+       and n.event_key='crm-overdue-manager:'||v_task.id::text||':'||v_manager.user_id::text);
+   end loop;
+   update public.crm_tasks set escalation_state='escalated' where id=v_task.id;
+   v_count:=v_count+1;
+ end loop;
+ return v_count;
+end;
+$function$;
+revoke all on function public.crm_escalate_overdue_followups() from public,anon;
+grant execute on function public.crm_escalate_overdue_followups() to authenticated;
+
+comment on function public.crm_escalate_overdue_followups() is
+ 'Management-triggered idempotent escalation of follow-ups more than 24 hours overdue; pg_cron is not required.';
+
+commit;
