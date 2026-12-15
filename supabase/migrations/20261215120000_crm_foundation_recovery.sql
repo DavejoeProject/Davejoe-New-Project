@@ -18,8 +18,7 @@ update public.projects p set company_id=co.id
 from public.companies co
 where co.slug='davejoe-interiors' and p.company_id is null;
 
-do $
-begin
+do $crm$ begin
  if not exists(select 1 from pg_constraint where conname='clients_id_company_id_key' and conrelid='public.clients'::regclass) then
   alter table public.clients add constraint clients_id_company_id_key unique(id,company_id);
  end if;
@@ -32,7 +31,7 @@ begin
  if not exists(select 1 from pg_constraint where conname='projects_company_id_fkey' and conrelid='public.projects'::regclass) then
   alter table public.projects add constraint projects_company_id_fkey foreign key(company_id) references public.companies(id) on delete restrict;
  end if;
-end $;
+end $crm$;
 
 create index if not exists idx_clients_company_id on public.clients(company_id);
 create index if not exists idx_projects_company_id on public.projects(company_id);
@@ -109,7 +108,7 @@ create index if not exists idx_crm_opportunities_company_stage on public.crm_opp
 create index if not exists idx_crm_tasks_assigned_to on public.crm_tasks(company_id,assigned_to);
 create index if not exists idx_crm_tasks_company_due on public.crm_tasks(company_id,status,due_at);
 
-do $$ declare t text; a text; begin
+do $crm$ declare t text; a text; begin
  foreach t in array array['crm_pipeline_stages','crm_lead_sources','crm_leads','crm_opportunities','crm_tasks','crm_activities','crm_assignment_history'] loop
   execute format('alter table public.%I enable row level security',t);
   execute format('alter table public.%I force row level security',t);
@@ -117,7 +116,7 @@ do $$ declare t text; a text; begin
    execute format('drop policy if exists %I on public.%I',t||'_company_'||a,t);
   end loop;
  end loop;
-end $$;
+end $crm$;
 
 -- Match the live privilege model explicitly: no PUBLIC/anon table access;
 -- authenticated access remains constrained by the RLS policies below.
@@ -127,7 +126,7 @@ do $ declare t text; begin
   execute format('grant select, insert, update, delete on table public.%I to authenticated',t);
   execute format('grant all privileges on table public.%I to service_role',t);
  end loop;
-end $;
+end $crm$;
 
 create policy crm_pipeline_stages_company_select on public.crm_pipeline_stages for select to authenticated using(auth_has_company_id_access(company_id,auth.uid()) and auth_has_permission_code('crm.view',auth.uid()));
 create policy crm_pipeline_stages_company_insert on public.crm_pipeline_stages for insert to authenticated with check(auth_has_company_id_access(company_id,auth.uid()) and auth_has_permission_code('crm.pipeline.manage',auth.uid()));
