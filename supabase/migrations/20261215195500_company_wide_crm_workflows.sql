@@ -403,6 +403,32 @@ $function$;
 revoke all on function public.crm_submit_cross_company_referral(uuid,text,text,text,text,text,text,uuid,uuid) from public,anon;
 grant execute on function public.crm_submit_cross_company_referral(uuid,text,text,text,text,text,text,uuid,uuid) to authenticated;
 
+-- Managers may accept a referral on behalf of another employee while preserving the original originator.
+drop policy if exists crm_accounts_insert on public.crm_accounts;
+create policy crm_accounts_insert on public.crm_accounts for insert to authenticated
+with check (
+ public.crm_marketing_company_access(company_id,auth.uid())
+ and created_by=auth.uid()
+ and (
+   (public.auth_has_permission_code('crm.capture',auth.uid()) and originator_id=auth.uid())
+   or public.auth_has_permission_code('crm.cross_company.manage',auth.uid())
+ )
+);
+drop policy if exists crm_contacts_insert on public.crm_contacts;
+create policy crm_contacts_insert on public.crm_contacts for insert to authenticated
+with check (
+ public.crm_marketing_company_access(company_id,auth.uid())
+ and created_by=auth.uid()
+ and exists(select 1 from public.crm_accounts a
+   where a.id=crm_contacts.account_id and a.company_id=crm_contacts.company_id
+     and (a.originator_id=auth.uid() or a.owner_id=auth.uid()
+       or public.auth_has_permission_code('crm.view',auth.uid())
+       or public.auth_has_permission_code('crm.cross_company.manage',auth.uid())))
+ and (
+   (public.auth_has_permission_code('crm.capture',auth.uid()) and originator_id=auth.uid())
+   or public.auth_has_permission_code('crm.cross_company.manage',auth.uid())
+ );
+
 create or replace function public.crm_accept_cross_company_referral(p_referral_id uuid,p_assigned_to uuid default null)
 returns uuid language plpgsql security invoker set search_path=public,pg_temp
 as $function$
@@ -694,7 +720,7 @@ begin
    for v_manager in
      select distinct ur.user_id from public.user_roles ur join public.roles r on r.id=ur.role_id
      where r.slug in ('admin','management','executive_director')
-       and public.crm_marketing_company_access(v_task.company_id,ur.user_id)
+       and public.auth_is_active(ur.user_id)
    loop
      insert into public.notifications(recipient_user_id,title,message,notification_type,source_module,severity,
        related_table,related_record_id,action_route,event_key,metadata)
