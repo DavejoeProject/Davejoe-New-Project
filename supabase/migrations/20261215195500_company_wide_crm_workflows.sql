@@ -192,7 +192,8 @@ create or replace function public.crm_capture_marketing_lead(
   p_city text default null,
   p_site_address text default null,
   p_preferred_contact_method text default null,
-  p_marketing_opt_in boolean default false
+  p_marketing_opt_in boolean default false,
+  p_existing_account_id uuid default null
 )
 returns uuid language plpgsql security invoker set search_path=public,pg_temp
 as $function$
@@ -212,25 +213,85 @@ begin
   if nullif(trim(coalesce(p_full_name,'')),'') is null then raise exception 'Contact name is required'; end if;
 
   v_account_name:=coalesce(nullif(trim(p_account_name),''),nullif(trim(p_organization_name),''),trim(p_full_name));
-  insert into public.crm_accounts(company_id,name,account_type,customer_segment,relationship_status,area,city,address,originator_id,owner_id,created_by)
-  values(p_company_id,v_account_name,
-    case when nullif(trim(coalesce(p_organization_name,'')),'') is not null then 'organization' else 'individual' end,
-    coalesce(nullif(trim(p_customer_segment),''),'other'),'prospect',
-    nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
-  returning id into v_account;
 
-  insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,alternate_phone,email,
-    preferred_contact_method,marketing_opt_in,consent_recorded_at,originator_id,created_by)
-  values(p_company_id,v_account,trim(p_full_name),nullif(trim(p_job_title),''),nullif(trim(p_phone),''),
-    nullif(trim(p_alternate_phone),''),nullif(lower(trim(p_email)),''),p_preferred_contact_method,
-    coalesce(p_marketing_opt_in,false),case when p_marketing_opt_in then now() else null end,v_user,v_user)
-  returning id into v_contact;
+  if p_existing_account_id is not null then
+    select a.id into v_account
+    from public.crm_accounts a
+    where a.id=p_existing_account_id and a.company_id=p_company_id
+      and a.merged_into_account_id is null;
+    if v_account is null then raise exception 'Selected customer account is not available to your user'; end if;
+  else
+    select a.id into v_account
+    from public.crm_accounts a
+    where a.company_id=p_company_id
+      and lower(trim(a.name))=lower(trim(v_account_name))
+      and a.merged_into_account_id is null
+      and (a.originator_id=v_user or a.owner_id=v_user or public.auth_has_permission_code('crm.view',v_user))
+    order by a.created_at asc limit 1;
+  end if;
+
+  if v_account is null then
+    insert into public.crm_accounts(company_id,name,account_type,customer_segment,relationship_status,area,city,address,originator_id,owner_id,created_by)
+    values(p_company_id,v_account_name,
+      case when nullif(trim(coalesce(p_organization_name,'')),'') is not null then 'organization' else 'individual' end,
+      coalesce(nullif(trim(p_customer_segment),''),'other'),'prospect',
+      nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
+    returning id into v_account;
+  else
+    update public.crm_accounts
+    set area=coalesce(area,nullif(trim(p_area),'')),
+        city=coalesce(city,nullif(trim(p_city),'')),
+        address=coalesce(address,nullif(trim(p_site_address),'')),
+        last_contact_at=now(),updated_at=now()
+    where id=v_account and company_id=p_company_id;
+  end if;
+
+  select c.id into v_contact
+  from public.crm_contacts c
+  where c.company_id=p_company_id and c.account_id=v_account
+    and (
+      (nullif(regexp_replace(coalesce(p_phone,''),'[^0-9]','','g'),'') is not null
+        and regexp_replace(coalesce(c.phone,''),'[^0-9]','','g')=regexp_replace(p_phone,'[^0-9]','','g'))
+      or (nullif(lower(trim(coalesce(p_email,''))),'') is not null and lower(trim(coalesce(c.email,'')))=lower(trim(p_email)))
+    )
+    and (c.originator_id=v_user or c.created_by=v_user or public.auth_has_permission_code('crm.view',v_user))
+  order by c.created_at asc limit 1;
+
+  if v_contact is null then
+    insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,alternate_phone,email,
+      preferred_contact_method,marketing_opt_in,consent_recorded_at,originator_id,created_by)
+    values(p_company_id,v_account,trim(p_full_name),nullif(trim(p_job_title),''),nullif(trim(p_phone),''),
+      nullif(trim(p_alternate_phone),''),nullif(lower(trim(p_email)),''),p_preferred_contact_method,
+      coalesce(p_marketing_opt_in,false),case when p_marketing_opt_in then now() else null end,v_user,v_user)
+    returning id into v_contact;
+  else
+    update public.crm_contacts
+    set full_name=case when nullif(trim(full_name),'') is null then trim(p_full_name) else full_name end,
+        job_title=coalesce(job_title,nullif(trim(p_job_title),'')),
+        alternate_phone=coalesce(alternate_phone,nullif(trim(p_alternate_phone),'')),
+        preferred_contact_method=coalesce(preferred_contact_method,p_preferred_contact_method),
+        marketing_opt_in=marketing_opt_in or coalesce(p_marketing_opt_in,false),
+        consent_recorded_at=case when marketing_opt_in or p_marketing_opt_in then coalesce(consent_recorded_at,now()) else consent_recorded_at end,
+        updated_at=now()
+    where id=v_contact and company_id=p_company_id;
+  end if;
 
   if nullif(trim(coalesce(p_site_name,'')),'') is not null then
-    insert into public.crm_sites(company_id,account_id,name,area,city,address,primary_contact_id,originator_id,created_by)
-    values(p_company_id,v_account,trim(p_site_name),nullif(trim(p_area),''),nullif(trim(p_city),''),
-      nullif(trim(p_site_address),''),v_contact,v_user,v_user)
-    returning id into v_site;
+    select s.id into v_site from public.crm_sites s
+    where s.company_id=p_company_id and s.account_id=v_account
+      and lower(trim(s.name))=lower(trim(p_site_name))
+      and lower(coalesce(s.area,''))=lower(coalesce(p_area,''))
+    order by s.created_at asc limit 1;
+    if v_site is null then
+      insert into public.crm_sites(company_id,account_id,name,area,city,address,primary_contact_id,originator_id,created_by)
+      values(p_company_id,v_account,trim(p_site_name),nullif(trim(p_area),''),nullif(trim(p_city),''),
+        nullif(trim(p_site_address),''),v_contact,v_user,v_user)
+      returning id into v_site;
+    else
+      update public.crm_sites set primary_contact_id=coalesce(primary_contact_id,v_contact),
+        address=coalesce(address,nullif(trim(p_site_address),'')),city=coalesce(city,nullif(trim(p_city),'')),updated_at=now()
+      where id=v_site and company_id=p_company_id;
+    end if;
   end if;
 
   insert into public.crm_leads(company_id,full_name,organization_name,email,phone,alternate_phone,job_title,status,
@@ -244,8 +305,8 @@ begin
   return v_lead;
 end;
 $function$;
-revoke all on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean) from public,anon;
-grant execute on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean) to authenticated;
+revoke all on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean,uuid) from public,anon;
+grant execute on function public.crm_capture_marketing_lead(uuid,text,text,text,text,text,text,text,text,text,text,text,text,text,text,text,boolean,uuid) to authenticated;
 
 create or replace function public.crm_record_field_visit(
   p_company_id uuid,
@@ -287,20 +348,48 @@ begin
   end if;
   if p_visit_at is null then raise exception 'Visit date and time are required'; end if;
 
+  if coalesce(p_follow_up_required,false) and p_follow_up_due_at is null then
+    raise exception 'A due date is required when a field visit needs follow-up';
+  end if;
+
   if v_account is null then
-    insert into public.crm_accounts(company_id,name,account_type,relationship_status,area,city,address,originator_id,owner_id,created_by)
-    values(p_company_id,coalesce(nullif(trim(p_account_name),''),nullif(trim(p_contact_name),''),'Field Visit Prospect'),
-      case when nullif(trim(p_account_name),'') is not null then 'organization' else 'individual' end,
-      'prospect',nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
-    returning id into v_account;
+    select a.id into v_account
+    from public.crm_accounts a
+    where a.company_id=p_company_id
+      and lower(trim(a.name))=lower(trim(coalesce(nullif(p_account_name,''),nullif(p_contact_name,''),'Field Visit Prospect')))
+      and a.merged_into_account_id is null
+      and (a.originator_id=v_user or a.owner_id=v_user or public.auth_has_permission_code('crm.view',v_user))
+    order by a.created_at asc limit 1;
+    if v_account is null then
+      insert into public.crm_accounts(company_id,name,account_type,relationship_status,area,city,address,originator_id,owner_id,created_by)
+      values(p_company_id,coalesce(nullif(trim(p_account_name),''),nullif(trim(p_contact_name),''),'Field Visit Prospect'),
+        case when nullif(trim(p_account_name),'') is not null then 'organization' else 'individual' end,
+        'prospect',nullif(trim(p_area),''),nullif(trim(p_city),''),nullif(trim(p_site_address),''),v_user,v_user,v_user)
+      returning id into v_account;
+    end if;
   end if;
 
   if v_contact is null and nullif(trim(coalesce(p_contact_name,'')),'') is not null then
-    insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,email,originator_id,created_by)
-    values(p_company_id,v_account,trim(p_contact_name),nullif(trim(p_contact_title),''),nullif(trim(p_phone),''),
-      nullif(lower(trim(p_email)),''),v_user,v_user)
-    returning id into v_contact;
+    select c.id into v_contact
+    from public.crm_contacts c
+    where c.company_id=p_company_id and c.account_id=v_account
+      and (
+       (nullif(regexp_replace(coalesce(p_phone,''),'[^0-9]','','g'),'') is not null
+         and regexp_replace(coalesce(c.phone,''),'[^0-9]','','g')=regexp_replace(p_phone,'[^0-9]','','g'))
+       or (nullif(lower(trim(coalesce(p_email,''))),'') is not null and lower(trim(coalesce(c.email,'')))=lower(trim(p_email)))
+       or (lower(trim(c.full_name))=lower(trim(p_contact_name)) and coalesce(c.job_title,'')=coalesce(p_contact_title,''))
+      )
+      and (c.originator_id=v_user or c.created_by=v_user or public.auth_has_permission_code('crm.view',v_user))
+    order by c.created_at asc limit 1;
+    if v_contact is null then
+      insert into public.crm_contacts(company_id,account_id,full_name,job_title,phone,email,originator_id,created_by)
+      values(p_company_id,v_account,trim(p_contact_name),nullif(trim(p_contact_title),''),nullif(trim(p_phone),''),
+        nullif(lower(trim(p_email)),''),v_user,v_user)
+      returning id into v_contact;
+    end if;
   end if;
+  update public.crm_accounts set last_contact_at=p_visit_at,updated_at=now()
+  where id=v_account and company_id=p_company_id;
 
   if v_site is null and nullif(trim(coalesce(p_site_name,'')),'') is not null then
     select s.id into v_site from public.crm_sites s
