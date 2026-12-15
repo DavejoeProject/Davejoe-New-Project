@@ -5,6 +5,38 @@
 -- Do not use this as a full bootstrap or against an unrelated Supabase project.
 
 begin;
+-- Restore the company ownership extension originally made to existing
+-- clients/projects before creating CRM cross-company composite foreign keys.
+alter table public.clients add column if not exists company_id uuid;
+alter table public.projects add column if not exists company_id uuid;
+
+-- Existing client/project records were confirmed to belong to Davejoe Interiors.
+update public.clients c set company_id=co.id
+from public.companies co
+where co.slug='davejoe-interiors' and c.company_id is null;
+update public.projects p set company_id=co.id
+from public.companies co
+where co.slug='davejoe-interiors' and p.company_id is null;
+
+do $
+begin
+ if not exists(select 1 from pg_constraint where conname='clients_id_company_id_key' and conrelid='public.clients'::regclass) then
+  alter table public.clients add constraint clients_id_company_id_key unique(id,company_id);
+ end if;
+ if not exists(select 1 from pg_constraint where conname='projects_id_company_id_key' and conrelid='public.projects'::regclass) then
+  alter table public.projects add constraint projects_id_company_id_key unique(id,company_id);
+ end if;
+ if not exists(select 1 from pg_constraint where conname='clients_company_id_fkey' and conrelid='public.clients'::regclass) then
+  alter table public.clients add constraint clients_company_id_fkey foreign key(company_id) references public.companies(id) on delete restrict;
+ end if;
+ if not exists(select 1 from pg_constraint where conname='projects_company_id_fkey' and conrelid='public.projects'::regclass) then
+  alter table public.projects add constraint projects_company_id_fkey foreign key(company_id) references public.companies(id) on delete restrict;
+ end if;
+end $;
+
+create index if not exists idx_clients_company_id on public.clients(company_id);
+create index if not exists idx_projects_company_id on public.projects(company_id);
+
 create table if not exists public.crm_pipeline_stages (
  id uuid primary key default gen_random_uuid(), company_id uuid not null references public.companies(id) on delete restrict,
  name text not null, stage_order integer not null, probability numeric(5,2) not null default 0 check(probability between 0 and 100),
