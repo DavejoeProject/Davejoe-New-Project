@@ -13,6 +13,7 @@ create table if not exists public.crm_accounts (
     check (relationship_status in ('prospect','first_time_customer','active_repeat','dormant','do_not_contact','inactive')),
   address text, area text, city text, state text, country text not null default 'Nigeria',
   linked_client_id uuid,
+  merged_into_account_id uuid,
   owner_id uuid references auth.users(id) on delete set null,
   originator_id uuid references auth.users(id) on delete set null,
   created_by uuid references auth.users(id) on delete set null,
@@ -23,7 +24,9 @@ create table if not exists public.crm_accounts (
   updated_at timestamptz not null default now(),
   unique(id, company_id),
   foreign key(linked_client_id, company_id)
-    references public.clients(id, company_id) on delete set null (linked_client_id)
+    references public.clients(id, company_id) on delete set null (linked_client_id),
+  foreign key(merged_into_account_id, company_id)
+    references public.crm_accounts(id, company_id) on delete set null (merged_into_account_id)
 );
 
 create table if not exists public.crm_contacts (
