@@ -88,7 +88,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
    try{
      const [
        leadR,visitR,accountR,contactR,siteR,duplicateR,contributorR,referralR,opportunityR,
-       linkR,careR,scoreR,dailyR,projectR,quoteR,saleR,memberR,taskR
+       linkR,careR,scoreR,dailyR,projectR,saleR,memberR,taskR
      ]=await Promise.all([
        supabase.from('crm_leads').select('id,full_name,organization_name,phone,email,status,originator_id,assigned_to,created_at').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
        supabase.from('crm_visits').select('id,visit_at,channel,outcome,notes,employee_id,account_id,site_id,contact_id').eq('company_id',id).order('visit_at',{ascending:false}).limit(500),
@@ -102,22 +102,26 @@ export const CrmOperationsWorkspace:React.FC=()=>{
        supabase.from('crm_business_links').select('id,opportunity_id,handoff_type,project_id,quotation_contract_id,inventory_sale_id,verification_status,verified_at,verification_note').eq('company_id',id).order('created_at',{ascending:false}),
        supabase.from('crm_customer_care').select('id,care_type,subject,status,owner_id,due_at,project_id,complaint_id,created_at').eq('company_id',id).order('due_at',{ascending:true}),
        supabase.from('crm_employee_scorecards').select('company_id,employee_id,visits_logged,unique_sites_visited,leads_originated,leads_qualified,followups_completed,verified_transactions_sourced,additional_contributions').eq('company_id',id),
-       supabase.from('crm_daily_visit_summary').select('employee_id,visit_date,visits_completed,unique_sites,people_met,followups_requested').eq('company_id',id).order('visit_date',{ascending:false}).limit(100),
+       supabase.from('crm_daily_visit_summary').select('employee_id,visit_date,area,visits_completed,unique_sites,people_met,followups_requested').eq('company_id',id).order('visit_date',{ascending:false}).limit(100),
        supabase.from('projects').select('id,project_code,name').eq('company_id',id).order('created_at',{ascending:false}).limit(500),
-       supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').limit(500),
-       supabase.from('inventory_sales').select('id,sale_number,customer_name,business_unit,sale_date').ilike('business_unit','%rehab%').order('sale_date',{ascending:false}).limit(500),
+       (companies.find(co=>co.company_id===id)?.company_slug==='rehab-global-resources' ? supabase.from('inventory_sales').select('id,sale_number,customer_name,business_unit,sale_date').ilike('business_unit','%rehab%').order('sale_date',{ascending:false}).limit(500) : Promise.resolve({data:[],error:null})),
        (supabase as any).rpc('crm_get_marketing_members',{p_company_id:id}),
        supabase.from('crm_tasks').select('id,title,due_at,priority,status,assigned_to,created_by,lead_id,opportunity_id').eq('company_id',id).order('due_at',{ascending:true}).limit(500)
      ]);
      const fail=leadR.error||visitR.error||accountR.error||contactR.error||siteR.error||duplicateR.error||contributorR.error||referralR.error||opportunityR.error||linkR.error||careR.error||scoreR.error||dailyR.error||memberR.error||taskR.error;
      if(fail) throw fail;
+     const accessibleProjectIds=(projectR.data||[]).map((p:any)=>p.id);
+     const quoteResult=accessibleProjectIds.length
+       ? await supabase.from('client_quotations_contracts').select('id,reference_no,title,document_type,status,project_id').in('project_id',accessibleProjectIds).limit(500)
+       : {data:[],error:null};
+     if(quoteResult.error) throw quoteResult.error;
      setLeads((leadR.data||[]) as Lead[]); setVisits((visitR.data||[]) as Visit[]);
      setAccounts((accountR.data||[]) as Account[]); setContacts((contactR.data||[]) as Contact[]); setSites((siteR.data||[]) as Site[]);
      setDuplicates((duplicateR.data||[]) as Duplicate[]); setContributors((contributorR.data||[]) as Contributor[]);
      setReferrals((referralR.data||[]) as Referral[]); setOpportunities((opportunityR.data||[]) as Opportunity[]);
      setLinks((linkR.data||[]) as Link[]); setCare((careR.data||[]) as Care[]);
      setScores((scoreR.data||[]) as Score[]); setDaily((dailyR.data||[]) as VisitSummary[]);
-     setProjects((projectR.data||[]) as Project[]); setQuotes((quoteR.data||[]) as Quote[]); setSales((saleR.data||[]) as Sale[]);
+     setProjects((projectR.data||[]) as Project[]); setQuotes((quoteResult.data||[]) as Quote[]); setSales((saleR.data||[]) as Sale[]);
 
      setMembers((memberR.data||[]) as Member[]); setTasks((taskR.data||[]) as Task[]);
    }catch(e:any){setError(e?.message||'Unable to load CRM operations data.');}
@@ -220,7 +224,7 @@ export const CrmOperationsWorkspace:React.FC=()=>{
 
  const nav:Array<{id:Tab;label:string;icon:React.ReactNode;visible?:boolean}>= [
    {id:'overview',label:'Overview',icon:<ChartNoAxesCombined size={16}/>},
-   {id:'work-queue',label:'Admin work queue',icon:<ClipboardCheck size={16}/>},
+   {id:'work-queue',label:'Admin work queue',icon:<FileCheck size={16}/>},
    {id:'visits',label:'Field visits',icon:<MapPin size={16}/>},
    {id:'customers',label:'Customers & sites',icon:<Users size={16}/>},
    {id:'duplicates',label:'Duplicate review',icon:<GitMerge size={16}/>,visible:canReview},
