@@ -120,7 +120,7 @@ end $crm$;
 
 -- Match the live privilege model explicitly: no PUBLIC/anon table access;
 -- authenticated access remains constrained by the RLS policies below.
-do $ declare t text; begin
+do $crm$ declare t text; begin
  foreach t in array array['crm_pipeline_stages','crm_lead_sources','crm_leads','crm_opportunities','crm_tasks','crm_activities','crm_assignment_history'] loop
   execute format('revoke all privileges on table public.%I from public, anon',t);
   execute format('grant select, insert, update, delete on table public.%I to authenticated',t);
