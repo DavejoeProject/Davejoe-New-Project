@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
-import { normalizeCompanySlug } from '../../lib/company';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
@@ -43,7 +43,8 @@ const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG
 }).format(amount || 0);
 
 export const CrmWorkspace: React.FC = () => {
-  const { user, profile, permissions, companyAccess, logout } = useAuth();
+  const { user, profile, permissions, logout } = useAuth();
+  const navigate = useNavigate();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
@@ -67,6 +68,7 @@ export const CrmWorkspace: React.FC = () => {
   const [showOpportunityForm,setShowOpportunityForm]=useState(false);
   const [editingOpportunity,setEditingOpportunity]=useState<Opportunity|null>(null);
   const [savingOpportunity,setSavingOpportunity]=useState(false);
+  const [convertingLeadIds,setConvertingLeadIds]=useState<Set<string>>(()=>new Set());
   const [opportunityDraft,setOpportunityDraft]=useState({title:'',amount:'',currency:'NGN',stage_id:'',expected_close_date:'',assigned_to:'',description:''});
   const [tasks, setTasks] = useState<Task[]>([]);
   const [showTaskForm,setShowTaskForm]=useState(false);
@@ -82,18 +84,55 @@ export const CrmWorkspace: React.FC = () => {
   const canManageOpportunities = permissions.includes('crm.opportunities.manage');
   const canManagePipeline = permissions.includes('crm.pipeline.manage');
   const canManageTasks = permissions.includes('crm.tasks.manage');
+  const canConvertLeads = canManageLeads && canManageOpportunities;
   const activeCompany = companies.find(c => c.id === companyId);
 
   const loadCompanies = useCallback(async () => {
-    const { data, error: companyError } = await supabase.from('companies')
-      .select('id,name,slug').eq('is_active', true).order('name');
+    if (!user?.id) {
+      setCompanies([]);
+      setCompanyId('');
+      setLoading(false);
+      return;
+    }
+
+    // Use exact company IDs from this user's active memberships. Slug normalization
+    // can conflate legacy underscore/hyphen duplicate company records.
+    const { data: membershipRows, error: membershipError } = await supabase
+      .from('user_company_access')
+      .select('company_id')
+      .eq('user_id', user.id)
+      .eq('is_active', true)
+      .eq('membership_status', 'active');
+    if (membershipError) throw membershipError;
+
+    const accessibleCompanyIds = Array.from(new Set(
+      (membershipRows || []).reduce<string[]>((ids, row) => {
+        if (row.company_id) ids.push(row.company_id);
+        return ids;
+      }, [])
+    ));
+
+    if (!accessibleCompanyIds.length) {
+      setCompanies([]);
+      setCompanyId('');
+      setLoading(false);
+      return;
+    }
+
+    const { data, error: companyError } = await supabase
+      .from('companies')
+      .select('id,name,slug')
+      .eq('is_active', true)
+      .in('id', accessibleCompanyIds)
+      .order('name');
     if (companyError) throw companyError;
-    const allowed = (data || []).filter(c =>
-      companyAccess.some(slug => normalizeCompanySlug(slug) === normalizeCompanySlug(c.slug))
-    );
+
+    const allowed = data || [];
     setCompanies(allowed);
-    setCompanyId(current => allowed.some(c => c.id === current) ? current : (allowed[0]?.id || ''));
-  }, [companyAccess]);
+    setCompanyId(current =>
+      allowed.some(c => c.id === current) ? current : (allowed[0]?.id || '')
+    );
+  }, [user?.id]);
 
   const loadWorkspace = useCallback(async (id: string) => {
     if (!id) return;
@@ -115,7 +154,12 @@ export const CrmWorkspace: React.FC = () => {
       setLeads(leadResult.data || []);
       setStages(stageResult.data || []);
       setLeadSources(sourceResult.data || []);
-      setOpportunities((opportunityResult.data || []) as Opportunity[]);
+      setOpportunities((opportunityResult.data || []).map((row: any) => ({
+        ...row,
+        crm_pipeline_stages: Array.isArray(row.crm_pipeline_stages)
+          ? (row.crm_pipeline_stages[0] ?? null)
+          : row.crm_pipeline_stages
+      })) as Opportunity[]);
       setTasks(taskResult.data || []);
       setLeadCount(countResult.count || 0);
       setActivities(activityResult.data || []);
@@ -160,7 +204,7 @@ export const CrmWorkspace: React.FC = () => {
       if (saveError) throw saveError;
       setEditingLead(null);
       setShowLeadForm(false);
-      setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:''});
+      setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:'',source_id:''});
       await loadWorkspace(companyId);
     } catch (e: any) { setFormError(e?.message || 'Unable to save lead.'); }
     finally { setSavingLead(false); }
@@ -283,19 +327,26 @@ export const CrmWorkspace: React.FC = () => {
   };
 
   const convertLead = async (lead: Lead) => {
-    if (!canManageOpportunities || !stages.length) return;
-    const stage = stages.find(s => !s.is_won && !s.is_lost) || stages[0];
-    const { error: createError } = await supabase.from('crm_opportunities').insert({
-      company_id: companyId, title: lead.organization_name ? lead.organization_name + ' — ' + lead.full_name : lead.full_name,
-      lead_id: lead.id, stage_id: stage.id, amount: lead.estimated_value,
-      currency: lead.currency || 'NGN', probability: stage.probability,
-      expected_close_date:lead.expected_close_date||null,assigned_to:lead.assigned_to||null,
-      description:lead.interest_description||null,created_by: user?.id || null
-    });
-    if (createError) { setError(createError.message); return; }
-    const { error: statusError } = await supabase.from('crm_leads').update({status:'converted'}).eq('id',lead.id).eq('company_id',companyId);
-    if (statusError) setError('Opportunity created, but lead status could not be updated: ' + statusError.message);
-    await loadWorkspace(companyId);
+    if (!canConvertLeads || !companyId || !stages.length || lead.status === 'converted' || convertingLeadIds.has(lead.id)) return;
+    setConvertingLeadIds(current => new Set(current).add(lead.id));
+    setError('');
+    try {
+      // The database function performs the conversion atomically and is idempotent.
+      const { error: conversionError } = await (supabase as any).rpc('crm_convert_lead_to_opportunity', {
+        p_company_id: companyId,
+        p_lead_id: lead.id
+      });
+      if (conversionError) throw conversionError;
+      await loadWorkspace(companyId);
+    } catch (e: any) {
+      setError(e?.message || 'Unable to convert this lead.');
+    } finally {
+      setConvertingLeadIds(current => {
+        const next = new Set(current);
+        next.delete(lead.id);
+        return next;
+      });
+    }
   };
 
   const addLeadSource = async (event:React.FormEvent) => {
@@ -338,7 +389,10 @@ export const CrmWorkspace: React.FC = () => {
     completedTasks:tasks.filter(t=>t.status.toLowerCase()==='completed').length
   };
 
-  const pipelineValue = opportunities.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const currencyTotals = (items: Opportunity[]) => Array.from(new Set(items.map(item => item.currency || 'NGN')))
+    .sort().map(currency => money(items.filter(item => (item.currency || 'NGN') === currency)
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0), currency));
+  const pipelineValueLabel = currencyTotals(opportunities).join(' · ') || money(0, 'NGN');
   const openTasks = tasks.filter(t => !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
   const overdueTasks = tasks.filter(t => t.due_at && new Date(t.due_at) < new Date() && !['completed', 'cancelled'].includes(t.status.toLowerCase())).length;
 
@@ -374,7 +428,10 @@ export const CrmWorkspace: React.FC = () => {
       <main className="lg:pl-64">
         <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-5 py-4 shadow-sm shadow-slate-200/30 backdrop-blur-xl sm:px-8">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => navigate('/management')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
+              <LayoutDashboard size={16}/> Main dashboard
+            </button>
             <label className="relative">
               <Building2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
               <select aria-label="Select company" value={companyId} onChange={e => setCompanyId(e.target.value)} className="h-10 max-w-[220px] appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm font-semibold outline-none focus:border-emerald-600">
@@ -393,15 +450,15 @@ export const CrmWorkspace: React.FC = () => {
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Metric label="Total leads" value={String(leadCount)} icon={<Users size={18}/>} hint="Registered prospects"/>
                 <Metric label="Open opportunities" value={String(opportunities.length)} icon={<BriefcaseBusiness size={18}/>} hint="Active deal records"/>
-                <Metric label="Pipeline value" value={money(pipelineValue, opportunities[0]?.currency || 'NGN')} icon={<CircleDollarSign size={18}/>} hint="Unweighted opportunity value"/>
+                <Metric label="Pipeline value" value={pipelineValueLabel} icon={<CircleDollarSign size={18}/>} hint="Separated by currency; no FX conversion"/>
                 <Metric label="Open tasks" value={String(openTasks)} icon={<ClipboardList size={18}/>} hint={overdueTasks ? `${overdueTasks} overdue` : 'No overdue tasks detected'}/>
               </div>
               <div className="mt-7 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/30"><div className="mb-4 flex items-center justify-between"><div><h3 className="font-bold">Recent leads</h3><p className="mt-1 text-xs text-slate-500">Latest prospects added to this company</p></div><button onClick={() => setTab('leads')} className="text-xs font-semibold text-emerald-700">View all <ArrowUpRight className="inline" size={13}/></button></div><LeadRows leads={leads.slice(0,5)} onConvert={canManageOpportunities ? convertLead : undefined} onEdit={canManageLeads ? beginEditLead : undefined} members={members}/></section>
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/30"><div className="mb-4 flex items-center justify-between"><div><h3 className="font-bold">Recent leads</h3><p className="mt-1 text-xs text-slate-500">Latest prospects added to this company</p></div><button onClick={() => setTab('leads')} className="text-xs font-semibold text-emerald-700">View all <ArrowUpRight className="inline" size={13}/></button></div><LeadRows leads={leads.slice(0,5)} onConvert={canConvertLeads ? convertLead : undefined} onEdit={canManageLeads ? beginEditLead : undefined} members={members}/></section>
                 <section className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Pipeline stages</h3><p className="mt-1 text-xs text-slate-500">Opportunity distribution by stage</p><div className="mt-5 space-y-4">{stages.map(stage => {const count=opportunities.filter(o=>o.stage_id===stage.id).length;return <div key={stage.id}><div className="mb-1.5 flex justify-between text-xs"><span className="font-medium text-slate-700">{stage.name}</span><span className="text-slate-500">{count}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-600" style={{width:`${Math.min(100,count/Math.max(1,opportunities.length)*100)}%`}}/></div></div>})}</div></section>
               </div>
             </>}
-            {tab === 'leads' && <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/30"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5"><div><h2 className="font-bold">Leads register</h2><p className="mt-1 text-xs text-slate-500">{leadCount} leads in {activeCompany.name}</p></div><div className="flex flex-wrap gap-2"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search leads…" className="h-10 w-64 max-w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-emerald-600"/></div>{canManageLeads && <button onClick={()=>{setEditingLead(null);setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:'',source_id:''});setFormError('');setShowLeadForm(true);}} className="rounded-xl bg-[#087f5b] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} className="mr-1 inline"/>Add lead</button>}</div></div><LeadRows leads={filteredLeads} onConvert={canManageOpportunities ? convertLead : undefined} onEdit={canManageLeads ? beginEditLead : undefined} members={members}/></section>}
+            {tab === 'leads' && <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/30"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5"><div><h2 className="font-bold">Leads register</h2><p className="mt-1 text-xs text-slate-500">{leadCount} leads in {activeCompany.name}</p></div><div className="flex flex-wrap gap-2"><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search leads…" className="h-10 w-64 max-w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-emerald-600"/></div>{canManageLeads && <button onClick={()=>{setEditingLead(null);setDraft({full_name:'',organization_name:'',email:'',phone:'',job_title:'',interest_description:'',estimated_value:'',currency:'NGN',expected_close_date:'',assigned_to:'',source_id:''});setFormError('');setShowLeadForm(true);}} className="rounded-xl bg-[#087f5b] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} className="mr-1 inline"/>Add lead</button>}</div></div><LeadRows leads={filteredLeads} onConvert={canConvertLeads ? convertLead : undefined} onEdit={canManageLeads ? beginEditLead : undefined} members={members}/></section>}
             {tab === 'pipeline' && <section><div className="mb-4 flex items-center justify-between gap-3"><p className="text-sm text-slate-500">Move deals between stages using each card's stage selector.</p>{canManageOpportunities&&<button onClick={()=>openOpportunityForm()} className="rounded-xl bg-[#087f5b] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} className="mr-1 inline"/>Add opportunity</button>}</div><div className="grid gap-4 xl:grid-cols-4">{stages.map(stage => {const items=opportunities.filter(o=>o.stage_id===stage.id);return <div key={stage.id} className="min-h-64 rounded-2xl border border-slate-200 bg-slate-100/70 p-3"><div className="mb-3 flex items-center justify-between px-1"><div><h3 className="text-sm font-bold">{stage.name}</h3><p className="text-[11px] text-slate-500">{stage.probability}% probability</p></div><span className="rounded-full bg-white px-2 py-1 text-xs font-semibold">{items.length}</span></div><div className="space-y-2">{items.map(item=><div key={item.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p className="text-sm font-semibold">{item.title}</p><p className="mt-2 text-sm font-bold text-emerald-700">{money(Number(item.amount||0),item.currency)}</p>{item.expected_close_date&&<p className="mt-1 text-[11px] text-slate-500">Close {new Date(item.expected_close_date).toLocaleDateString()}</p>}{canManageOpportunities&&<><label className="mt-3 block text-[11px] font-semibold text-slate-500">Move to stage<select value={item.stage_id} onChange={e=>moveOpportunity(item,e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs">{stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button onClick={()=>openOpportunityForm(item)} className="mt-2 text-xs font-semibold text-emerald-700">Edit deal</button></>}</div>)}</div></div>})}</div></section>}
             {tab === 'opportunities' && <section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold">Opportunities</h2><p className="mt-1 text-xs text-slate-500">Manage deal value, ownership and expected close dates.</p></div>{canManageOpportunities&&<button onClick={()=>openOpportunityForm()} className="rounded-xl bg-[#087f5b] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} className="mr-1 inline"/>Add opportunity</button>}</div>{opportunities.length ? <div className="space-y-3">{opportunities.map(o=><div key={o.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3"><div className="min-w-0"><p className="text-sm font-semibold">{o.title}</p><p className="mt-1 text-xs text-slate-500">{o.crm_pipeline_stages?.name || 'Unstaged'} · {o.expected_close_date || 'No close date'}</p></div><div className="flex items-center gap-3"><strong className="text-sm text-emerald-700">{money(Number(o.amount||0),o.currency)}</strong>{canManageOpportunities&&<button onClick={()=>openOpportunityForm(o)} className="rounded-lg border px-3 py-1.5 text-xs font-semibold">Edit</button>}</div></div>)}</div> : <Empty title="No opportunities yet" detail="Create an opportunity or convert a lead into a deal."/>}</section>}
             {tab === 'tasks' && <section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold">Tasks & follow-ups</h2><p className="mt-1 text-xs text-slate-500">{openTasks} open · {overdueTasks} overdue</p></div>{canManageTasks&&<button onClick={()=>openTaskForm()} className="rounded-xl bg-[#087f5b] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} className="mr-1 inline"/>Add task</button>}</div>{tasks.length ? <div className="space-y-3">{tasks.map(t=><div key={t.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3"><div className="min-w-0"><p className="text-sm font-semibold">{t.title}</p><p className="mt-1 text-xs text-slate-500">{t.due_at ? new Date(t.due_at).toLocaleString() : 'No due date'} · {members.find(m=>m.id===t.assigned_to)?.display_name||'Unassigned'}</p>{t.description&&<p className="mt-1 text-xs text-slate-500">{t.description}</p>}</div><div className="flex items-center gap-2"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs">{t.status} · {t.priority}</span>{canManageTasks&&<><button onClick={()=>toggleTaskCompletion(t)} className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold">{t.status.toLowerCase()==='completed'?'Reopen':'Complete'}</button><button onClick={()=>openTaskForm(t)} className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold">Edit</button></>}</div></div>)}</div> : <Empty title="No tasks yet" detail="Create follow-up tasks and assign them to your team."/>}</section>}

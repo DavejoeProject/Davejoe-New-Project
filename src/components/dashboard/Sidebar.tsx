@@ -71,6 +71,8 @@ export type DashboardNavKey =
   | 'client-partners'
   | 'client-release'
   | 'client-submissions'
+  // BUSINESS DEVELOPMENT
+  | 'crm'
   // PROJECT PLANNING & PROJECTIONS
   | 'planning'
   // PROJECTS
@@ -151,6 +153,10 @@ export const SIDEBAR_SECTIONS: NavSectionConfig[] = [
       { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox },
       { key: 'service-requests', label: 'Service Requests', icon: FileQuestion },
     ],
+  },
+  {
+    title: 'BUSINESS DEVELOPMENT',
+    items: [{ key: 'crm', label: 'CRM & Sales', icon: Briefcase }],
   },
   {
     title: 'PROJECT PLANNING',
@@ -326,6 +332,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const canAccessCommunicationCentre =
     currentRoleKey === 'management' || currentRoleKey === 'executive_director';
+  const canAccessCrm = hasPermission('crm.view');
 
   const visibleSections = React.useMemo(
     () =>
@@ -333,12 +340,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ...section,
         items: section.items.filter((item) => {
           if (item.key === 'communication-centre') return canAccessCommunicationCentre;
+          if (item.key === 'crm') return canAccessCrm;
           if (item.key === 'workforce-directory') return canAccessWorkforceDirectory;
           if (item.key === 'vendors-partners') return canAccessVendorsPartners;
           return true;
         }),
       })).filter((section) => section.items.length > 0),
-    [canAccessCommunicationCentre, canAccessWorkforceDirectory, canAccessVendorsPartners]
+    [canAccessCommunicationCentre, canAccessCrm, canAccessWorkforceDirectory, canAccessVendorsPartners]
   );
 
   // Collapsible section state
