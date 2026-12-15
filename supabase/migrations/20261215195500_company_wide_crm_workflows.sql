@@ -568,7 +568,7 @@ grant execute on function public.crm_accept_cross_company_referral(uuid,uuid) to
 create or replace function public.crm_resolve_duplicate(p_review_id uuid,p_decision text,p_reason text)
 returns void language plpgsql security invoker set search_path=public,pg_temp
 as $function$
-declare v_user uuid:=auth.uid(); v_review public.crm_duplicate_reviews%rowtype; v_primary uuid; v_duplicate uuid;
+declare v_user uuid:=auth.uid(); v_review public.crm_duplicate_reviews%rowtype; v_primary uuid; v_duplicate uuid; v_primary_account uuid; v_duplicate_account uuid;
 begin
   if v_user is null or not public.auth_has_permission_code('crm.duplicates.review',v_user) then
     raise exception 'CRM duplicate-review permission is required' using errcode='42501';
@@ -587,15 +587,48 @@ begin
 
   v_primary:=v_review.candidate_lead_id;
   v_duplicate:=v_review.lead_id;
+  select account_id into v_primary_account from public.crm_leads where id=v_primary and company_id=v_review.company_id;
+  select account_id into v_duplicate_account from public.crm_leads where id=v_duplicate and company_id=v_review.company_id;
+
+  if v_primary_account is null and v_duplicate_account is not null then
+    v_primary_account:=v_duplicate_account;
+    update public.crm_leads set account_id=v_primary_account where id=v_primary and company_id=v_review.company_id;
+    v_duplicate_account:=null;
+  elsif v_primary_account is not null and v_duplicate_account is not null and v_primary_account<>v_duplicate_account then
+    update public.crm_contacts set account_id=v_primary_account,updated_at=now()
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_sites set account_id=v_primary_account,updated_at=now()
+      where company_id=v_review.company_id and account_id=v_duplicate_account;
+    update public.crm_leads set account_id=v_primary_account where id=v_duplicate and company_id=v_review.company_id;
+    update public.crm_accounts set merged_into_account_id=v_primary_account,relationship_status='inactive',updated_at=now()
+      where id=v_duplicate_account and company_id=v_review.company_id;
+    v_duplicate_account:=null;
+  end if;
+
+  update public.crm_leads primary_lead
+    set account_id=coalesce(primary_lead.account_id,v_primary_account),
+        contact_id=coalesce(primary_lead.contact_id,duplicate_lead.contact_id),
+        site_id=coalesce(primary_lead.site_id,duplicate_lead.site_id),
+        updated_at=now()
+  from public.crm_leads duplicate_lead
+  where primary_lead.id=v_primary and primary_lead.company_id=v_review.company_id
+    and duplicate_lead.id=v_duplicate and duplicate_lead.company_id=v_review.company_id;
+
   if exists(select 1 from public.crm_opportunities a join public.crm_opportunities b
     on a.company_id=b.company_id and a.id<>b.id
     where a.company_id=v_review.company_id and a.lead_id=v_primary and b.lead_id=v_duplicate) then
     raise exception 'Both leads already have opportunities. Resolve their deals separately before merging.';
   end if;
-  update public.crm_opportunities set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
-  update public.crm_tasks set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
-  update public.crm_activities set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
-  update public.crm_visits set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_opportunities set lead_id=v_primary,
+    account_id=coalesce(account_id,v_primary_account) where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_tasks set lead_id=v_primary,
+    account_id=coalesce(account_id,v_primary_account) where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_activities set lead_id=v_primary,
+    account_id=coalesce(account_id,v_primary_account) where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_visits set lead_id=v_primary,
+    account_id=coalesce(account_id,v_primary_account) where company_id=v_review.company_id and lead_id=v_duplicate;
+  update public.crm_customer_care set account_id=coalesce(account_id,v_primary_account)
+    where company_id=v_review.company_id and account_id=v_duplicate_account;
   update public.crm_contributors set lead_id=v_primary where company_id=v_review.company_id and lead_id=v_duplicate;
   update public.crm_leads set status='duplicate',duplicate_of=v_primary,updated_at=now()
     where id=v_duplicate and company_id=v_review.company_id;
@@ -676,13 +709,31 @@ grant execute on function public.crm_verify_business_link(uuid,text,text) to aut
 create or replace function public.crm_create_aftercare_on_verified_handoff()
 returns trigger language plpgsql security definer set search_path=public,pg_temp
 as $function$
-declare v_op public.crm_opportunities%rowtype; v_owner uuid; v_care uuid;
+declare v_op public.crm_opportunities%rowtype; v_owner uuid; v_care uuid; v_linked_client uuid; v_customer_name text; v_customer_phone text;
 begin
  if new.verification_status='verified' and old.verification_status is distinct from 'verified'
     and new.handoff_type<>'internal_supply' then
    select * into v_op from public.crm_opportunities where id=new.opportunity_id and company_id=new.company_id;
    if not found then return new; end if;
    v_owner:=coalesce(v_op.assigned_to,v_op.originator_id,v_op.created_by);
+   if new.project_id is not null then
+     select p.client_id into v_linked_client
+     from public.projects p where p.id=new.project_id and p.company_id=new.company_id;
+   elsif new.quotation_contract_id is not null then
+     select p.client_id into v_linked_client
+     from public.client_quotations_contracts q
+     join public.projects p on p.id=q.project_id
+     where q.id=new.quotation_contract_id and p.company_id=new.company_id;
+   elsif new.inventory_sale_id is not null then
+     select s.customer_name,s.customer_phone into v_customer_name,v_customer_phone
+     from public.inventory_sales s where s.id=new.inventory_sale_id;
+     select c.id into v_linked_client
+     from public.clients c
+     where c.company_id=new.company_id
+       and lower(trim(coalesce(c.name,'')))=lower(trim(coalesce(v_customer_name,'')))
+       and (v_customer_phone is null or regexp_replace(coalesce(c.phone,''),'[^0-9]','','g')=regexp_replace(v_customer_phone,'[^0-9]','','g'))
+     order by c.created_at asc limit 1;
+   end if;
    insert into public.crm_customer_care(company_id,business_link_id,account_id,project_id,inventory_sale_id,
      care_type,subject,description,owner_id,due_at,created_by)
    values(new.company_id,new.id,v_op.account_id,new.project_id,new.inventory_sale_id,'after_sales',
@@ -699,6 +750,7 @@ begin
      if v_op.account_id is not null then
        update public.crm_accounts set relationship_status=case
          when relationship_status='prospect' then 'first_time_customer' else 'active_repeat' end,
+         linked_client_id=coalesce(linked_client_id,v_linked_client),
          last_contact_at=now(),updated_at=now()
        where id=v_op.account_id and company_id=new.company_id;
      end if;
@@ -778,12 +830,14 @@ grant select on public.crm_employee_scorecards to authenticated;
 
 create or replace view public.crm_daily_visit_summary
 with (security_invoker=true) as
-select company_id,employee_id,(visit_at at time zone 'Africa/Lagos')::date as visit_date,
- count(*) as visits_completed,count(distinct site_id) as unique_sites,
- count(distinct contact_id) as people_met,
- count(*) filter(where follow_up_required) as followups_requested
-from public.crm_visits
-group by company_id,employee_id,(visit_at at time zone 'Africa/Lagos')::date;
+select v.company_id,v.employee_id,(v.visit_at at time zone 'Africa/Lagos')::date as visit_date,
+ coalesce(s.area,'') as area,
+ count(*) as visits_completed,count(distinct v.site_id) as unique_sites,
+ count(distinct v.contact_id) as people_met,
+ count(*) filter(where v.follow_up_required) as followups_requested
+from public.crm_visits v
+left join public.crm_sites s on s.id=v.site_id and s.company_id=v.company_id
+group by v.company_id,v.employee_id,(v.visit_at at time zone 'Africa/Lagos')::date,coalesce(s.area,'');
 grant select on public.crm_daily_visit_summary to authenticated;
 
 -- Called when management opens the CRM operations queue. Idempotent per task/assignee.
