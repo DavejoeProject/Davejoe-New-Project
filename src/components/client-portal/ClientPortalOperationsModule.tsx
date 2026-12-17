@@ -42,6 +42,7 @@ import { ClientReleaseQueueModule } from '../evidence/ClientReleaseQueueModule';
 import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsReviewModule';
 import { MobilisationGovernancePanel } from './MobilisationGovernancePanel';
 import { ClientFinancialManagementModule } from '../accounts/ClientFinancialManagementModule';
+import { ClientProjectPublishingCenter } from './ClientProjectPublishingCenter';
 
 export type OpsTab =
   | 'accounts'
@@ -61,7 +62,8 @@ export type OpsTab =
   | 'damage'
   | 'variations'
   | 'tickets'
-  | 'weekly';
+  | 'weekly'
+  | 'publish-center';
 
 export interface ClientPortalOperationsModuleProps {
   mode?: 'full' | 'project' | 'qc' | 'supervisor';
@@ -159,6 +161,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
     }
     if (mode === 'project') {
       return [
+        ...(isPortalManager ? [{ id: 'publish-center' as OpsTab, label: 'Publish to Client', icon: Send }] : []),
         ...(canViewMobilisationGate ? [{ id: 'mobilisation' as OpsTab, label: 'Mobilisation Gate', icon: ShieldCheck }] : []),
         ...(canViewClientFinancials ? [{ id: 'client-financials' as OpsTab, label: 'Client Invoices & Payments', icon: FileText }] : []),
         { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
@@ -180,6 +183,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
       ];
     }
     return [
+      ...(isPortalManager ? [{ id: 'publish-center' as OpsTab, label: 'Publish to Client', icon: Send }] : []),
       ...(isPortalManager
         ? [
             { id: 'accounts' as OpsTab, label: 'Accounts & Invitations', icon: Building2 },
@@ -432,6 +436,15 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
             setSelectedProjectId(pid);
             setActiveTab('work-packages');
           }}
+        />
+      ) : activeTab === 'publish-center' && isPortalManager && mode !== 'qc' && mode !== 'supervisor' && (fixedProjectId || selectedProjectId) ? (
+        <ClientProjectPublishingCenter
+          projectId={fixedProjectId || selectedProjectId}
+          projectName={projects.find((p) => p.id === (fixedProjectId || selectedProjectId))?.name}
+          actorName={actorName}
+          actorUserId={user?.id}
+          onSuccess={showSuccess}
+          onError={setError}
         />
       ) : activeTab === 'evidence-register' ? (
         <EvidenceRegisterModule fixedProjectId={fixedProjectId} />

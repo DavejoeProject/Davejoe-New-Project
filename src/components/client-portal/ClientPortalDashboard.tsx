@@ -60,6 +60,7 @@ import {
   PortalReportConcernView,
   PortalVerifiedEvidenceView,
 } from './portal/PortalEvidenceViews';
+import { PortalSharedItemsView } from './portal/PortalSharedItemsView';
 
 const EMPTY_EXTENDED_BUNDLE: ExtendedPortalWorkflowBundle = {
   governance: null,
@@ -310,6 +311,8 @@ export const ClientPortalDashboard: React.FC = () => {
       'client_invoices',
       'client_payment_submissions',
       'client_project_messages',
+      'client_project_publications',
+      'client_project_publication_responses',
     ];
 
     let channel = supabase
@@ -575,6 +578,8 @@ export const ClientPortalDashboard: React.FC = () => {
         return <PortalJourneyView ctx={commonCtx} />;
       case 'work_packages':
         return <PortalWorkPackagesView ctx={commonCtx} />;
+      case 'shared_items':
+        return <PortalSharedItemsView ctx={commonCtx} />;
       case 'brief':
       case 'specifications':
       case 'prework':
