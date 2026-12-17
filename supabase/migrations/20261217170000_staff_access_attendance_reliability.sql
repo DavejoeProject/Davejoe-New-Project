@@ -134,17 +134,15 @@ begin
   from public.user_roles ur
   join public.roles r on r.id = ur.role_id
   where ur.user_id = v_user_id
-  order by
-    case
-      when r.slug in ('management','executive_director','admin','supervisor','technical','procurement','accounts','artisan','social_media_manager','crm_sales') then 0
-      when r.slug in ('client_partner','rehab_inventory_cs','rehab_machine_operator') then 2
-      else 1
-    end,
-    ur.assigned_at asc
+    and lower(r.slug) in (
+      'management','executive_director','admin','supervisor','technical',
+      'procurement','accounts','artisan','social_media_manager','crm_sales'
+    )
+  order by ur.assigned_at asc
   limit 1;
 
-  if v_role_slug in ('client_partner', 'rehab_inventory_cs', 'rehab_machine_operator') then
-    raise exception 'This account is not a Davejoe workforce account.' using errcode = '42501';
+  if v_role_slug is null then
+    raise exception 'No eligible Davejoe staff role is assigned to this account. Contact Administration.' using errcode = '42501';
   end if;
 
   v_trade := coalesce(
@@ -171,10 +169,10 @@ begin
   v_code := 'STF-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
 
   insert into public.workforce_members (
-    profile_id, workforce_code, trade, status, phone, created_by,
+    profile_id, workforce_code, workforce_type, trade, status, phone, created_by,
     notes
   ) values (
-    v_user_id, v_code, v_trade, 'active',
+    v_user_id, v_code, 'permanent', v_trade, 'active',
     nullif(trim(v_profile.phone), ''), v_user_id,
     'Staff identity provisioned securely for project attendance.'
   )
@@ -802,18 +800,25 @@ create policy attendance_select_scoped
 on public.attendance_records
 for select to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('attendance.view')
-      or public.auth_has_role('supervisor')
-    )
+  exists (
+    select 1 from public.projects p
+    where p.id = attendance_records.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
   )
-  or exists (
-    select 1 from public.workforce_members wm
-    where wm.id = attendance_records.workforce_member_id
-      and wm.profile_id = auth.uid()
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('attendance.view')
+        or public.auth_has_role('supervisor')
+      )
+    )
+    or exists (
+      select 1 from public.workforce_members wm
+      where wm.id = attendance_records.workforce_member_id
+        and wm.profile_id = auth.uid()
+    )
   )
 );
 
@@ -821,12 +826,19 @@ create policy attendance_insert_scoped
 on public.attendance_records
 for insert to authenticated
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_role('supervisor')
-      or public.auth_has_permission('attendance.create')
+  exists (
+    select 1 from public.projects p
+    where p.id = attendance_records.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.create')
+      )
     )
   )
 );
@@ -835,33 +847,37 @@ create policy attendance_update_scoped
 on public.attendance_records
 for update to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_role('supervisor')
-      or public.auth_has_permission('attendance.update')
-    )
+  exists (
+    select 1 from public.projects p
+    where p.id = attendance_records.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
   )
-  or exists (
-    select 1 from public.workforce_members wm
-    where wm.id = attendance_records.workforce_member_id
-      and wm.profile_id = auth.uid()
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.update')
+      )
+    )
   )
 )
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_role('supervisor')
-      or public.auth_has_permission('attendance.update')
-    )
+  exists (
+    select 1 from public.projects p
+    where p.id = attendance_records.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
   )
-  or exists (
-    select 1 from public.workforce_members wm
-    where wm.id = attendance_records.workforce_member_id
-      and wm.profile_id = auth.uid()
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.update')
+      )
+    )
   )
 );
 
@@ -878,18 +894,26 @@ create policy project_tasks_select_scoped
 on public.project_tasks
 for select to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('project_tasks.view')
-      or assigned_to = auth.uid()
-      or public.auth_has_role('supervisor')
-      or public.auth_has_role('technical')
-      or public.auth_has_role('artisan')
-      or public.auth_has_role('procurement')
-      or public.auth_has_role('accounts')
-      or public.auth_has_role('social_media_manager')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_tasks.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('project_tasks.view')
+        or assigned_to = auth.uid()
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+        or public.auth_has_role('artisan')
+        or public.auth_has_role('procurement')
+        or public.auth_has_role('accounts')
+        or public.auth_has_role('social_media_manager')
+        or public.auth_has_role('crm_sales')
+      )
     )
   )
 );
@@ -898,12 +922,19 @@ create policy project_tasks_insert_scoped
 on public.project_tasks
 for insert to authenticated
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('project_tasks.create')
-      or public.auth_has_role('supervisor')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_tasks.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('project_tasks.create')
+        or public.auth_has_role('supervisor')
+      )
     )
   )
 );
@@ -912,26 +943,40 @@ create policy project_tasks_update_scoped
 on public.project_tasks
 for update to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      assigned_to = auth.uid()
-      or public.auth_has_permission('project_tasks.update')
-      or public.auth_has_role('supervisor')
-      or public.auth_has_role('technical')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_tasks.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        assigned_to = auth.uid()
+        or public.auth_has_permission('project_tasks.update')
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+      )
     )
   )
 )
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      assigned_to = auth.uid()
-      or public.auth_has_permission('project_tasks.update')
-      or public.auth_has_role('supervisor')
-      or public.auth_has_role('technical')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_tasks.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        assigned_to = auth.uid()
+        or public.auth_has_permission('project_tasks.update')
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+      )
     )
   )
 );
@@ -940,31 +985,64 @@ create policy project_tasks_delete_scoped
 on public.project_tasks
 for delete to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and public.auth_has_permission('project_tasks.delete')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_tasks.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and public.auth_has_permission('project_tasks.delete')
+    )
   )
 );
 
--- Workforce assignments are scoped to projects the assigning user is authorized to manage.
+-- Workforce assignments are visible and manageable only within the user's company boundary.
 alter table public.project_workforce_assignments enable row level security;
 
+drop policy if exists project_workforce_select_policy on public.project_workforce_assignments;
+drop policy if exists project_workforce_assignments_select_scoped on public.project_workforce_assignments;
 drop policy if exists project_workforce_assignments_insert_policy on public.project_workforce_assignments;
 drop policy if exists project_workforce_insert_policy on public.project_workforce_assignments;
 drop policy if exists project_workforce_assignments_update_policy on public.project_workforce_assignments;
 drop policy if exists project_workforce_update_policy on public.project_workforce_assignments;
 
+create policy project_workforce_assignments_select_scoped
+on public.project_workforce_assignments
+for select to authenticated
+using (
+  exists (
+    select 1 from public.projects p
+    where p.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('workforce.view')
+    or public.auth_has_role('supervisor')
+    or public.auth_is_workforce_project_member(project_id)
+  )
+);
+
 create policy project_workforce_assignments_insert_scoped
 on public.project_workforce_assignments
 for insert to authenticated
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('workforce.assign')
-      or public.auth_has_role('supervisor')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
     )
   )
 );
@@ -973,22 +1051,36 @@ create policy project_workforce_assignments_update_scoped
 on public.project_workforce_assignments
 for update to authenticated
 using (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('workforce.assign')
-      or public.auth_has_role('supervisor')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
     )
   )
 )
 with check (
-  public.auth_is_admin_or_leadership()
-  or (
-    public.auth_is_assigned_to_project(project_id, auth.uid())
-    and (
-      public.auth_has_permission('workforce.assign')
-      or public.auth_has_role('supervisor')
+  exists (
+    select 1 from public.projects p
+    where p.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
     )
   )
 );
