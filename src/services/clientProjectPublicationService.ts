@@ -88,21 +88,6 @@ export const ClientProjectPublicationService = {
     if (error) throw new Error(error.message || 'Unable to load project minutes and comments.');
     return (data || []) as ClientProjectPublicationResponse[];
   },
-  async publishItem(input: {
-    projectId: string; sourceType: ClientPublicationSourceType; sourceRecordId: string;
-    workPackageId?: string | null; portalSection: ClientPublicationSection; title: string;
-    summary?: string; details?: string; audienceScope?: ClientPublicationAudience;
-    targetContactIds?: string[]; requiresAction?: boolean; actionLabel?: string | null;
-    actionDueAt?: string | null; publishedByName: string;
-  }): Promise<ClientProjectPublication> {
-    return this.publish({
-      projectId: input.projectId, sourceType: input.sourceType, sourceRecordId: input.sourceRecordId,
-      workPackageId: input.workPackageId, portalSection: input.portalSection, title: input.title,
-      summary: input.summary, details: input.details, audienceScope: input.audienceScope,
-      targetContactIds: input.targetContactIds, requiresAction: input.requiresAction,
-      actionLabel: input.actionLabel, actionDueAt: input.actionDueAt, publishedByName: input.publishedByName,
-    });
-  },
   async withdrawItem(publicationId: string, reason: string): Promise<ClientProjectPublication> {
     return this.withdraw(publicationId, reason);
   },
