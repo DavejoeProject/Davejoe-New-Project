@@ -120,21 +120,28 @@ function normalizeDateIso(val: string | null | undefined): string | null {
 
 function computeScheduleFlags(
   assignmentStart: string | null,
+  assignmentEnd: string | null,
   projectStart: string | null,
   status: string | null
 ) {
   const today = getNigerianTodayIso();
-  const effective = normalizeDateIso(assignmentStart) || normalizeDateIso(projectStart);
+  const assignmentStartIso = normalizeDateIso(assignmentStart);
+  const projectStartIso = normalizeDateIso(projectStart);
+  const effective = assignmentStartIso && projectStartIso
+    ? (assignmentStartIso > projectStartIso ? assignmentStartIso : projectStartIso)
+    : assignmentStartIso || projectStartIso;
+  const end = normalizeDateIso(assignmentEnd);
   const statusLower = (status || 'in_progress').toLowerCase().trim();
   const closedStatuses = ['cancelled', 'closed', 'completed'];
   const isStartingToday = Boolean(effective && effective === today);
   const isUpcoming = Boolean(effective && effective > today);
-  const canClockInToday = !isUpcoming && !closedStatuses.includes(statusLower);
+  const isExpired = Boolean(end && end < today);
+  const canClockInToday = !isUpcoming && !isExpired && !closedStatuses.includes(statusLower);
   return {
     effective_start_date: effective,
     can_clock_in_today: canClockInToday,
     is_starting_today: isStartingToday,
-    is_upcoming: isUpcoming,
+    is_upcoming: isUpcoming && !isExpired,
   };
 }
 
@@ -154,9 +161,12 @@ export class AssignedProjectsService {
 
     try {
       const { session } = await ensureValidSession();
-      const targetUserId = userId || session?.user?.id;
+      const targetUserId = session?.user?.id;
       if (!targetUserId) {
         return { projects: [], error: 'Not authenticated.' };
+      }
+      if (userId && userId !== targetUserId) {
+        return { projects: [], error: 'Assigned project lists are only available for the signed-in user.' };
       }
 
       // 1. Primary path: Authoritative SECURITY DEFINER RPC
@@ -207,28 +217,23 @@ export class AssignedProjectsService {
       const [{ data: wfByProfile }, { data: profileRow }, { data: pmRows }] = await Promise.all([
         supabase.from('workforce_members').select('id, trade, phone').eq('profile_id', targetUserId),
         supabase.from('profiles').select('id, phone').eq('id', targetUserId).maybeSingle(),
-        supabase.from('project_members').select('id, project_id, role, created_at').eq('user_id', targetUserId),
+        supabase.from('project_members')
+          .select('id, project_id, assignment_role, assigned_at, created_at, removed_at')
+          .eq('user_id', targetUserId)
+          .is('removed_at', null),
       ]);
 
+      // Only explicitly linked workforce identities are valid. Phone matches are not identity proof.
       const wfIdSet = new Set<string>((wfByProfile || []).map((w: any) => w.id));
-      const userPhone = profileRow?.phone?.trim();
-      if (userPhone) {
-        const { data: wfByPhone } = await supabase
-          .from('workforce_members')
-          .select('id')
-          .eq('phone', userPhone)
-          .is('profile_id', null);
-        (wfByPhone || []).forEach((w: any) => wfIdSet.add(w.id));
-      }
-
       const wfIds = Array.from(wfIdSet);
       let pwaRows: any[] = [];
       if (wfIds.length > 0) {
         const { data: assignData } = await supabase
           .from('project_workforce_assignments')
-          .select('id, project_id, workforce_member_id, role_on_project, start_date, end_date, notes, is_active, created_at')
+          .select('id, project_id, workforce_member_id, role_on_project, start_date, end_date, notes, is_active, assigned_at, created_at')
           .in('workforce_member_id', wfIds)
-          .eq('is_active', true);
+          .eq('is_active', true)
+          .or(`end_date.is.null,end_date.gte.${getNigerianTodayIso()}`);
         pwaRows = assignData || [];
       }
 
@@ -242,7 +247,7 @@ export class AssignedProjectsService {
             assignment_start_date: a.start_date || null,
             assignment_end_date: a.end_date || null,
             assignment_notes: a.notes || null,
-            assigned_at: a.created_at || null,
+            assigned_at: a.assigned_at || a.created_at || null,
           });
         }
       }
@@ -252,11 +257,11 @@ export class AssignedProjectsService {
           projectMetaMap.set(pm.project_id, {
             assignment_id: pm.id || null,
             workforce_member_id: wfIds[0] || null,
-            role_on_project: pm.role || null,
+            role_on_project: pm.assignment_role || null,
             assignment_start_date: null,
             assignment_end_date: null,
             assignment_notes: null,
-            assigned_at: pm.created_at || null,
+            assigned_at: pm.assigned_at || pm.created_at || null,
           });
         }
       }
@@ -328,7 +333,7 @@ export class AssignedProjectsService {
 
       const projects: AssignedProjectSummary[] = (rawProjects || []).map((pr: any) => {
         const meta = projectMetaMap.get(pr.id) || {};
-        const flags = computeScheduleFlags(meta.assignment_start_date, pr.start_date, pr.status);
+        const flags = computeScheduleFlags(meta.assignment_start_date, meta.assignment_end_date, pr.start_date, pr.status);
         const client = pr.clients || null;
         return {
           project_id: pr.id,
@@ -392,7 +397,13 @@ export class AssignedProjectsService {
     }
 
     try {
-      await ensureValidSession();
+      const { session } = await ensureValidSession();
+      if (!session?.user) return { data: null, error: 'Not authenticated.' };
+      const assigned = await this.getMyAssignedProjects(session.user.id);
+      if (assigned.error) return { data: null, error: assigned.error };
+      if (!assigned.projects.some((project) => project.project_id === projectId)) {
+        return { data: null, error: 'Access denied. This project is not actively assigned to your account.' };
+      }
 
       // 1. Primary path: SECURITY DEFINER RPC
       try {
