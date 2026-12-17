@@ -4,7 +4,9 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feat/staff-access-attendance-contextual-hints]
+    branches:
+      - feat/staff-access-attendance-contextual-hints
+      - fix/evidence-qc-inline-help-marketing-menu
 
 permissions:
   contents: read

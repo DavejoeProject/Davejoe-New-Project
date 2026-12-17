@@ -9,7 +9,7 @@ import { ContextualQuestionHint } from '../help/ContextualHintDock';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
-  LogOut, Plus, Search, Settings2, Users
+  LogOut, Megaphone, Plus, Search, Settings2, Users
 } from 'lucide-react';
 
 type Company = { id: string; name: string; slug: string };
@@ -29,7 +29,7 @@ type CrmActivity = { id:string; activity_type:string; subject:string; details:st
 type CrmMember = { id:string; display_name:string; email:string|null };
 type Task = { id: string; title: string; description?:string|null; due_at: string | null; priority: string; status: string; assigned_to?:string|null; lead_id?:string|null; opportunity_id?:string|null };
 
-type Tab = 'overview' | 'leads' | 'pipeline' | 'opportunities' | 'tasks' | 'activities' | 'reports' | 'settings';
+type Tab = 'overview' | 'leads' | 'pipeline' | 'opportunities' | 'tasks' | 'activities' | 'reports' | 'my-marketing' | 'settings';
 
 const nav: { id: Tab; label: string; icon: React.ComponentType<{size?: number}> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -39,6 +39,7 @@ const nav: { id: Tab; label: string; icon: React.ComponentType<{size?: number}> 
   { id: 'tasks', label: 'Tasks', icon: ClipboardList },
   { id: 'activities', label: 'Activities', icon: CheckCircle2 },
   { id: 'reports', label: 'Reports', icon: CircleDollarSign },
+  { id: 'my-marketing', label: 'My Marketing', icon: Megaphone },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ];
 
@@ -417,8 +418,17 @@ export const CrmWorkspace: React.FC = () => {
           <nav className="space-y-1">
             {nav.map(item => {
               const Icon = item.icon;
-              const disabled = (item.id === 'settings' && !permissions.includes('crm.settings.manage') && !canManagePipeline);
-              return <button key={item.id} onClick={() => !disabled && setTab(item.id)} disabled={disabled}
+              const disabled =
+                (item.id === 'settings' && !permissions.includes('crm.settings.manage') && !canManagePipeline) ||
+                (item.id === 'my-marketing' && !permissions.includes('crm.capture'));
+              return <button key={item.id} onClick={() => {
+                if (disabled) return;
+                if (item.id === 'my-marketing') {
+                  navigate('/my-marketing');
+                  return;
+                }
+                setTab(item.id);
+              }} disabled={disabled}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition ${tab === item.id ? 'bg-emerald-400/15 text-emerald-300 ring-1 ring-emerald-300/20' : 'text-slate-300 hover:bg-white/5 hover:text-white'} ${disabled ? 'hidden' : ''}`}>
                 <Icon size={17}/>{item.label}
               </button>;
