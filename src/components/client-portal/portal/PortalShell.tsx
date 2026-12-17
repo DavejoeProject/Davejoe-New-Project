@@ -28,6 +28,7 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { NotificationBell } from '../../common/NotificationBell';
+import { ContextualQuestionHint } from '../../help/ContextualHintDock';
 import { AppNotification } from '../../../services/notificationService';
 import {
   PortalProjectSummary,
@@ -405,6 +406,8 @@ export const PortalShell: React.FC<PortalShellProps> = ({
                 {selectedProject.project_code}
               </span>
             ) : null}
+
+            <ContextualQuestionHint variant="header" hintId="client-portal" title="Open Client Portal guide" />
 
             {/* Real-time Notification Bell */}
             <NotificationBell onNavigateNotification={onNavigateNotification} />

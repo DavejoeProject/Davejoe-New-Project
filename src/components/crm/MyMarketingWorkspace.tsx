@@ -7,6 +7,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import { ROLE_CONFIGS } from '../../services/authService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 type Company = { company_id: string; company_name: string; company_slug: string };
 type Lead = {
@@ -621,6 +622,7 @@ export const MyMarketingWorkspace: React.FC = () => {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ContextualQuestionHint variant="header" hintId="my-marketing" title="Open My Marketing guide" />
             <label className="flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm">
               <Building2 size={15} className="text-slate-500" />
               <select

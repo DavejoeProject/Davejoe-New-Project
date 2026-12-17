@@ -3,6 +3,7 @@ import { Search, ChevronDown, User, Settings, LogOut, Menu } from 'lucide-react'
 import { DashboardNavKey } from './Sidebar';
 import { NotificationBell } from '../common/NotificationBell';
 import { AppNotification } from '../../services/notificationService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 interface HeaderProps {
   onOpenSearch: () => void;
@@ -70,8 +71,10 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Right Controls: Notifications & User Profile */}
+      {/* Right Controls: Help Guide, Notifications & User Profile */}
       <div className="flex items-center gap-2 sm:gap-3 ml-2 sm:ml-4 shrink-0">
+        <ContextualQuestionHint variant="header" title="Open contextual question guide" />
+
         {/* Centralized Real-Time Notification Bell */}
         <NotificationBell onNavigateNotification={onNavigateNotification} />
 

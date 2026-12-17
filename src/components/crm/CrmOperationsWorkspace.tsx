@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 type Company = { company_id: string; company_name: string; company_slug: string };
 type Lead = {
@@ -948,6 +949,7 @@ export const CrmOperationsWorkspace: React.FC = () => {
             <h1 className="text-xl font-bold">Marketing & CRM Operations</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ContextualQuestionHint variant="header" hintId="crm-operations" title="Open CRM Operations guide" />
             <label className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-sm">
               <Building2 size={15} />
               <select

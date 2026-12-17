@@ -54,6 +54,7 @@ import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { ImproperRequestReportModal } from '../common/ImproperRequestReportModal';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 export type SupervisorNavKey =
   | 'today'
@@ -166,6 +167,21 @@ export const SupervisorDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <ContextualQuestionHint
+              variant="header"
+              hintId={
+                activeTab === 'attendance'
+                  ? 'attendance'
+                  : activeTab === 'projects'
+                  ? 'projects'
+                  : activeTab === 'client-protection'
+                  ? 'client-portal'
+                  : activeTab === 'remnants' || activeTab === 'tools'
+                  ? 'materials-inventory'
+                  : 'supervisor'
+              }
+              title="Open Site Supervisor guide"
+            />
             <NotificationBell
               onNavigateNotification={(notification: AppNotification) => {
                 const mod = notification.source_module;

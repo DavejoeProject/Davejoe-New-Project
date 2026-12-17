@@ -115,8 +115,11 @@ const checks: Array<[string, boolean]> = [
       workforceMod.includes('Staff Readiness &amp; Data Integrity Report'),
   ],
   [
-    'Contextual help is globally mounted, covers all 17+ modules, renders all 9 structured sections, and filters by role/permissions',
+    'Contextual help is globally mounted with ? HelpCircle triggers across every dashboard header & key section, covers 17+ modules, renders all 9 structured sections, and filters by role/permissions',
     app.includes('<ContextualHintDock />') &&
+      hint.includes('export const ContextualQuestionHint') &&
+      hint.includes('HelpCircle') &&
+      hint.includes('davejoe:open-contextual-hint') &&
       hint.includes('Page guide') &&
       hint.includes('What it is for') &&
       hint.includes('Who should use it') &&
@@ -129,6 +132,25 @@ const checks: Array<[string, boolean]> = [
       hint.includes('Where to go next') &&
       hint.includes('hasAnyPermission') &&
       hint.includes('currentRoleKey') &&
+      [
+        'src/components/dashboard/Header.tsx',
+        'src/components/admin/AdminDashboard.tsx',
+        'src/components/supervisor/SupervisorDashboard.tsx',
+        'src/components/technical/TechnicalDashboard.tsx',
+        'src/components/procurement/ProcurementDashboard.tsx',
+        'src/components/accounts/AccountsDashboard.tsx',
+        'src/components/social-media/SocialMediaDashboard.tsx',
+        'src/components/artisan/ArtisanDashboard.tsx',
+        'src/components/crm/CrmWorkspace.tsx',
+        'src/components/crm/MyMarketingWorkspace.tsx',
+        'src/components/crm/CrmOperationsWorkspace.tsx',
+        'src/components/client-portal/portal/PortalShell.tsx',
+        'src/components/rehab/inventory/FactoryInventoryCsDashboard.tsx',
+        'src/components/rehab/operator/MachineOperatorDashboard.tsx',
+        'src/components/attendance/DailyAttendanceWidget.tsx',
+        'src/components/dashboard/WorkforceModule.tsx',
+        'src/components/projects/AssignedProjectsSection.tsx',
+      ].every((p) => read(p).includes('<ContextualQuestionHint')) &&
       [
         '/attendance',
         '/supervisor',

@@ -5,6 +5,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { getRouteForRole } from '../../services/authService';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import { CRM_OPERATIONS_PERMISSIONS } from './CrmRouteGuard';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
@@ -437,6 +438,7 @@ export const CrmWorkspace: React.FC = () => {
         <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-5 py-4 shadow-sm shadow-slate-200/30 backdrop-blur-xl sm:px-8">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
           <div className="flex flex-wrap items-center gap-3">
+            <ContextualQuestionHint variant="header" hintId="crm-sales" title="Open CRM Sales guide" />
             {canAccessOperations && (
               <button
                 type="button"

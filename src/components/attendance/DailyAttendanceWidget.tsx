@@ -23,6 +23,7 @@ import {
   AssignedProjectSummary,
 } from '../../services/assignedProjectsService';
 import { formatNigerianDate } from '../../services/materialsService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 interface DailyAttendanceWidgetProps {
   className?: string;
@@ -241,6 +242,11 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
                 Daily Attendance &amp; Shift
               </span>
+              <ContextualQuestionHint
+                variant="icon"
+                hintId="attendance"
+                title="How Daily Attendance & Shift clock-in works"
+              />
               <span className="text-slate-300">&bull;</span>
               <span className="text-sm text-slate-600 font-medium">
                 {formatNigerianDate(getNigerianTodayIso())}

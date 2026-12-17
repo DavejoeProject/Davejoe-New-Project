@@ -27,6 +27,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { getRouteForRole } from '../../../services/authService';
 import { RehabInventoryCsService, RehabInventoryCsSnapshot } from '../../../services/rehabInventoryCsService';
 import { NotificationBell } from '../../common/NotificationBell';
+import { ContextualQuestionHint } from '../../help/ContextualHintDock';
 import { formatNaira } from '../../../services/materialsService';
 import {
   FinishedGoodsView,
@@ -289,6 +290,7 @@ export const FactoryInventoryCsDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            <ContextualQuestionHint variant="header" hintId="rehab-isolation" title="Open Rehab Inventory & CS guide" />
             <button
               type="button"
               onClick={() => loadData(true)}

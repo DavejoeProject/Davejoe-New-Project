@@ -2,11 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
-  Info,
+  HelpCircle,
   KeyRound,
   Lightbulb,
   ShieldCheck,
@@ -826,7 +825,12 @@ const HINTS: Array<{ match: (path: string) => boolean; hint: ContextHint }> = [
   },
 ];
 
-function resolveHint(pathname: string): ContextHint {
+function resolveHint(pathname: string, overrideHintId?: string | null): ContextHint {
+  if (overrideHintId) {
+    const byId = HINTS.find((item) => item.hint.id === overrideHintId);
+    if (byId) return byId.hint;
+  }
+
   const match = HINTS.find((item) => item.match(pathname));
   if (match) return match.hint;
 
@@ -858,17 +862,113 @@ function resolveHint(pathname: string): ContextHint {
   };
 }
 
+const OPEN_CONTEXTUAL_HINT_EVENT = 'davejoe:open-contextual-hint';
+
+export interface ContextualQuestionHintProps {
+  hintId?: string;
+  variant?: 'header' | 'icon' | 'inline';
+  label?: string;
+  title?: string;
+  className?: string;
+}
+
+export const ContextualQuestionHint: React.FC<ContextualQuestionHintProps> = ({
+  hintId,
+  variant = 'icon',
+  label = 'Guide',
+  title = 'Open contextual question guide',
+  className = '',
+}) => {
+  const handleOpen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    window.dispatchEvent(
+      new CustomEvent(OPEN_CONTEXTUAL_HINT_EVENT, {
+        detail: { hintId: hintId || null },
+      })
+    );
+  };
+
+  if (variant === 'header') {
+    return (
+      <button
+        type="button"
+        onClick={handleOpen}
+        title={title}
+        aria-label={title}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/75 hover:bg-emerald-100/80 text-emerald-800 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${className}`}
+      >
+        <HelpCircle className="w-4 h-4 text-[#18b892] shrink-0" />
+        <span className="hidden md:inline">{label}</span>
+      </button>
+    );
+  }
+
+  if (variant === 'inline') {
+    return (
+      <button
+        type="button"
+        onClick={handleOpen}
+        title={title}
+        aria-label={title}
+        className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border border-emerald-200/80 bg-emerald-50/70 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800 transition-colors cursor-pointer shrink-0 ${className}`}
+      >
+        <HelpCircle className="w-3.5 h-3.5 text-[#18b892] shrink-0" />
+        <span>{label}</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleOpen}
+      title={title}
+      aria-label={title}
+      className={`inline-flex items-center justify-center w-6 h-6 rounded-full border border-emerald-200 bg-emerald-50/80 hover:bg-emerald-100 hover:border-emerald-300 text-emerald-700 transition-colors cursor-pointer shrink-0 ${className}`}
+    >
+      <HelpCircle className="w-3.5 h-3.5" />
+    </button>
+  );
+};
+
 export const ContextualHintDock: React.FC = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { user, profile, currentRoleKey, hasAnyPermission } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
+  const [overrideHintId, setOverrideHintId] = useState<string | null>(null);
 
-  const hint = useMemo(() => resolveHint(pathname), [pathname]);
+  const hint = useMemo(() => resolveHint(pathname, overrideHintId), [pathname, overrideHintId]);
+
+  const closeGuide = () => {
+    setIsOpen(false);
+    setOverrideHintId(null);
+  };
 
   useEffect(() => {
     setIsOpen(false);
+    setOverrideHintId(null);
   }, [pathname]);
+
+  useEffect(() => {
+    const onOpenHint = (event: Event) => {
+      const detail = (event as CustomEvent<{ hintId?: string | null }>).detail;
+      setOverrideHintId(detail?.hintId || null);
+      setIsOpen(true);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        setOverrideHintId(null);
+      }
+    };
+    window.addEventListener(OPEN_CONTEXTUAL_HINT_EVENT, onOpenHint);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener(OPEN_CONTEXTUAL_HINT_EVENT, onOpenHint);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   const isAllowedByScope = (
     requiredPermissions?: string[],
@@ -919,16 +1019,17 @@ export const ContextualHintDock: React.FC = () => {
   }
 
   return (
-    <div className="fixed bottom-5 left-5 z-[80] print:hidden">
+    <>
       {isOpen ? (
         <section
           role="dialog"
           aria-label="Contextual page guide"
-          className="mb-3 w-[min(26rem,calc(100vw-2.5rem))] max-h-[82vh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          className="fixed bottom-20 right-4 sm:bottom-22 sm:right-6 z-[80] w-[min(26rem,calc(100vw-2rem))] max-h-[78vh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl print:hidden"
         >
           <header className="flex items-start justify-between gap-3 border-b border-slate-100 bg-slate-50 px-4 py-3 shrink-0">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
+                <HelpCircle className="h-3.5 w-3.5 text-[#18b892] shrink-0" />
                 <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-700">
                   {hint.eyebrow}
                 </p>
@@ -944,7 +1045,7 @@ export const ContextualHintDock: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={closeGuide}
               aria-label="Close page guide"
               className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-900 cursor-pointer"
             >
@@ -1066,7 +1167,7 @@ export const ContextualHintDock: React.FC = () => {
                       key={`${link.label}-${link.to}`}
                       type="button"
                       onClick={() => {
-                        setIsOpen(false);
+                        closeGuide();
                         navigate(link.to);
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 transition-colors cursor-pointer"
@@ -1084,7 +1185,7 @@ export const ContextualHintDock: React.FC = () => {
             <span className="text-[10px] text-slate-400">Role-filtered contextual guide</span>
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={closeGuide}
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
             >
               Got it <ChevronDown className="h-3.5 w-3.5" />
@@ -1095,17 +1196,23 @@ export const ContextualHintDock: React.FC = () => {
 
       <button
         type="button"
-        onClick={() => setIsOpen((open) => !open)}
+        onClick={() => {
+          if (isOpen) closeGuide();
+          else {
+            setOverrideHintId(null);
+            setIsOpen(true);
+          }
+        }}
         aria-expanded={isOpen}
         aria-label="Open contextual page guide"
-        className="inline-flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 shadow-lg transition hover:-translate-y-0.5 hover:border-emerald-300 hover:text-emerald-800 cursor-pointer"
+        title="Contextual Question Guide (?)"
+        className="fixed bottom-5 right-20 sm:bottom-6 sm:right-32 z-[80] print:hidden inline-flex h-12 sm:h-13 items-center gap-2 rounded-full border border-emerald-200 bg-white px-3.5 sm:px-4 text-xs font-semibold text-slate-800 shadow-lg transition hover:-translate-y-0.5 hover:border-emerald-400 hover:text-emerald-800 cursor-pointer"
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
-          {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-[#18b892]">
+          {isOpen ? <ChevronDown className="h-4 w-4" /> : <HelpCircle className="h-4 w-4" />}
         </span>
-        Page guide
-        <Info className="h-3.5 w-3.5 text-slate-400" />
+        <span className="hidden sm:inline">Page guide</span>
       </button>
-    </div>
+    </>
   );
 };

@@ -8,6 +8,7 @@ import { RolesPermissionsView } from './RolesPermissionsView';
 import { AuditLogsView } from './AuditLogsView';
 import { SystemSettingsView } from './SystemSettingsView';
 import { JobCompletionPhotoLibrary } from '../photos/JobCompletionPhotoLibrary';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 import {
   LayoutDashboard,
   Users,
@@ -682,6 +683,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab }) =>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <ContextualQuestionHint
+              variant="header"
+              hintId={
+                activeTab === 'workforce' || activeTab === 'workforce-directory'
+                  ? 'staff-workforce'
+                  : activeTab === 'projects' || activeTab === 'work-packages' || activeTab === 'my-projects'
+                  ? 'projects'
+                  : activeTab === 'client-release' || activeTab === 'client-submissions' || activeTab === 'clients'
+                  ? 'client-portal'
+                  : activeTab === 'materials' ||
+                    activeTab === 'inventory' ||
+                    activeTab === 'remnants' ||
+                    activeTab === 'tools' ||
+                    activeTab === 'service-requests'
+                  ? 'materials-inventory'
+                  : 'admin'
+              }
+              title="Open Admin contextual guide"
+            />
             <NotificationBell onNavigateNotification={handleNavigateNotification} />
 
             <button

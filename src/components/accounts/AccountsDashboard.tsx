@@ -34,6 +34,7 @@ import { AppNotification } from '../../services/notificationService';
 import { ClientFinancialManagementModule } from './ClientFinancialManagementModule';
 import { AdminService, AdminRoleItem } from '../../services/adminService';
 import { UserManagementView } from '../admin/UserManagementView';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 const FALLBACK_REHAB_ROLES: AdminRoleItem[] = [
   {
@@ -171,6 +172,7 @@ export const AccountsDashboard: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 sm:gap-3">
+          <ContextualQuestionHint variant="header" hintId="accounts" title="Open Accounts & Financial Control guide" />
           <NotificationBell
             onNavigateNotification={(notification: AppNotification) => {
               const mod = notification.source_module;

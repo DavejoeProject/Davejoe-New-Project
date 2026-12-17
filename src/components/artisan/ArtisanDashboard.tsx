@@ -35,6 +35,7 @@ import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { ImproperRequestReportModal } from '../common/ImproperRequestReportModal';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 export const ArtisanDashboard: React.FC = () => {
   const { user, profile, logout } = useAuth();
@@ -192,6 +193,7 @@ export const ArtisanDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <ContextualQuestionHint variant="header" hintId="artisan" title="Open Artisan Workspace guide" />
             <NotificationBell
               onNavigateNotification={(notification: AppNotification) => {
                 const mod = notification.source_module;

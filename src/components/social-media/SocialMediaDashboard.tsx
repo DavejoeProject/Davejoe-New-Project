@@ -5,6 +5,7 @@ import { JobCompletionPhotoLibrary } from '../photos/JobCompletionPhotoLibrary';
 import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import { AssignedProjectsSection } from '../projects/AssignedProjectsSection';
 import { NotificationBell } from '../common/NotificationBell';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 export const SocialMediaDashboard: React.FC = () => {
   const { user, profile, hasAnyPermission, logout } = useAuth();
@@ -36,6 +37,7 @@ export const SocialMediaDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
+            <ContextualQuestionHint variant="header" hintId="social-media" title="Open Social Media & Brand guide" />
             <NotificationBell />
             <div className="hidden sm:flex flex-col text-right">
               <span className="text-xs font-bold text-slate-800">{displayName}</span>

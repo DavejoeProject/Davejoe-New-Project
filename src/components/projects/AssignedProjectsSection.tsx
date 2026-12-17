@@ -21,6 +21,7 @@ import {
 import { AttendanceService } from '../../services/attendanceService';
 import { formatNigerianDate } from '../../services/materialsService';
 import { AssignedProjectDetailModal } from './AssignedProjectDetailModal';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 interface AssignedProjectsSectionProps {
   title?: string;
@@ -196,6 +197,11 @@ export const AssignedProjectsSection: React.FC<AssignedProjectsSectionProps> = (
             <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-[#E6F4EA] text-[#18b892] border border-[#18b892]/20">
               {projects.length}
             </span>
+            <ContextualQuestionHint
+              variant="icon"
+              hintId="projects"
+              title="How Assigned Projects & Start-Day Clock-In work"
+            />
           </div>
           <p className="text-xs text-slate-500 mt-1">{subtitle}</p>
         </div>

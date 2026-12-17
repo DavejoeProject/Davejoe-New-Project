@@ -37,6 +37,7 @@ import { RehabFactoryQcModule } from '../rehab/qc/RehabFactoryQcModule';
 import { NotificationBell, MenuAlertBadge } from '../common/NotificationBell';
 import { useNotifications } from '../../context/NotificationContext';
 import { AppNotification } from '../../services/notificationService';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 export const TechnicalDashboard: React.FC = () => {
   const { user, profile, logout, hasPermission, hasAnyPermission, hasCompanyAccess } = useAuth();
@@ -214,6 +215,7 @@ export const TechnicalDashboard: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <ContextualQuestionHint variant="header" hintId="technical-qc" title="Open Technical & QC guide" />
           <NotificationBell
             onNavigateNotification={(notification: AppNotification) => {
               const mod = notification.source_module;

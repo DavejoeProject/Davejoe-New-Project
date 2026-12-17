@@ -40,6 +40,7 @@ import { EditWorkforceModal } from './EditWorkforceModal';
 import { WorkforceDetailModal } from './WorkforceDetailModal';
 import { AssignWorkerModal } from './AssignWorkerModal';
 import { WorkforceNavTabs } from './WorkforceNavTabs';
+import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 interface WorkforceModuleProps {
   onBackToDashboard?: () => void;
@@ -312,6 +313,11 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
                 <Users className="w-5 h-5" />
               </div>
               <span>Staff Directory</span>
+              <ContextualQuestionHint
+                variant="icon"
+                hintId="staff-workforce"
+                title="How Staff Directory, Workforce Identity & Assignments work"
+              />
             </h1>
             <p className="text-sm text-slate-600 mt-1 max-w-2xl leading-relaxed">
               {shouldExcludeLeadership
@@ -468,9 +474,16 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
               <ClipboardCheck className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Staff Readiness &amp; Data Integrity Report
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Staff Readiness &amp; Data Integrity Report
+                </h2>
+                <ContextualQuestionHint
+                  variant="icon"
+                  hintId="staff-workforce"
+                  title="How Staff Readiness & Data Integrity verification works"
+                />
+              </div>
               <p className="text-xs text-slate-500">
                 {integrityReport
                   ? `${integrityReport.summary.ready_staff_count} of ${integrityReport.summary.active_staff_total} active Davejoe staff ready for deployment & daily attendance (Lagos date: ${integrityReport.server_date_lagos})`
