@@ -32,14 +32,12 @@ import { CrmWorkspace } from './components/crm/CrmWorkspace';
 import { MarketingRouteGuard } from './components/crm/MarketingRouteGuard';
 import { MyMarketingWorkspace } from './components/crm/MyMarketingWorkspace';
 import { CrmOperationsWorkspace } from './components/crm/CrmOperationsWorkspace';
-import { MyMarketingLauncher } from './components/crm/MyMarketingLauncher';
 import { FactoryInventoryCsDashboard } from './components/rehab/inventory/FactoryInventoryCsDashboard';
 import { MachineOperatorDashboard } from './components/rehab/operator/MachineOperatorDashboard';
 import { useAuth } from './hooks/useAuth';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAUpdateToast } from './components/pwa/PWAUpdateToast';
 import { PWAOfflineIndicator } from './components/pwa/PWAOfflineIndicator';
-import { ContextualHintDock } from './components/help/ContextualHintDock';
 import { UserX, LogOut } from 'lucide-react';
 
 const RootRedirect: React.FC = () => {
@@ -1540,14 +1538,8 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
 
-        {/* Company-wide employee marketing launcher, available from every staff dashboard */}
-        <MyMarketingLauncher />
-
         {/* Global Live Chat Widget for active authenticated users */}
         <FloatingChatWidget />
-
-        {/* Context-sensitive help for the current page and role. */}
-        <ContextualHintDock />
 
         {/* Progressive Web App Support: Install Prompt, Service Worker Update Toast, Offline Status */}
         <PWAInstallPrompt />
