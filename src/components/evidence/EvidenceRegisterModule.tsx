@@ -44,6 +44,7 @@ import {
   resolveProjectClientName,
 } from '../../services/evidenceWorkflowService';
 import { StatusText } from '../client-portal/ClientPortalShared';
+import { HelpTip } from '../help/HelpTip';
 import { EvidenceInspectVerifyModal } from './EvidenceInspectVerifyModal';
 import { EvidenceMediaViewer } from './EvidenceMediaViewer';
 import { EvidenceReleaseModal } from './EvidenceReleaseModal';
@@ -583,8 +584,9 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             <Lock className="w-4 h-4" />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+            <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-900">
               Internal Evidence Register · QC Verification &amp; Client Release Control
+              <HelpTip label="About the evidence register" content="This is the internal record of site photos, videos and documents. New uploads remain private and pending until an independent QC decision is recorded; client visibility requires a separate release action." />
             </p>
             <p className="text-xs text-amber-800/90 mt-0.5 leading-relaxed">
               Uploaded does not mean verified. Verified does not mean released. Internal uploads remain private until independent QC verification and authorised Client Release.
@@ -638,23 +640,23 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Internal</p>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Internal <HelpTip content="All evidence records in the private register, regardless of QC or client-release status." /></p>
           <p className="text-xl font-bold font-mono text-slate-900 mt-1 tabular-nums">{counts.total}</p>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600">Pending QC</p>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-600">Pending QC <HelpTip content="Evidence awaiting an independent quality-control review. Uploading alone does not approve the work." /></p>
           <p className="text-xl font-bold font-mono text-amber-700 mt-1 tabular-nums">{counts.pending}</p>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">QC Returned / Rejected</p>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-600">QC Returned / Rejected <HelpTip content="Items that need additional evidence, corrections or rework before they can pass QC." /></p>
           <p className="text-xl font-bold font-mono text-rose-700 mt-1 tabular-nums">{counts.needsAction}</p>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-sky-600">Ready for Release</p>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-600">Ready for Release <HelpTip content="Evidence that has passed internal QC but has not yet been published to the client portal." /></p>
           <p className="text-xl font-bold font-mono text-sky-700 mt-1 tabular-nums">{counts.verified}</p>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#18b892]">Released to Client</p>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#18b892]">Released to Client <HelpTip content="Evidence formally approved for client visibility through the separate Client Release workflow." /></p>
           <p className="text-xl font-bold font-mono text-[#18b892] mt-1 tabular-nums">{counts.released}</p>
         </div>
       </div>
@@ -704,7 +706,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             {!fixedProjectId && (
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Project *</label>
+                <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Project * <HelpTip content="Choose the project where the work was performed. This connects the evidence to the correct project and its access controls." /></div>
                 <select
                   value={formProjectId}
                   onChange={(e) => setFormProjectId(e.target.value)}
@@ -722,7 +724,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             )}
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Evidence Category *</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Category * <HelpTip content="Select the type of work or record shown in the attachment, such as site progress, workmanship or a completed milestone." /></div>
               <select
                 value={evidenceCategory}
                 onChange={(e) => setEvidenceCategory(e.target.value as EvidenceCategory)}
@@ -737,7 +739,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Construction Stage</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Construction Stage <HelpTip content="Choose the construction phase visible in the evidence. This helps reviewers compare the work with the right stage requirement." /></div>
               <select
                 value={constructionStage}
                 onChange={(e) => {
@@ -755,7 +757,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Work Package (Optional)</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Work Package (Optional) <HelpTip content="Link evidence to a defined work package where relevant. Leave blank for general project evidence." /></div>
               <select
                 value={workPackageId}
                 onChange={(e) => setWorkPackageId(e.target.value)}
@@ -771,7 +773,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Area / Room / Zone *</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Area / Room / Zone * <HelpTip content="Give a precise location so the reviewer can identify the exact room, floor area or site zone shown." /></div>
               <input
                 type="text"
                 value={areaLabel}
@@ -783,7 +785,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Floor / Level</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Floor / Level <HelpTip content="Enter the floor, storey or level where the evidence was captured, for example Ground Floor or First Floor." /></div>
               <input
                 type="text"
                 value={floorLevel}
@@ -794,7 +796,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Milestone / Work Activity</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Milestone / Work Activity <HelpTip content="Describe the activity or milestone visible in the evidence, such as plastering completed or first coat applied." /></div>
               <input
                 type="text"
                 value={milestoneLabel}
@@ -805,7 +807,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block font-semibold text-slate-700 mb-1">Evidence Title *</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Title * <HelpTip content="Use a short, descriptive title that explains what the photo or document proves. Avoid vague titles such as 'progress photo'." /></div>
               <input
                 type="text"
                 value={title}
@@ -817,7 +819,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Capture Timestamp</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Capture Timestamp <HelpTip content="Enter when the photo or video was captured, not when the evidence record is being uploaded, where those times differ." /></div>
               <input
                 type="datetime-local"
                 value={capturedDateTime}
@@ -829,7 +831,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Work Activity / Trade Detail</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Work Activity / Trade Detail <HelpTip content="Add the relevant trade or technical detail, such as the product, finish, layer or method used on site." /></div>
               <input
                 type="text"
                 value={workActivity}
@@ -839,9 +841,9 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Internal Site Notes (Never Shown to Client)
-              </label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                Internal Site Notes (Never Shown to Client) <HelpTip content="Record private operational observations such as moisture readings, defects, snag points or supervisor notes. These notes are not displayed to clients." />
+              </div>
               <input
                 type="text"
                 value={internalNotes}
@@ -868,8 +870,9 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
                 className="hidden"
               />
             </label>
-            <p className="text-[11px] text-slate-500">
+            <p className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
               Supports multiple JPG, PNG, WebP, MP4, MOV, WebM, PDF files (max 50MB each). Stored in private internal vault.
+              <HelpTip content="Upload clear, original images that show the work area and relevant details. Images remain private until QC is independently verified and a separate Client Release action is completed." />
             </p>
             {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-2 pt-1">
