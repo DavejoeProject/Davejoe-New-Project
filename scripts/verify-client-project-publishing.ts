@@ -39,8 +39,8 @@ const checks: Array<{name: string; pass: boolean}> = [
   },
   {
     name: 'Client and staff threads refresh from publication and response realtime events',
-    pass: client.includes("table: 'client_project_publications'") &&
-      client.includes("table: 'client_project_publication_responses'") &&
+    pass: client.includes("table:'client_project_publications'") &&
+      client.includes("table:'client_project_publication_responses'") &&
       staff.includes('getResponses(publishedRows.map'),
   },
   {
