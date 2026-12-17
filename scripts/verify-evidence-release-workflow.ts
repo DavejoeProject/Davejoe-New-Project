@@ -44,6 +44,9 @@ async function run() {
   const migrationSql = readRepoFile(
     'supabase/migrations/20261206000002_v3_r1a_evidence_verification_client_release.sql'
   );
+  const leadershipQcTriggerSql = readRepoFile(
+    'supabase/migrations/20261217181000_allow_leadership_self_qc_trigger.sql'
+  );
   const serviceSrc = readRepoFile('src/services/evidenceWorkflowService.ts');
   const supervisorSrc = readRepoFile('src/components/supervisor/SupervisorDashboard.tsx');
   const technicalSrc = readRepoFile('src/components/technical/TechnicalDashboard.tsx');
@@ -339,11 +342,30 @@ async function run() {
     'Client release visibility and storage path checks strictly bind to authorized project_id'
   );
 
-  const selfVerifyBlocked = canActorVerifyEvidence({
+  const managementSelfVerifyAllowed = canActorVerifyEvidence({
     roleKey: 'management',
     hasVerifyPermission: true,
     actorUserId: MGMT_USER,
     submittedByUserId: MGMT_USER,
+  });
+  const executiveSelfVerifyAllowed = canActorVerifyEvidence({
+    roleKey: 'executive_director',
+    hasVerifyPermission: true,
+    actorUserId: MGMT_USER,
+    submittedByUserId: MGMT_USER,
+  });
+  const adminSelfVerifyAllowed = canActorVerifyEvidence({
+    roleKey: 'admin',
+    hasVerifyPermission: true,
+    actorUserId: MGMT_USER,
+    submittedByUserId: MGMT_USER,
+  });
+  const technicalSelfVerifyBlocked = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: QC_USER,
+    isProjectAssigned: true,
   });
   const selfReleaseBlocked = canActorReleaseEvidence({
     roleKey: 'executive_director',
@@ -354,13 +376,17 @@ async function run() {
   });
   check(
     'Acceptance 11',
-    'Separation of duties blocks uploader from verifying or releasing own submission even with full permissions',
-    !selfVerifyBlocked.allowed &&
+    'Leadership may self-verify internal QC while technical reviewers cannot self-verify and leadership still cannot self-release to clients',
+    managementSelfVerifyAllowed.allowed &&
+      executiveSelfVerifyAllowed.allowed &&
+      adminSelfVerifyAllowed.allowed &&
+      !technicalSelfVerifyBlocked.allowed &&
       !selfReleaseBlocked.allowed &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.reviewer_id THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.released_by THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = v_uid THEN'),
-    'Uploader self-verification and self-release are blocked in pure guards, DB triggers, and SECURITY DEFINER RPCs'
+      leadershipQcTriggerSql.includes('CREATE OR REPLACE FUNCTION public.trg_guard_evidence_verification()') &&
+      leadershipQcTriggerSql.includes('IF v_ev.submitted_by = NEW.reviewer_id') &&
+      leadershipQcTriggerSql.includes('AND NOT public.auth_is_portal_manager(v_uid)') &&
+      migrationSql.includes('IF v_ev.submitted_by = NEW.released_by THEN'),
+    'Admin, Management / CEO and Executive Director can approve their own QC upload; non-leadership uploaders remain blocked, and client release still requires an independent reviewer'
   );
 
   check(
