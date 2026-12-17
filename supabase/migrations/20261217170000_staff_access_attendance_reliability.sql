@@ -103,6 +103,19 @@ begin
     raise exception 'An active staff profile is required before attendance can be recorded.' using errcode = '42501';
   end if;
 
+  if not exists (
+    select 1
+    from public.user_company_access uca
+    join public.companies c on c.id = uca.company_id
+    where uca.user_id = v_user_id
+      and uca.is_active = true
+      and uca.membership_status = 'active'
+      and c.is_active = true
+      and replace(lower(c.slug), '_', '-') = 'davejoe-interiors'
+  ) then
+    raise exception 'Your account does not have active Davejoe employee access. Client and Rehab accounts cannot use Davejoe staff attendance.' using errcode = '42501';
+  end if;
+
   select wm.id, wm.status::text
   into v_workforce_id, v_trade
   from public.workforce_members wm
@@ -121,7 +134,13 @@ begin
   from public.user_roles ur
   join public.roles r on r.id = ur.role_id
   where ur.user_id = v_user_id
-  order by ur.assigned_at asc
+  order by
+    case
+      when r.slug in ('management','executive_director','admin','supervisor','technical','procurement','accounts','artisan','social_media_manager','crm_sales') then 0
+      when r.slug in ('client_partner','rehab_inventory_cs','rehab_machine_operator') then 2
+      else 1
+    end,
+    ur.assigned_at asc
   limit 1;
 
   if v_role_slug in ('client_partner', 'rehab_inventory_cs', 'rehab_machine_operator') then
@@ -455,8 +474,27 @@ begin
   end if;
 
   if not public.auth_has_company_id_access(
-    (select p.company_id from public.projects p where p.id = v_project_id)
-  ) or not public.auth_is_assigned_to_project(v_project_id, v_user_id) then
+    (select p.company_id from public.projects p where p.id = v_project_id), v_user_id
+  ) then
+    raise exception 'Access denied. Your staff account does not have access to this project company.' using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+    from public.project_workforce_assignments pwa
+    join public.workforce_members wm on wm.id = pwa.workforce_member_id
+    where pwa.project_id = v_project_id
+      and pwa.workforce_member_id = v_workforce_id
+      and pwa.is_active = true
+      and (pwa.end_date is null or pwa.end_date >= v_today)
+      and wm.profile_id = v_user_id
+      and wm.status::text = 'active'
+  ) and not exists (
+    select 1 from public.project_members pm
+    where pm.project_id = v_project_id
+      and pm.user_id = v_user_id
+      and pm.removed_at is null
+  ) and not public.auth_is_admin_or_leadership() then
     raise exception 'Access denied. You must be actively assigned to this project before clocking in.' using errcode = '42501';
   end if;
 
@@ -702,13 +740,18 @@ begin
 
   v_is_owner := v_worker_profile_id = v_user_id;
 
-  v_can_manage := public.auth_is_admin_or_leadership()
-    or (
-      public.auth_has_company_id_access((select p.company_id from public.projects p where p.id=v_record.project_id))
-      and public.auth_is_assigned_to_project(v_record.project_id, v_user_id)
-      and (
-        public.auth_has_permission('attendance.update')
-        or public.auth_has_role('supervisor')
+  v_can_manage := public.auth_has_company_id_access(
+      (select p.company_id from public.projects p where p.id = v_record.project_id),
+      v_user_id
+    )
+    and (
+      public.auth_is_admin_or_leadership()
+      or (
+        public.auth_is_assigned_to_project(v_record.project_id, v_user_id)
+        and (
+          public.auth_has_permission('attendance.update')
+          or public.auth_has_role('supervisor')
+        )
       )
     );
 
@@ -976,6 +1019,538 @@ with check (
   public.auth_is_admin_or_leadership()
   or public.auth_has_permission('workforce.update')
 );
+
+-- SECURITY DEFINER detail RPC: keep the app's project detail read inside the caller's company.
+CREATE OR REPLACE FUNCTION public.get_my_project_full_details(p_project_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_user_id uuid;
+  v_today date;
+  v_project jsonb;
+  v_team jsonb;
+  v_tasks jsonb;
+  v_materials jsonb;
+  v_notes jsonb;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL OR NOT public.auth_is_active(v_user_id) THEN
+    RAISE EXCEPTION 'Unauthorized: active authenticated session required.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.auth_is_assigned_to_project(p_project_id, v_user_id) THEN
+    RAISE EXCEPTION 'Access Denied: You are not assigned to this project.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.auth_has_company_id_access(
+    (SELECT pr.company_id FROM public.projects pr WHERE pr.id = p_project_id),
+    v_user_id
+  ) THEN
+    RAISE EXCEPTION 'Access Denied: This project belongs to a company your account cannot access.' USING ERRCODE = '42501';
+  END IF;
+
+  v_today := (now() AT TIME ZONE 'Africa/Lagos')::date;
+
+  SELECT jsonb_build_object(
+    'id', pr.id,
+    'project_code', COALESCE(to_jsonb(pr)->>'project_code', to_jsonb(pr)->>'code', 'PRJ'),
+    'name', pr.name,
+    'description', to_jsonb(pr)->>'description',
+    'project_type', to_jsonb(pr)->>'project_type',
+    'status', COALESCE(pr.status::text, 'in_progress'),
+    'address', to_jsonb(pr)->>'address',
+    'city', to_jsonb(pr)->>'city',
+    'state', to_jsonb(pr)->>'state',
+    'country', to_jsonb(pr)->>'country',
+    'start_date', pr.start_date,
+    'expected_completion_date', NULLIF(to_jsonb(pr)->>'expected_completion_date', ''),
+    'actual_completion_date', NULLIF(to_jsonb(pr)->>'actual_completion_date', ''),
+    'client_name', to_jsonb(c)->>'name',
+    'client_contact_person', to_jsonb(c)->>'contact_person',
+    'client_phone', to_jsonb(c)->>'phone',
+    'client_email', to_jsonb(c)->>'email'
+  )
+  INTO v_project
+  FROM public.projects pr
+  LEFT JOIN public.clients c ON c.id = pr.client_id
+  WHERE pr.id = p_project_id;
+
+  IF v_project IS NULL THEN
+    RAISE EXCEPTION 'Project not found.' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- Active team members on project
+  SELECT COALESCE(jsonb_agg(team_row ORDER BY team_row->>'name'), '[]'::jsonb)
+  INTO v_team
+  FROM (
+    SELECT jsonb_build_object(
+      'assignment_id', pwa.id,
+      'workforce_member_id', wm.id,
+      'workforce_code', wm.workforce_code,
+      'name', COALESCE(
+        NULLIF(trim(COALESCE(to_jsonb(p)->>'display_name', '')), ''),
+        NULLIF(trim(concat_ws(' ', to_jsonb(p)->>'first_name', to_jsonb(p)->>'last_name')), ''),
+        NULLIF(trim(COALESCE(to_jsonb(wm)->>'emergency_contact_name', '')), ''),
+        'Staff ' || COALESCE(wm.workforce_code, '')
+      ),
+      'trade', wm.trade,
+      'role_on_project', COALESCE(NULLIF(trim(pwa.role_on_project), ''), wm.trade, 'Team Member'),
+      'start_date', pwa.start_date,
+      'end_date', pwa.end_date,
+      'phone', COALESCE(to_jsonb(wm)->>'phone', to_jsonb(p)->>'phone'),
+      'status', wm.status
+    ) AS team_row
+    FROM public.project_workforce_assignments pwa
+    JOIN public.workforce_members wm ON wm.id = pwa.workforce_member_id
+    LEFT JOIN public.profiles p ON p.id = wm.profile_id
+    WHERE pwa.project_id = p_project_id
+      AND COALESCE(pwa.is_active, true) = true
+  ) t;
+
+  -- Project tasks
+  IF to_regclass('public.project_tasks') IS NOT NULL THEN
+    SELECT COALESCE(jsonb_agg(task_row ORDER BY task_row->>'created_at' DESC), '[]'::jsonb)
+    INTO v_tasks
+    FROM (
+      SELECT jsonb_build_object(
+        'id', pt.id,
+        'title', pt.title,
+        'description', to_jsonb(pt)->>'description',
+        'status', COALESCE(pt.status::text, 'pending'),
+        'priority', COALESCE(pt.priority::text, 'medium'),
+        'due_date', NULLIF(to_jsonb(pt)->>'due_date', ''),
+        'deliverable', to_jsonb(pt)->>'deliverable',
+        'required_materials', to_jsonb(pt)->>'required_materials',
+        'required_tools', to_jsonb(pt)->>'required_tools',
+        'required_ppe', to_jsonb(pt)->>'required_ppe',
+        'technical_specifications', to_jsonb(pt)->>'technical_specifications',
+        'safety_instructions', to_jsonb(pt)->>'safety_instructions',
+        'created_at', pt.created_at
+      ) AS task_row
+      FROM public.project_tasks pt
+      WHERE pt.project_id = p_project_id
+      LIMIT 50
+    ) tk;
+  ELSE
+    v_tasks := '[]'::jsonb;
+  END IF;
+
+  -- Assigned project materials
+  IF to_regclass('public.project_material_requirements') IS NOT NULL THEN
+    SELECT COALESCE(jsonb_agg(mat_row), '[]'::jsonb)
+    INTO v_materials
+    FROM (
+      SELECT jsonb_build_object(
+        'id', pmr.id,
+        'material_id', pmr.material_id,
+        'material_name', COALESCE(to_jsonb(m)->>'name', 'Material Item'),
+        'unit_of_measure', COALESCE(to_jsonb(m)->>'unit_of_measure', 'units'),
+        'required_quantity', pmr.required_quantity,
+        'approved_quantity', pmr.approved_quantity,
+        'purpose', to_jsonb(pmr)->>'purpose',
+        'status', COALESCE(to_jsonb(pmr)->>'status', 'assigned')
+      ) AS mat_row
+      FROM public.project_material_requirements pmr
+      LEFT JOIN public.materials m ON m.id = pmr.material_id
+      WHERE pmr.project_id = p_project_id
+      LIMIT 50
+    ) mt;
+  ELSE
+    v_materials := '[]'::jsonb;
+  END IF;
+
+  -- Project notes / daily reports
+  IF to_regclass('public.project_notes') IS NOT NULL THEN
+    SELECT COALESCE(jsonb_agg(note_row ORDER BY note_row->>'created_at' DESC), '[]'::jsonb)
+    INTO v_notes
+    FROM (
+      SELECT jsonb_build_object(
+        'id', pn.id,
+        'title', to_jsonb(pn)->>'title',
+        'content', to_jsonb(pn)->>'content',
+        'note_type', COALESCE(to_jsonb(pn)->>'note_type', 'general'),
+        'created_at', pn.created_at
+      ) AS note_row
+      FROM public.project_notes pn
+      WHERE pn.project_id = p_project_id
+      ORDER BY pn.created_at DESC
+      LIMIT 15
+    ) nt;
+  ELSE
+    v_notes := '[]'::jsonb;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'project', v_project,
+    'team', v_team,
+    'tasks', v_tasks,
+    'materials', v_materials,
+    'notes', v_notes,
+    'server_date_lagos', v_today
+  );
+END;
+$function$
+
+
+
+-- Final company boundary and assignment scoping. Policy names are replaced explicitly because
+-- PostgreSQL permissive policies are OR-combined.
+drop policy if exists attendance_select_scoped on public.attendance_records;
+drop policy if exists attendance_insert_scoped on public.attendance_records;
+drop policy if exists attendance_update_scoped on public.attendance_records;
+
+create policy attendance_select_scoped
+on public.attendance_records for select to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = attendance_records.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('attendance.view')
+        or public.auth_has_role('supervisor')
+      )
+    )
+    or exists (
+      select 1 from public.workforce_members wm
+      where wm.id = attendance_records.workforce_member_id
+        and wm.profile_id = auth.uid()
+    )
+  )
+);
+
+create policy attendance_insert_scoped
+on public.attendance_records for insert to authenticated
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = attendance_records.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.create')
+      )
+    )
+  )
+);
+
+create policy attendance_update_scoped
+on public.attendance_records for update to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = attendance_records.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.update')
+      )
+    )
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = attendance_records.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.update')
+      )
+    )
+  )
+);
+
+drop policy if exists project_tasks_select_scoped on public.project_tasks;
+drop policy if exists project_tasks_insert_scoped on public.project_tasks;
+drop policy if exists project_tasks_update_scoped on public.project_tasks;
+drop policy if exists project_tasks_delete_scoped on public.project_tasks;
+
+create policy project_tasks_select_scoped
+on public.project_tasks for select to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_tasks.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('project_tasks.view')
+        or assigned_to = auth.uid()
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+        or public.auth_has_role('artisan')
+        or public.auth_has_role('procurement')
+        or public.auth_has_role('accounts')
+        or public.auth_has_role('social_media_manager')
+      )
+    )
+  )
+);
+
+create policy project_tasks_insert_scoped
+on public.project_tasks for insert to authenticated
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_tasks.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('project_tasks.create')
+        or public.auth_has_role('supervisor')
+      )
+    )
+  )
+);
+
+create policy project_tasks_update_scoped
+on public.project_tasks for update to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_tasks.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        assigned_to = auth.uid()
+        or public.auth_has_permission('project_tasks.update')
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+      )
+    )
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_tasks.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        assigned_to = auth.uid()
+        or public.auth_has_permission('project_tasks.update')
+        or public.auth_has_role('supervisor')
+        or public.auth_has_role('technical')
+      )
+    )
+  )
+);
+
+create policy project_tasks_delete_scoped
+on public.project_tasks for delete to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_tasks.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and public.auth_has_permission('project_tasks.delete')
+    )
+  )
+);
+
+drop policy if exists project_workforce_assignments_select_scoped on public.project_workforce_assignments;
+drop policy if exists project_workforce_select_policy on public.project_workforce_assignments;
+
+create policy project_workforce_assignments_select_scoped
+on public.project_workforce_assignments for select to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('workforce.view')
+    or public.auth_is_workforce_project_member(project_id)
+    or exists (
+      select 1 from public.workforce_members wm
+      where wm.id = project_workforce_assignments.workforce_member_id
+        and wm.profile_id = auth.uid()
+    )
+  )
+);
+
+drop policy if exists project_workforce_assignments_insert_scoped on public.project_workforce_assignments;
+drop policy if exists project_workforce_assignments_update_scoped on public.project_workforce_assignments;
+
+create policy project_workforce_assignments_insert_scoped
+on public.project_workforce_assignments for insert to authenticated
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
+    )
+  )
+);
+
+create policy project_workforce_assignments_update_scoped
+on public.project_workforce_assignments for update to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
+    )
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_workforce_assignments.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
+    )
+  )
+);
+
+drop policy if exists project_members_assigned_staff_select_policy on public.project_members;
+drop policy if exists project_members_select_policy on public.project_members;
+drop policy if exists project_members_insert_policy on public.project_members;
+drop policy if exists project_members_update_policy on public.project_members;
+drop policy if exists project_members_delete_policy on public.project_members;
+
+create policy project_members_select_scoped
+on public.project_members for select to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_members.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    user_id = auth.uid()
+    or public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('projects.manage_members')
+    or public.auth_is_assigned_to_project(project_id, auth.uid())
+  )
+);
+
+create policy project_members_insert_scoped
+on public.project_members for insert to authenticated
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_members.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('projects.manage_members')
+  )
+);
+
+create policy project_members_update_scoped
+on public.project_members for update to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_members.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('projects.manage_members')
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_members.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('projects.manage_members')
+  )
+);
+
+create policy project_members_delete_scoped
+on public.project_members for delete to authenticated
+using (
+  exists (
+    select 1 from public.projects pr
+    where pr.id = project_members.project_id
+      and public.auth_has_company_id_access(pr.company_id)
+  )
+  and (
+    public.auth_is_admin_or_leadership()
+    or public.auth_has_permission('projects.manage_members')
+  )
+);
+
 
 -- Functions are callable only by authenticated users; no anonymous access.
 revoke all on function public.clock_in_to_project(uuid,double precision,double precision) from public, anon;
