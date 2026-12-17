@@ -24,7 +24,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: TypeScript validation
         run: npm run lint
-      - name: Existing Davejoe system invariants
-        run: npm test
+      - name: Client project publishing invariants
+        run: npx tsx scripts/verify-client-project-publishing.ts
       - name: Production build
         run: npm run build
