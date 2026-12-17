@@ -161,11 +161,7 @@ export class AttendanceService {
   }
 
   /**
-   * Transforms raw attendance database row
-   */
-
-    /**
-   * Transforms raw attendance database row with derived clock-in and clock-out times
+   * Transforms raw attendance database row using explicit clock event timestamps.
    */
   private static transformRow(row: any): AttendanceRecordItem {
     const clockInAt = row.clock_in_at || row.actual_resumption_at || null;
@@ -190,10 +186,6 @@ export class AttendanceService {
   }
 
   /**
-   * Fetches today's attendance records
-   */
-
-    /**
    * Fetches today's attendance records
    */
   static async getTodayAttendance(filter?: AttendanceFilterParams): Promise<{
@@ -409,12 +401,7 @@ export class AttendanceService {
   }
 
   /**
-   * Clock out worker: uses the server clock and project-scoped supervisor authorization.
-   */
-
-    /**
-   * Clock out worker: records departure timestamp and calculates actual hours worked.
-   * Rejects invalid or negative work durations and unassigned project mutations.
+   * Clock out worker using the server clock and project-scoped authorization.
    */
   static async clockOutWorker(attendanceRecordId: string): Promise<{ success: boolean; error: string | null }> {
     if (!isSupabaseConfigured) return { success: false, error: 'Database is not configured.' };
@@ -434,11 +421,7 @@ export class AttendanceService {
   }
 
   /**
-   * Manual attendance record
-   */
-
-    /**
-   * Manual attendance record (for setting specific status, e.g. Absent, Excused, Half-Day)
+   * Manual attendance record (Absent, Excused, Half-Day or administrative correction).
    */
   static async recordAttendance(params: {
     projectId: string;
@@ -498,6 +481,11 @@ export class AttendanceService {
             longitude,
             created_at,
             updated_at,
+            clock_in_at,
+            clock_out_at,
+            actual_resumption_at,
+            actual_hours,
+            evidence_reference,
             project_id,
             workforce_member_id,
             projects:project_id ( id, name, project_code ),
@@ -600,6 +588,11 @@ export class AttendanceService {
           longitude,
           created_at,
           updated_at,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          actual_hours,
+          evidence_reference,
           project_id,
           workforce_member_id,
           projects:project_id ( id, name, project_code ),
@@ -748,16 +741,7 @@ export class AttendanceService {
   }
 
   /**
-   * Universal Clock-In for ALL Active Authorized Staff Roles:
-   */
-
-    /**
-   * Universal Clock-In for ALL Active Authorized Staff Roles:
-   * Site Supervisor, Technical QC, Procurement & Logistics, Accounts & Finance,
-   * Artisan, Social Media Manager, Admin, Management / CEO, and Executive Director.
-   *
-   * Enforces project start-date readiness: assigned staff can clock in on or after
-   * the project/assignment start date (Africa/Lagos), not before it begins.
+   * Universal self clock-in for active Davejoe staff assigned to a project.
    */
   static async clockInNonLeadershipUser(params: {
     userId: string;
@@ -793,11 +777,7 @@ export class AttendanceService {
   }
 
   /**
-   * Universal Clock-Out for Non-Leadership Roles
-   */
-
-    /**
-   * Universal Clock-Out for Non-Leadership Roles
+   * Universal self clock-out for the current attendance session.
    */
   static async clockOutNonLeadershipUser(params: {
     userId: string;
@@ -840,11 +820,7 @@ export class AttendanceService {
   }
 
   /**
-   * Universal Clock-In alias for all authorized staff roles
-   */
-
-    /**
-   * Universal Clock-In alias for all authorized staff roles
+   * Universal clock-in alias for staff dashboard callers.
    */
   static async clockInStaffUser(params: {
     userId: string;
@@ -894,6 +870,10 @@ export class AttendanceService {
           created_at,
           updated_at,
           actual_hours,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          evidence_reference,
           project_id,
           projects:project_id(id, name, project_code)
         `);
