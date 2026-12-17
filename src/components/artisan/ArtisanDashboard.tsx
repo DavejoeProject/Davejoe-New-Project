@@ -103,6 +103,10 @@ export const ArtisanDashboard: React.FC = () => {
   // Handle Self Clock-In
   const handleClockIn = async () => {
     if (!user) return;
+    if (!selectedAssignedProject?.project_id) {
+      setErrorMessage('No active project is assigned to your account. Ask Administration or the Project Manager to add you before clocking in.');
+      return;
+    }
     setIsClocking(true);
     setErrorMessage(null);
     setClockActionMessage(null);
@@ -140,12 +144,12 @@ export const ArtisanDashboard: React.FC = () => {
 
   // Handle Self Clock-Out
   const handleClockOut = async () => {
-    if (!data?.todayStatus.attendanceId) return;
+    if (!user || !data?.todayStatus.attendanceId) return;
     setIsClocking(true);
     setErrorMessage(null);
     setClockActionMessage(null);
 
-    const res = await ArtisanDashboardService.selfClockOut(data.todayStatus.attendanceId, user?.id);
+    const res = await ArtisanDashboardService.selfClockOut(data.todayStatus.attendanceId, user.id);
     setIsClocking(false);
 
     if (res.error) {
@@ -382,6 +386,11 @@ export const ArtisanDashboard: React.FC = () => {
 
             {/* State-Aware Action Button & Project Selector */}
             <div className="flex flex-col items-stretch md:items-end gap-2">
+              {!data?.todayStatus.hasRecord && assignedProjects.length === 0 && (
+                <p role="status" className="max-w-xs rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                  No active project is assigned to you yet. Ask Administration or the Project Manager to add you before clocking in.
+                </p>
+              )}
               {!data?.todayStatus.hasRecord && assignedProjects.length > 0 && (
                 <div className="w-full md:w-64">
                   <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
@@ -413,7 +422,8 @@ export const ArtisanDashboard: React.FC = () => {
                   onClick={handleClockIn}
                   disabled={
                     isClocking ||
-                    (selectedAssignedProject ? !selectedAssignedProject.can_clock_in_today : false)
+                    !selectedAssignedProject ||
+                    !selectedAssignedProject.can_clock_in_today
                   }
                   className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-[#18b892] hover:bg-[#016f4e] text-white text-xs font-bold rounded-xl shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
