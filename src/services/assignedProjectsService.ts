@@ -214,9 +214,11 @@ export class AssignedProjectsService {
       }
 
       // 2. Fallback path: Direct multi-row query without .maybeSingle() traps
-      const [{ data: wfByProfile }, { data: profileRow }, { data: pmRows }] = await Promise.all([
-        supabase.from('workforce_members').select('id, trade, phone').eq('profile_id', targetUserId),
-        supabase.from('profiles').select('id, phone').eq('id', targetUserId).maybeSingle(),
+      const [{ data: wfByProfile }, { data: pmRows }] = await Promise.all([
+        supabase.from('workforce_members')
+          .select('id, trade')
+          .eq('profile_id', targetUserId)
+          .eq('status', 'active'),
         supabase.from('project_members')
           .select('id, project_id, assignment_role, assigned_at, created_at, removed_at')
           .eq('user_id', targetUserId)
