@@ -1,0 +1,988 @@
+-- Davejoe staff access, project assignment and reliable attendance
+-- Additive / corrective migration. Existing staff roles, workforce rows and historical
+-- attendance are preserved. Apply together with the matching application release.
+
+begin;
+
+-- 1. Store actual clock events explicitly. updated_at is not a clock-out event.
+alter table public.attendance_records
+  add column if not exists clock_in_at timestamptz,
+  add column if not exists clock_out_at timestamptz;
+
+update public.attendance_records
+set clock_in_at = coalesce(
+      clock_in_at,
+      actual_resumption_at,
+      case
+        when evidence_reference in (
+          'clock_in_recorded',
+          'non_leadership_self_clock',
+          'staff_self_clock_in',
+          'supervisor_clock_in'
+        ) then created_at
+        else null
+      end
+    ),
+    clock_out_at = coalesce(
+      clock_out_at,
+      case
+        when coalesce(actual_hours, 0) > 0
+          or evidence_reference = 'clock_out_recorded'
+        then updated_at
+        else null
+      end
+    )
+where clock_in_at is null or (
+  clock_out_at is null and (
+    coalesce(actual_hours, 0) > 0
+    or evidence_reference = 'clock_out_recorded'
+  )
+);
+
+-- Do not silently create multiple workforce identities for the same login.
+do $$
+begin
+  if exists (
+    select 1 from public.workforce_members
+    where profile_id is not null
+    group by profile_id
+    having count(*) > 1
+  ) then
+    raise exception 'Duplicate workforce identities exist for at least one profile. Reconcile these records before enabling unique staff identity enforcement.';
+  end if;
+end;
+$$;
+
+create unique index if not exists workforce_members_one_identity_per_profile
+  on public.workforce_members(profile_id)
+  where profile_id is not null;
+
+-- Enforce a single daily attendance session per workforce identity, regardless of project.
+do $$
+begin
+  if exists (
+    select 1
+    from public.attendance_records
+    group by workforce_member_id, attendance_date
+    having count(*) > 1
+  ) then
+    raise exception 'Duplicate daily attendance sessions exist. Reconcile them before enabling the daily attendance guard.';
+  end if;
+end;
+$$;
+
+create unique index if not exists attendance_records_one_daily_session_per_worker
+  on public.attendance_records(workforce_member_id, attendance_date);
+
+-- 2. Authoritative workforce identity: users can only resolve/create their own identity.
+-- Phone matching and direct browser inserts are deliberately not used.
+create or replace function public.ensure_user_workforce_member(p_user_id uuid default auth.uid())
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_profile public.profiles%rowtype;
+  v_workforce_id uuid;
+  v_role_slug text;
+  v_trade text;
+  v_code text;
+begin
+  if v_user_id is null or p_user_id is null or p_user_id <> v_user_id then
+    raise exception 'You may only resolve your own staff identity.' using errcode = '42501';
+  end if;
+
+  select * into v_profile
+  from public.profiles
+  where id = v_user_id
+    and status::text = 'active';
+
+  if v_profile.id is null then
+    raise exception 'An active staff profile is required before attendance can be recorded.' using errcode = '42501';
+  end if;
+
+  select wm.id, wm.status::text
+  into v_workforce_id, v_trade
+  from public.workforce_members wm
+  where wm.profile_id = v_user_id
+  order by wm.created_at asc
+  limit 1;
+
+  if v_workforce_id is not null then
+    if lower(coalesce(v_trade, '')) <> 'active' then
+      raise exception 'Your Staff Directory record is not active. Contact Administration.' using errcode = '42501';
+    end if;
+    return v_workforce_id;
+  end if;
+
+  select r.slug into v_role_slug
+  from public.user_roles ur
+  join public.roles r on r.id = ur.role_id
+  where ur.user_id = v_user_id
+  order by ur.assigned_at asc
+  limit 1;
+
+  if v_role_slug in ('client_partner', 'rehab_inventory_cs', 'rehab_machine_operator') then
+    raise exception 'This account is not a Davejoe workforce account.' using errcode = '42501';
+  end if;
+
+  v_trade := coalesce(
+    nullif(trim(v_profile.job_title), ''),
+    case v_role_slug
+      when 'management' then 'Management / CEO'
+      when 'executive_director' then 'Executive Director'
+      when 'admin' then 'Admin / Client & Workforce Coordinator'
+      when 'supervisor' then 'Site Supervisor'
+      when 'technical' then 'Technical Inspection & QC Officer'
+      when 'procurement' then 'Procurement & Logistics'
+      when 'accounts' then 'Accounts / Finance'
+      when 'artisan' then 'Artisan / Workforce'
+      when 'social_media_manager' then 'Social Media Manager'
+      when 'crm_sales' then 'CRM Sales / Business Development'
+      else null
+    end
+  );
+
+  if v_trade is null then
+    raise exception 'Your staff role/job function is not assigned. Contact Administration to complete your Staff Directory setup.' using errcode = '42501';
+  end if;
+
+  v_code := 'STF-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+
+  insert into public.workforce_members (
+    profile_id, workforce_code, trade, status, phone, created_by,
+    notes
+  ) values (
+    v_user_id, v_code, v_trade, 'active',
+    nullif(trim(v_profile.phone), ''), v_user_id,
+    'Staff identity provisioned securely for project attendance.'
+  )
+  on conflict (profile_id) where profile_id is not null
+  do update set profile_id = excluded.profile_id
+  returning id into v_workforce_id;
+
+  return v_workforce_id;
+end;
+$$;
+
+revoke all on function public.ensure_user_workforce_member(uuid) from public, anon;
+grant execute on function public.ensure_user_workforce_member(uuid) to authenticated, service_role;
+
+-- 3. Project assignment index for every signed-in employee. No phone-based identity matching,
+-- removed direct memberships, expired assignments, or cross-company project leakage.
+create or replace function public.get_my_assigned_projects()
+returns table (
+  project_id uuid,
+  project_code text,
+  name text,
+  description text,
+  project_type text,
+  status text,
+  address text,
+  city text,
+  state text,
+  country text,
+  start_date date,
+  expected_completion_date date,
+  actual_completion_date date,
+  client_name text,
+  client_contact_person text,
+  client_phone text,
+  client_email text,
+  assignment_id uuid,
+  workforce_member_id uuid,
+  role_on_project text,
+  assignment_start_date date,
+  assignment_end_date date,
+  assignment_notes text,
+  assigned_at timestamptz,
+  effective_start_date date,
+  can_clock_in_today boolean,
+  is_starting_today boolean,
+  is_upcoming boolean,
+  workforce_count bigint,
+  today_attendance_count bigint,
+  open_tasks_count bigint,
+  materials_count bigint
+)
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_today date := (now() at time zone 'Africa/Lagos')::date;
+  v_workforce_ids uuid[];
+begin
+  if v_user_id is null or not public.auth_is_active(v_user_id) then
+    raise exception 'An active authenticated session is required.' using errcode = '42501';
+  end if;
+
+  select coalesce(array_agg(wm.id), array[]::uuid[])
+  into v_workforce_ids
+  from public.workforce_members wm
+  where wm.profile_id = v_user_id
+    and wm.status::text = 'active';
+
+  return query
+  with candidate_links as (
+    select
+      pwa.project_id,
+      pwa.id as assignment_id,
+      pwa.workforce_member_id,
+      nullif(trim(coalesce(pwa.role_on_project, '')), '') as role_on_project,
+      pwa.start_date as assignment_start_date,
+      pwa.end_date as assignment_end_date,
+      nullif(trim(coalesce(pwa.notes, '')), '') as assignment_notes,
+      pwa.assigned_at as assigned_at,
+      1 as source_priority
+    from public.project_workforce_assignments pwa
+    join public.workforce_members wm on wm.id = pwa.workforce_member_id
+    where pwa.is_active = true
+      and (pwa.end_date is null or pwa.end_date >= v_today)
+      and pwa.workforce_member_id = any(v_workforce_ids)
+      and wm.profile_id = v_user_id
+      and wm.status::text = 'active'
+
+    union all
+
+    select
+      pm.project_id,
+      pm.id as assignment_id,
+      null::uuid as workforce_member_id,
+      nullif(trim(coalesce(pm.assignment_role, '')), '') as role_on_project,
+      null::date as assignment_start_date,
+      null::date as assignment_end_date,
+      null::text as assignment_notes,
+      pm.assigned_at as assigned_at,
+      2 as source_priority
+    from public.project_members pm
+    where pm.user_id = v_user_id
+      and pm.removed_at is null
+  ),
+  deduped_links as (
+    select distinct on (cl.project_id)
+      cl.project_id,
+      cl.assignment_id,
+      cl.workforce_member_id,
+      cl.role_on_project,
+      cl.assignment_start_date,
+      cl.assignment_end_date,
+      cl.assignment_notes,
+      cl.assigned_at
+    from candidate_links cl
+    order by cl.project_id, cl.source_priority asc, cl.assigned_at desc nulls last
+  )
+  select
+    pr.id as project_id,
+    coalesce(to_jsonb(pr)->>'project_code', to_jsonb(pr)->>'code', 'PRJ') as project_code,
+    pr.name,
+    to_jsonb(pr)->>'description' as description,
+    to_jsonb(pr)->>'project_type' as project_type,
+    coalesce(pr.status::text, 'in_progress') as status,
+    to_jsonb(pr)->>'address' as address,
+    to_jsonb(pr)->>'city' as city,
+    to_jsonb(pr)->>'state' as state,
+    to_jsonb(pr)->>'country' as country,
+    pr.start_date::date as start_date,
+    nullif(to_jsonb(pr)->>'expected_completion_date', '')::date as expected_completion_date,
+    nullif(to_jsonb(pr)->>'actual_completion_date', '')::date as actual_completion_date,
+    to_jsonb(c)->>'name' as client_name,
+    to_jsonb(c)->>'contact_person' as client_contact_person,
+    to_jsonb(c)->>'phone' as client_phone,
+    to_jsonb(c)->>'email' as client_email,
+    dl.assignment_id,
+    dl.workforce_member_id,
+    dl.role_on_project,
+    dl.assignment_start_date,
+    dl.assignment_end_date,
+    dl.assignment_notes,
+    dl.assigned_at,
+    case
+      when dl.assignment_start_date is null then pr.start_date::date
+      when pr.start_date is null then dl.assignment_start_date
+      else greatest(dl.assignment_start_date, pr.start_date::date)
+    end as effective_start_date,
+    (
+      (
+        case
+          when dl.assignment_start_date is null then pr.start_date::date
+          when pr.start_date is null then dl.assignment_start_date
+          else greatest(dl.assignment_start_date, pr.start_date::date)
+        end is null
+        or
+        case
+          when dl.assignment_start_date is null then pr.start_date::date
+          when pr.start_date is null then dl.assignment_start_date
+          else greatest(dl.assignment_start_date, pr.start_date::date)
+        end <= v_today
+      )
+      and (dl.assignment_end_date is null or dl.assignment_end_date >= v_today)
+      and lower(coalesce(pr.status::text, 'in_progress')) not in ('cancelled','closed','completed')
+    ) as can_clock_in_today,
+    (
+      case
+        when dl.assignment_start_date is null then pr.start_date::date
+        when pr.start_date is null then dl.assignment_start_date
+        else greatest(dl.assignment_start_date, pr.start_date::date)
+      end = v_today
+    ) as is_starting_today,
+    (
+      case
+        when dl.assignment_start_date is null then pr.start_date::date
+        when pr.start_date is null then dl.assignment_start_date
+        else greatest(dl.assignment_start_date, pr.start_date::date)
+      end > v_today
+    ) as is_upcoming,
+    coalesce((
+      select count(*)::bigint
+      from public.project_workforce_assignments pwa2
+      where pwa2.project_id = pr.id
+        and pwa2.is_active = true
+        and (pwa2.end_date is null or pwa2.end_date >= v_today)
+    ), 0) as workforce_count,
+    coalesce((
+      select count(*)::bigint
+      from public.attendance_records ar
+      where ar.project_id = pr.id and ar.attendance_date = v_today
+        and ar.status::text in ('present','late')
+        and ar.clock_out_at is null
+    ), 0) as today_attendance_count,
+    coalesce((
+      select count(*)::bigint
+      from public.project_tasks pt
+      where pt.project_id = pr.id
+        and lower(coalesce(pt.status::text, 'pending')) not in ('completed','cancelled')
+    ), 0) as open_tasks_count,
+    coalesce((
+      select count(*)::bigint
+      from public.project_material_requirements pmr
+      where pmr.project_id = pr.id
+    ), 0) as materials_count
+  from deduped_links dl
+  join public.projects pr on pr.id = dl.project_id
+  left join public.clients c on c.id = pr.client_id
+  where public.auth_has_company_id_access(pr.company_id)
+  order by
+    ((
+      case
+        when dl.assignment_start_date is null then pr.start_date::date
+        when pr.start_date is null then dl.assignment_start_date
+        else greatest(dl.assignment_start_date, pr.start_date::date)
+      end
+    ) = v_today) desc,
+    ((
+      case
+        when dl.assignment_start_date is null then pr.start_date::date
+        when pr.start_date is null then dl.assignment_start_date
+        else greatest(dl.assignment_start_date, pr.start_date::date)
+      end
+    ) <= v_today) desc nulls last,
+    pr.name asc;
+end;
+$$;
+
+revoke all on function public.get_my_assigned_projects() from public, anon;
+grant execute on function public.get_my_assigned_projects() to authenticated, service_role;
+
+-- 4. Atomic staff self clock-in. Only assigned projects can be clocked into; no
+-- automatic selection of an arbitrary project or creation of a fake HQ project.
+create or replace function public.clock_in_to_project(
+  p_project_id uuid default null,
+  p_latitude double precision default null,
+  p_longitude double precision default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_workforce_id uuid;
+  v_today date := (now() at time zone 'Africa/Lagos')::date;
+  v_project_id uuid := p_project_id;
+  v_project_name text;
+  v_project_status text;
+  v_company_id uuid;
+  v_project_start date;
+  v_assignment_start date;
+  v_assignment_end date;
+  v_effective_start date;
+  v_inserted_id uuid;
+  v_clock_in_at timestamptz := now();
+begin
+  if v_user_id is null or not public.auth_is_active(v_user_id) then
+    raise exception 'An active authenticated staff session is required.' using errcode = '42501';
+  end if;
+
+  if public.auth_has_role('client_partner')
+     or public.auth_has_role('rehab_inventory_cs')
+     or public.auth_has_role('rehab_machine_operator') then
+    raise exception 'This account is not part of Davejoe project workforce attendance.' using errcode = '42501';
+  end if;
+
+  if (p_latitude is not null and (p_latitude < -90 or p_latitude > 90))
+     or (p_longitude is not null and (p_longitude < -180 or p_longitude > 180)) then
+    raise exception 'The supplied GPS coordinates are invalid.';
+  end if;
+
+  v_workforce_id := public.ensure_user_workforce_member(v_user_id);
+
+  if v_project_id is null then
+    select gap.project_id, gap.name
+    into v_project_id, v_project_name
+    from public.get_my_assigned_projects() gap
+    where gap.can_clock_in_today = true
+    order by gap.is_starting_today desc, gap.assigned_at desc nulls last
+    limit 1;
+
+    if v_project_id is null then
+      select gap.effective_start_date into v_effective_start
+      from public.get_my_assigned_projects() gap
+      where gap.is_upcoming = true
+      order by gap.effective_start_date asc
+      limit 1;
+
+      if v_effective_start is not null then
+        raise exception 'Your next assigned project starts on %. Clock-in opens on that date.', v_effective_start;
+      end if;
+
+      raise exception 'You do not have an active project assignment. Ask your Project Manager or Administration to add you to the project before clocking in.' using errcode = '42501';
+    end if;
+  end if;
+
+  if not public.auth_has_company_id_access(
+    (select p.company_id from public.projects p where p.id = v_project_id)
+  ) or not public.auth_is_assigned_to_project(v_project_id, v_user_id) then
+    raise exception 'Access denied. You must be actively assigned to this project before clocking in.' using errcode = '42501';
+  end if;
+
+  select
+    p.name,
+    p.status::text,
+    p.company_id,
+    p.start_date::date
+  into
+    v_project_name,
+    v_project_status,
+    v_company_id,
+    v_project_start
+  from public.projects p
+  where p.id = v_project_id;
+
+  if v_project_name is null then
+    raise exception 'The selected project could not be found.';
+  end if;
+
+  if lower(coalesce(v_project_status, '')) in ('cancelled','closed','completed') then
+    raise exception 'Project "%" is %. Clock-in is not permitted.', v_project_name, upper(v_project_status);
+  end if;
+
+  select min(pwa.start_date), max(pwa.end_date)
+  into v_assignment_start, v_assignment_end
+  from public.project_workforce_assignments pwa
+  where pwa.project_id = v_project_id
+    and pwa.workforce_member_id = v_workforce_id
+    and pwa.is_active = true;
+
+  v_effective_start := case
+    when v_assignment_start is null then v_project_start
+    when v_project_start is null then v_assignment_start
+    else greatest(v_assignment_start, v_project_start)
+  end;
+
+  if v_effective_start is not null and v_effective_start > v_today then
+    raise exception 'Project "%" is scheduled to start on %. You can clock in on that date.', v_project_name, v_effective_start;
+  end if;
+
+  if v_assignment_end is not null and v_assignment_end < v_today
+     and not exists (
+       select 1 from public.project_members pm
+       where pm.project_id = v_project_id
+         and pm.user_id = v_user_id
+         and pm.removed_at is null
+     ) then
+    raise exception 'Your assignment to project "%" ended on %. Contact the Project Manager to renew it.', v_project_name, v_assignment_end;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(v_workforce_id::text || ':' || v_today::text, 0));
+
+  if exists (
+    select 1 from public.attendance_records ar
+    where ar.workforce_member_id = v_workforce_id
+      and ar.attendance_date = v_today
+  ) then
+    raise exception 'You already have an attendance record for today. Refresh your attendance panel to see whether you are clocked in or clocked out.' using errcode = '23505';
+  end if;
+
+  insert into public.attendance_records (
+    project_id, workforce_member_id, attendance_date, status,
+    expected_hours, recorded_by, evidence_type, evidence_reference,
+    latitude, longitude, clock_in_at, actual_resumption_at
+  ) values (
+    v_project_id, v_workforce_id, v_today, 'present',
+    8, v_user_id,
+    case when p_latitude is not null and p_longitude is not null then 'gps' else 'manual' end,
+    'staff_self_clock_in',
+    p_latitude, p_longitude, v_clock_in_at, v_clock_in_at
+  )
+  returning id into v_inserted_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'id', v_inserted_id,
+    'attendance_id', v_inserted_id,
+    'project_id', v_project_id,
+    'project_name', v_project_name,
+    'attendance_date', v_today,
+    'status', 'present',
+    'clock_in_at', v_clock_in_at
+  );
+exception
+  when unique_violation then
+    raise exception 'You already have an attendance record for today. Duplicate shifts are prevented.' using errcode = '23505';
+end;
+$$;
+
+-- 5. Supervisor/authorized project staff can clock an assigned workforce member in.
+create or replace function public.clock_in_workforce_member(
+  p_project_id uuid,
+  p_workforce_member_id uuid,
+  p_status public.attendance_status default 'present'::public.attendance_status,
+  p_latitude double precision default null,
+  p_longitude double precision default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_today date := (now() at time zone 'Africa/Lagos')::date;
+  v_worker public.workforce_members%rowtype;
+  v_project_name text;
+  v_clock_in_at timestamptz := now();
+  v_attendance_id uuid;
+  v_is_assigned_worker boolean;
+begin
+  if v_user_id is null or not public.auth_is_active(v_user_id) then
+    raise exception 'An active authenticated staff session is required.' using errcode = '42501';
+  end if;
+
+  if not (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(p_project_id, v_user_id)
+      and (
+        public.auth_has_role('supervisor')
+        or public.auth_has_permission('attendance.create')
+      )
+    )
+  ) then
+    raise exception 'You are not authorized to record attendance for this project.' using errcode = '42501';
+  end if;
+
+  if p_status::text not in ('present','late','half_day') then
+    raise exception 'Clock-in status must be Present, Late or Half Day.';
+  end if;
+
+  select * into v_worker
+  from public.workforce_members wm
+  where wm.id = p_workforce_member_id
+    and wm.status::text = 'active';
+
+  if v_worker.id is null then
+    raise exception 'This workforce member is not active or was not found.';
+  end if;
+
+  select p.name into v_project_name
+  from public.projects p
+  where p.id = p_project_id
+    and public.auth_has_company_id_access(p.company_id);
+
+  if v_project_name is null then
+    raise exception 'Project not found or outside your company access.';
+  end if;
+
+  select exists (
+    select 1
+    from public.project_workforce_assignments pwa
+    where pwa.project_id = p_project_id
+      and pwa.workforce_member_id = p_workforce_member_id
+      and pwa.is_active = true
+      and (pwa.start_date is null or pwa.start_date <= v_today)
+      and (pwa.end_date is null or pwa.end_date >= v_today)
+  ) or (
+    v_worker.profile_id is not null and exists (
+      select 1 from public.project_members pm
+      where pm.project_id = p_project_id
+        and pm.user_id = v_worker.profile_id
+        and pm.removed_at is null
+    )
+  )
+  into v_is_assigned_worker;
+
+  if not v_is_assigned_worker then
+    raise exception 'This worker is not actively assigned to the selected project.';
+  end if;
+
+  if exists (
+    select 1 from public.attendance_records ar
+    where ar.workforce_member_id = p_workforce_member_id
+      and ar.attendance_date = v_today
+  ) then
+    raise exception 'This worker already has an attendance record for today.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(p_workforce_member_id::text || ':' || v_today::text, 0));
+
+  insert into public.attendance_records (
+    project_id, workforce_member_id, attendance_date, status,
+    expected_hours, recorded_by, evidence_type, evidence_reference,
+    latitude, longitude, clock_in_at, actual_resumption_at
+  ) values (
+    p_project_id, p_workforce_member_id, v_today, p_status,
+    8, v_user_id,
+    case when p_latitude is not null and p_longitude is not null then 'gps' else 'manual' end,
+    'supervisor_clock_in',
+    p_latitude, p_longitude, v_clock_in_at, v_clock_in_at
+  )
+  returning id into v_attendance_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'id', v_attendance_id,
+    'attendance_id', v_attendance_id,
+    'project_id', p_project_id,
+    'project_name', v_project_name,
+    'attendance_date', v_today,
+    'status', p_status::text,
+    'clock_in_at', v_clock_in_at
+  );
+end;
+$$;
+
+-- 6. Clock-out is server-timestamped, race-safe and explicitly linked to the session.
+create or replace function public.clock_out_attendance(p_attendance_record_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_record public.attendance_records%rowtype;
+  v_worker_profile_id uuid;
+  v_clock_in_at timestamptz;
+  v_clock_out_at timestamptz := now();
+  v_actual_hours numeric(8,2);
+  v_is_owner boolean := false;
+  v_can_manage boolean := false;
+begin
+  if v_user_id is null or not public.auth_is_active(v_user_id) then
+    raise exception 'An active authenticated staff session is required.' using errcode = '42501';
+  end if;
+
+  select ar.* into v_record
+  from public.attendance_records ar
+  where ar.id = p_attendance_record_id
+  for update;
+
+  if v_record.id is null then
+    raise exception 'Attendance record not found.';
+  end if;
+
+  select wm.profile_id into v_worker_profile_id
+  from public.workforce_members wm
+  where wm.id = v_record.workforce_member_id;
+
+  v_is_owner := v_worker_profile_id = v_user_id;
+
+  v_can_manage := public.auth_is_admin_or_leadership()
+    or (
+      public.auth_has_company_id_access((select p.company_id from public.projects p where p.id=v_record.project_id))
+      and public.auth_is_assigned_to_project(v_record.project_id, v_user_id)
+      and (
+        public.auth_has_permission('attendance.update')
+        or public.auth_has_role('supervisor')
+      )
+    );
+
+  if not v_is_owner and not v_can_manage then
+    raise exception 'You may only clock out yourself or a worker on a project you are authorized to supervise.' using errcode = '42501';
+  end if;
+
+  if v_record.clock_out_at is not null then
+    raise exception 'This attendance session has already been clocked out.';
+  end if;
+
+  v_clock_in_at := coalesce(v_record.clock_in_at, v_record.actual_resumption_at, v_record.created_at);
+
+  if v_clock_in_at is null or v_clock_out_at < v_clock_in_at then
+    raise exception 'The clock-in timestamp is missing or invalid. Ask Administration to correct the attendance record.';
+  end if;
+
+  v_actual_hours := round((extract(epoch from (v_clock_out_at - v_clock_in_at)) / 3600.0)::numeric, 2);
+
+  update public.attendance_records
+  set clock_in_at = coalesce(clock_in_at, v_clock_in_at),
+      clock_out_at = v_clock_out_at,
+      actual_hours = v_actual_hours,
+      evidence_reference = 'clock_out_recorded',
+      updated_at = v_clock_out_at
+  where id = p_attendance_record_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'attendance_id', p_attendance_record_id,
+    'clock_in_at', v_clock_in_at,
+    'clock_out_at', v_clock_out_at,
+    'actual_hours', v_actual_hours
+  );
+end;
+$$;
+
+-- 7. Remove broad OR-combined RLS paths. Permission must be scoped to a project assignment.
+alter table public.attendance_records enable row level security;
+
+drop policy if exists attendance_insert_policy on public.attendance_records;
+drop policy if exists attendance_records_insert_policy on public.attendance_records;
+drop policy if exists attendance_records_update_policy on public.attendance_records;
+drop policy if exists attendance_update_policy on public.attendance_records;
+drop policy if exists attendance_select_policy on public.attendance_records;
+
+create policy attendance_select_scoped
+on public.attendance_records
+for select to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('attendance.view')
+      or public.auth_has_role('supervisor')
+    )
+  )
+  or exists (
+    select 1 from public.workforce_members wm
+    where wm.id = attendance_records.workforce_member_id
+      and wm.profile_id = auth.uid()
+  )
+);
+
+create policy attendance_insert_scoped
+on public.attendance_records
+for insert to authenticated
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_role('supervisor')
+      or public.auth_has_permission('attendance.create')
+    )
+  )
+);
+
+create policy attendance_update_scoped
+on public.attendance_records
+for update to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_role('supervisor')
+      or public.auth_has_permission('attendance.update')
+    )
+  )
+  or exists (
+    select 1 from public.workforce_members wm
+    where wm.id = attendance_records.workforce_member_id
+      and wm.profile_id = auth.uid()
+  )
+)
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_role('supervisor')
+      or public.auth_has_permission('attendance.update')
+    )
+  )
+  or exists (
+    select 1 from public.workforce_members wm
+    where wm.id = attendance_records.workforce_member_id
+      and wm.profile_id = auth.uid()
+  )
+);
+
+-- Project task permissions must be combined with active project membership.
+alter table public.project_tasks enable row level security;
+
+drop policy if exists project_tasks_assigned_staff_select_policy on public.project_tasks;
+drop policy if exists project_tasks_select_policy on public.project_tasks;
+drop policy if exists project_tasks_insert_policy on public.project_tasks;
+drop policy if exists project_tasks_update_policy on public.project_tasks;
+drop policy if exists project_tasks_delete_policy on public.project_tasks;
+
+create policy project_tasks_select_scoped
+on public.project_tasks
+for select to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('project_tasks.view')
+      or assigned_to = auth.uid()
+      or public.auth_has_role('supervisor')
+      or public.auth_has_role('technical')
+      or public.auth_has_role('artisan')
+      or public.auth_has_role('procurement')
+      or public.auth_has_role('accounts')
+      or public.auth_has_role('social_media_manager')
+    )
+  )
+);
+
+create policy project_tasks_insert_scoped
+on public.project_tasks
+for insert to authenticated
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('project_tasks.create')
+      or public.auth_has_role('supervisor')
+    )
+  )
+);
+
+create policy project_tasks_update_scoped
+on public.project_tasks
+for update to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      assigned_to = auth.uid()
+      or public.auth_has_permission('project_tasks.update')
+      or public.auth_has_role('supervisor')
+      or public.auth_has_role('technical')
+    )
+  )
+)
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      assigned_to = auth.uid()
+      or public.auth_has_permission('project_tasks.update')
+      or public.auth_has_role('supervisor')
+      or public.auth_has_role('technical')
+    )
+  )
+);
+
+create policy project_tasks_delete_scoped
+on public.project_tasks
+for delete to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and public.auth_has_permission('project_tasks.delete')
+  )
+);
+
+-- Workforce assignments are scoped to projects the assigning user is authorized to manage.
+alter table public.project_workforce_assignments enable row level security;
+
+drop policy if exists project_workforce_assignments_insert_policy on public.project_workforce_assignments;
+drop policy if exists project_workforce_insert_policy on public.project_workforce_assignments;
+drop policy if exists project_workforce_assignments_update_policy on public.project_workforce_assignments;
+drop policy if exists project_workforce_update_policy on public.project_workforce_assignments;
+
+create policy project_workforce_assignments_insert_scoped
+on public.project_workforce_assignments
+for insert to authenticated
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('workforce.assign')
+      or public.auth_has_role('supervisor')
+    )
+  )
+);
+
+create policy project_workforce_assignments_update_scoped
+on public.project_workforce_assignments
+for update to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('workforce.assign')
+      or public.auth_has_role('supervisor')
+    )
+  )
+)
+with check (
+  public.auth_is_admin_or_leadership()
+  or (
+    public.auth_is_assigned_to_project(project_id, auth.uid())
+    and (
+      public.auth_has_permission('workforce.assign')
+      or public.auth_has_role('supervisor')
+    )
+  )
+);
+
+-- Remove self/creator insert/update paths that allowed browser-created or modified identities.
+alter table public.workforce_members enable row level security;
+
+drop policy if exists workforce_members_insert_policy on public.workforce_members;
+drop policy if exists workforce_insert_policy on public.workforce_members;
+create policy workforce_members_insert_scoped
+on public.workforce_members
+for insert to authenticated
+with check (
+  public.auth_is_admin_or_leadership()
+  or public.auth_has_permission('workforce.create')
+);
+
+drop policy if exists workforce_members_update_policy on public.workforce_members;
+drop policy if exists workforce_update_policy on public.workforce_members;
+create policy workforce_members_update_scoped
+on public.workforce_members
+for update to authenticated
+using (
+  public.auth_is_admin_or_leadership()
+  or public.auth_has_permission('workforce.update')
+)
+with check (
+  public.auth_is_admin_or_leadership()
+  or public.auth_has_permission('workforce.update')
+);
+
+-- Functions are callable only by authenticated users; no anonymous access.
+revoke all on function public.clock_in_to_project(uuid,double precision,double precision) from public, anon;
+revoke all on function public.clock_in_workforce_member(uuid,uuid,public.attendance_status,double precision,double precision) from public, anon;
+revoke all on function public.clock_out_attendance(uuid) from public, anon;
+grant execute on function public.clock_in_to_project(uuid,double precision,double precision) to authenticated, service_role;
+grant execute on function public.clock_in_workforce_member(uuid,uuid,public.attendance_status,double precision,double precision) to authenticated, service_role;
+grant execute on function public.clock_out_attendance(uuid) to authenticated, service_role;
+
+commit;
