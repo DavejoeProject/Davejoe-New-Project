@@ -25,6 +25,7 @@ import {
   UserCheck,
   Inbox,
   Send,
+  ClipboardList,
 } from 'lucide-react';
 import { NotificationBell } from '../../common/NotificationBell';
 import { AppNotification } from '../../../services/notificationService';
@@ -119,6 +120,12 @@ export const PortalShell: React.FC<PortalShellProps> = ({
       id: 'journey',
       label: 'Client journey',
       icon: Route,
+    });
+
+    dashboardItems.push({
+      id: 'shared_items',
+      label: 'Shared with you',
+      icon: ClipboardList,
     });
 
     if (canAccessPortfolio || projects.length > 1) {
