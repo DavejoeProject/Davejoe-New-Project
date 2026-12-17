@@ -26,5 +26,7 @@ jobs:
         run: npm run lint
       - name: Client project publishing invariants
         run: npx tsx scripts/verify-client-project-publishing.ts
+      - name: Evidence release and QC self-approval invariants
+        run: npx tsx scripts/verify-evidence-release-workflow.ts
       - name: Production build
         run: npm run build
