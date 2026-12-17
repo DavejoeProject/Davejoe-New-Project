@@ -44,6 +44,9 @@ async function run() {
   const migrationSql = readRepoFile(
     'supabase/migrations/20261206000002_v3_r1a_evidence_verification_client_release.sql'
   );
+  const leadershipQcTriggerSql = readRepoFile(
+    'supabase/migrations/20261217181000_allow_leadership_self_qc_trigger.sql'
+  );
   const serviceSrc = readRepoFile('src/services/evidenceWorkflowService.ts');
   const supervisorSrc = readRepoFile('src/components/supervisor/SupervisorDashboard.tsx');
   const technicalSrc = readRepoFile('src/components/technical/TechnicalDashboard.tsx');
@@ -339,11 +342,30 @@ async function run() {
     'Client release visibility and storage path checks strictly bind to authorized project_id'
   );
 
-  const selfVerifyBlocked = canActorVerifyEvidence({
+  const managementSelfVerifyAllowed = canActorVerifyEvidence({
     roleKey: 'management',
     hasVerifyPermission: true,
     actorUserId: MGMT_USER,
     submittedByUserId: MGMT_USER,
+  });
+  const executiveSelfVerifyAllowed = canActorVerifyEvidence({
+    roleKey: 'executive_director',
+    hasVerifyPermission: true,
+    actorUserId: MGMT_USER,
+    submittedByUserId: MGMT_USER,
+  });
+  const adminSelfVerifyAllowed = canActorVerifyEvidence({
+    roleKey: 'admin',
+    hasVerifyPermission: true,
+    actorUserId: MGMT_USER,
+    submittedByUserId: MGMT_USER,
+  });
+  const technicalSelfVerifyBlocked = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: QC_USER,
+    isProjectAssigned: true,
   });
   const selfReleaseBlocked = canActorReleaseEvidence({
     roleKey: 'executive_director',
@@ -354,13 +376,17 @@ async function run() {
   });
   check(
     'Acceptance 11',
-    'Separation of duties blocks uploader from verifying or releasing own submission even with full permissions',
-    !selfVerifyBlocked.allowed &&
+    'Leadership may self-verify internal QC while technical reviewers cannot self-verify and leadership still cannot self-release to clients',
+    managementSelfVerifyAllowed.allowed &&
+      executiveSelfVerifyAllowed.allowed &&
+      adminSelfVerifyAllowed.allowed &&
+      !technicalSelfVerifyBlocked.allowed &&
       !selfReleaseBlocked.allowed &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.reviewer_id THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.released_by THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = v_uid THEN'),
-    'Uploader self-verification and self-release are blocked in pure guards, DB triggers, and SECURITY DEFINER RPCs'
+      leadershipQcTriggerSql.includes('CREATE OR REPLACE FUNCTION public.trg_guard_evidence_verification()') &&
+      leadershipQcTriggerSql.includes('IF v_ev.submitted_by = NEW.reviewer_id') &&
+      leadershipQcTriggerSql.includes('AND NOT public.auth_is_portal_manager(v_uid)') &&
+      migrationSql.includes('IF v_ev.submitted_by = NEW.released_by THEN'),
+    'Admin, Management / CEO and Executive Director can approve their own QC upload; non-leadership uploaders remain blocked, and client release still requires an independent reviewer'
   );
 
   check(
@@ -1008,8 +1034,8 @@ async function run() {
     'Management, Executive Director, and Admin retain org-wide oversight via auth_is_portal_manager / auth_is_leadership'
   );
 
-  // N19 (Req 4.9): Multi-role uploader cannot verify own submission
-  const multiRoleSelfVerifyBlocked = canActorVerifyEvidence({
+  // N19 (Req 4.9): Leadership override applies to multi-role accounts too.
+  const multiRoleSelfVerifyAllowed = canActorVerifyEvidence({
     roleKey: 'management',
     hasVerifyPermission: true,
     actorUserId: MULTI_ROLE_UPLOADER,
@@ -1017,13 +1043,21 @@ async function run() {
     targetProjectId: PROJ_A,
     assignedProjectIds: assignedProjectsFor(MULTI_ROLE_UPLOADER),
   });
+  const technicalOnlySelfVerifyBlocked = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: QC_USER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
   check(
     'Negative N19',
-    'Uploader cannot verify their own submission even when holding multiple roles (e.g. Management + Technical)',
-    !multiRoleSelfVerifyBlocked.allowed &&
-      qcRpcFn.includes('IF v_ev.submitted_by = v_uid THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.reviewer_id THEN'),
-    'Uploader-vs-verifier separation of duties remains enforced across multi-role and global oversight accounts'
+    'Management + Technical multi-role uploader inherits leadership self-QC authority while Technical-only uploader remains blocked',
+    multiRoleSelfVerifyAllowed.allowed &&
+      !technicalOnlySelfVerifyBlocked.allowed &&
+      leadershipQcTriggerSql.includes('AND NOT public.auth_is_portal_manager(v_uid)'),
+    'The active leadership role grants QC self-approval; Technical-only reviewers still cannot verify their own uploads'
   );
 
   // Acceptance 15: Evidence Register Upgrade (stage, work_date, multi-item verified selection, client-link guard, Client Portal journal)
