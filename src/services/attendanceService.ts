@@ -1,7 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { ensureValidSession } from '../lib/authSession';
-import { formatNigerianDate } from './materialsService';
-import { AuthService } from './authService';
 
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'half_day' | 'excused';
 
@@ -722,14 +720,9 @@ export class AttendanceService {
   }
 
   /**
-   * Resolves or dynamically ensures a workforce_members identity
-   */
-
-    /**
-   * Resolves or dynamically ensures a workforce_members identity for any corporate or field user.
-   * Covers all 9 enterprise and operational roles:
-   * Management/CEO, Executive Director, Admin, Site Supervisor, Technical QC,
-   * Procurement & Logistics, Accounts & Finance, Artisan, Social Media Manager.
+   * Resolves or dynamically ensures a workforce_members identity through the
+   * authenticated database function. The browser never links identities by phone
+   * or inserts workforce rows directly.
    */
   static async resolveOrCreateStaffIdentity(
     userId: string,
