@@ -980,6 +980,8 @@ export const ContextualQuestionHint: React.FC<ContextualQuestionHintProps> = ({
   );
 };
 
+const OPEN_CONTEXTUAL_HINT_EVENT = 'davejoe:open-contextual-hint';
+
 export const ContextualHintDock: React.FC = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
