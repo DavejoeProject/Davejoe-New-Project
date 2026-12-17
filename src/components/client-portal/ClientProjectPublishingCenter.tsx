@@ -83,8 +83,10 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
 
   useEffect(() => {
     if (!selectedSource) return;
-    setTitle(selectedSource.title);
-    setSummary(selectedSource.summary || '');
+    // Never copy an internal source title/summary into a client-visible draft automatically.
+    // Staff must author the title and summary explicitly for the intended audience.
+    setTitle('');
+    setSummary('');
     setSection(selectedSource.portal_section);
     setWorkPackageId(selectedSource.source_type === 'work_package' ? selectedSource.source_record_id : '');
   },[selectedSource]);
