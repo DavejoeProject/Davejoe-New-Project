@@ -29,6 +29,8 @@ const qcQueue = read('src/components/evidence/QcVerificationQueueModule.tsx');
 const helpTip = read('src/components/help/HelpTip.tsx');
 const adminQcGrant = read('supabase/migrations/20261217172534_grant_admin_evidence_qc_verify.sql');
 const adminQcScope = read('supabase/migrations/20261217172704_allow_admin_qc_verification.sql');
+const evidenceWorkflow = read('src/services/evidenceWorkflowService.ts');
+const leadershipSelfQc = read('supabase/migrations/20261217174938_allow_leadership_self_qc_approval.sql');
 const migration = read('supabase/migrations/20261217170000_staff_access_attendance_reliability.sql');
 
 const EXACT_UNASSIGNED_COPY =
@@ -168,6 +170,16 @@ const checks: Array<[string, boolean]> = [
       evidence.includes("hasPermission('evidence.upload')") &&
       evidence.includes('accept="image/*') &&
       qcQueue.includes('hasVerifyPermission'),
+  ],
+  [
+    'Leadership roles can self-approve evidence QC in UI and database; other reviewers remain blocked',
+    evidenceWorkflow.includes(
+      "!GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) &&\n    submittedByUserId &&\n    actorUserId === submittedByUserId"
+    ) &&
+      leadershipSelfQc.includes("v_ev.submitted_by = v_uid") &&
+      leadershipSelfQc.includes("AND NOT public.auth_is_portal_manager(v_uid)") &&
+      leadershipSelfQc.includes("public.auth_can_verify_evidence(v_uid)") &&
+      leadershipSelfQc.includes("public.auth_is_portal_manager(v_uid)"),
   ],
   [
     'Migration stores clock-in/out events, prevents dollar-quote syntax errors, and enforces single daily attendance & active project uniqueness',
