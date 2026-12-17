@@ -39,6 +39,7 @@ import { useAuth } from './hooks/useAuth';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAUpdateToast } from './components/pwa/PWAUpdateToast';
 import { PWAOfflineIndicator } from './components/pwa/PWAOfflineIndicator';
+import { ContextualHintDock } from './components/help/ContextualHintDock';
 import { UserX, LogOut } from 'lucide-react';
 
 const RootRedirect: React.FC = () => {
@@ -1541,6 +1542,9 @@ export default function App() {
 
         {/* Global Live Chat Widget for active authenticated users */}
         <FloatingChatWidget />
+
+        {/* Context-sensitive help for the current page and role. */}
+        <ContextualHintDock />
 
         {/* Progressive Web App Support: Install Prompt, Service Worker Update Toast, Offline Status */}
         <PWAInstallPrompt />
