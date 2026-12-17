@@ -29,6 +29,7 @@ import {
   ProjectEvidenceRecord,
   RELEASE_STATUS_META,
   StoredMediaAsset,
+  canActorManageClientRelease,
   canActorReleaseEvidence,
   hasLinkedClient,
   inferConstructionStage,
@@ -57,6 +58,7 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
   const [selectedProjectFilter, setSelectedProjectFilter] = useState(fixedProjectId || '');
 
   const [verifiedItems, setVerifiedItems] = useState<ProjectEvidenceRecord[]>([]);
+  const [evidenceRecords, setEvidenceRecords] = useState<ProjectEvidenceRecord[]>([]);
   const [verifications, setVerifications] = useState<EvidenceVerificationRecord[]>([]);
   const [releases, setReleases] = useState<EvidenceClientReleaseRecord[]>([]);
   const [contacts, setContacts] = useState<ProjectAudienceContact[]>([]);
@@ -112,6 +114,7 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
           EvidenceWorkflowService.fetchClientReleasesInternal(pid),
         ]);
         setProjects(projList);
+        setEvidenceRecords(evList);
         // Strictly QC-verified items ONLY in the Release Queue
         const onlyQcVerified = evList.filter((e) => e.workflow_status === 'qc_verified');
         setVerifiedItems(onlyQcVerified);
@@ -575,8 +578,42 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                         1. Select Approved Media to Copy to Client Release Vault ({selectedInternalPaths.length} selected)
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        Unchecked files stay strictly in the internal vault and are never copied or exposed to clients.
+                        Choose individual photos/files or select the complete set. Unchecked files stay strictly in the internal vault and are never copied or exposed to clients.
                       </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-600">
+                          {selectedEvidence.media_items.filter((m) =>
+                            selectedInternalPaths.includes(m.storage_path)
+                          ).length} of {selectedEvidence.media_items.length} media items selected
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedInternalPaths(
+                                selectedEvidence.media_items.map((m) => m.storage_path)
+                              )
+                            }
+                            disabled={
+                              selectedEvidence.media_items.length === 0 ||
+                              selectedEvidence.media_items.every((m) =>
+                                selectedInternalPaths.includes(m.storage_path)
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            Select all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInternalPaths([])}
+                            disabled={selectedInternalPaths.length === 0}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            Clear selection
+                          </button>
+                        </div>
+                      </div>
                       <EvidenceMediaViewer
                         items={selectedEvidence.media_items}
                         selectable
@@ -761,10 +798,22 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
           ) : (
             releases.map((rel) => {
               const meta = RELEASE_STATUS_META[rel.release_status];
+              const sourceEvidence = evidenceRecords.find((e) => e.id === rel.evidence_id);
+              const manageGuard = canActorManageClientRelease({
+                actorUserId: user?.id,
+                submittedByUserId: sourceEvidence?.submitted_by,
+                hasReleasePermission: hasPermission('evidence.release'),
+              });
+              const isOwnEvidenceRelease = Boolean(
+                sourceEvidence?.submitted_by &&
+                user?.id &&
+                sourceEvidence.submitted_by === user.id
+              );
               const canManage =
                 rel.is_active_release &&
                 (rel.release_status === 'released' || rel.release_status === 'corrected') &&
-                hasPermission('evidence.release');
+                Boolean(sourceEvidence) &&
+                manageGuard.allowed;
 
               return (
                 <div
@@ -829,6 +878,17 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                         </button>
                       </div>
                     )}
+                    {!canManage &&
+                      rel.is_active_release &&
+                      (rel.release_status === 'released' || rel.release_status === 'corrected') && (
+                        <p className="mt-2 max-w-sm rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                          {isOwnEvidenceRelease
+                            ? 'You uploaded the source evidence. A different authorised release officer must publish corrections or withdraw this client release.'
+                            : sourceEvidence
+                              ? manageGuard.reason
+                              : 'The original uploader record could not be confirmed. Release changes are disabled until it can be verified.'}
+                        </p>
+                      )}
                   </div>
 
                   {rel.client_media_items.length > 0 && (
@@ -1012,9 +1072,38 @@ export const ClientReleaseQueueModule: React.FC<ClientReleaseQueueModuleProps> =
                     />
                   </div>
                   <div>
-                    <p className="font-semibold text-slate-700 mb-1">
-                      Retained Media ({corrKeptPaths.length} kept)
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <p className="font-semibold text-slate-700">
+                        Retained Media ({corrKeptPaths.length} kept)
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrKeptPaths(
+                              manageReleaseTarget.client_media_items.map((m) => m.storage_path)
+                            )
+                          }
+                          disabled={
+                            manageReleaseTarget.client_media_items.length === 0 ||
+                            manageReleaseTarget.client_media_items.every((m) =>
+                              corrKeptPaths.includes(m.storage_path)
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Select all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCorrKeptPaths([])}
+                          disabled={corrKeptPaths.length === 0}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Clear selection
+                        </button>
+                      </div>
+                    </div>
                     <EvidenceMediaViewer
                       items={manageReleaseTarget.client_media_items}
                       selectable

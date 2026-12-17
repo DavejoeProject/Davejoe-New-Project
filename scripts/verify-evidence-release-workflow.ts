@@ -6,6 +6,7 @@ import {
   EvidenceWorkflowService,
   INTERNAL_EVIDENCE_BUCKET,
   RELEASED_EVIDENCE_BUCKET,
+  canActorManageClientRelease,
   canActorReleaseEvidence,
   canActorReviewClientSubmission,
   canActorVerifyEvidence,
@@ -48,6 +49,7 @@ async function run() {
     'supabase/migrations/20261217181000_allow_leadership_self_qc_trigger.sql'
   );
   const serviceSrc = readRepoFile('src/services/evidenceWorkflowService.ts');
+  const clientReleaseUiSrc = readRepoFile('src/components/evidence/ClientReleaseQueueModule.tsx');
   const supervisorSrc = readRepoFile('src/components/supervisor/SupervisorDashboard.tsx');
   const technicalSrc = readRepoFile('src/components/technical/TechnicalDashboard.tsx');
   const ceoSrc = readRepoFile('src/components/dashboard/CeoDashboard.tsx');
@@ -387,6 +389,29 @@ async function run() {
       leadershipQcTriggerSql.includes('AND NOT public.auth_is_portal_manager(v_uid)') &&
       migrationSql.includes('IF v_ev.submitted_by = NEW.released_by THEN'),
     'Admin, Management / CEO and Executive Director can approve their own QC upload; non-leadership uploaders remain blocked, and client release still requires an independent reviewer'
+  );
+
+  const ownReleaseManagementBlocked = canActorManageClientRelease({
+    actorUserId: MGMT_USER,
+    submittedByUserId: MGMT_USER,
+    hasReleasePermission: true,
+  });
+  const independentReleaseManagementAllowed = canActorManageClientRelease({
+    actorUserId: MGMT_USER,
+    submittedByUserId: QC_USER,
+    hasReleasePermission: true,
+  });
+  check(
+    'Acceptance 14',
+    'Client release correction/withdrawal keeps independent uploader review and supports selecting individual or all media',
+    !ownReleaseManagementBlocked.allowed &&
+      independentReleaseManagementAllowed.allowed &&
+      clientReleaseUiSrc.includes('sourceEvidence?.submitted_by') &&
+      clientReleaseUiSrc.includes('Select all') &&
+      clientReleaseUiSrc.includes('Clear selection') &&
+      clientReleaseUiSrc.includes('onToggleSelect={toggleMediaPath}') &&
+      serviceSrc.includes('canActorManageClientRelease'),
+    'The original uploader cannot correct/withdraw their own release; another authorised officer can, and the queue offers per-file selection plus select-all/clear controls for initial and corrected releases'
   );
 
   check(

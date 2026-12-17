@@ -585,6 +585,33 @@ export function canActorReleaseEvidence(params: {
   return { allowed: true };
 }
 
+export function canActorManageClientRelease(params: {
+  actorUserId?: string | null;
+  submittedByUserId?: string | null;
+  hasReleasePermission: boolean;
+}): { allowed: boolean; reason?: string } {
+  const { actorUserId, submittedByUserId, hasReleasePermission } = params;
+
+  if (!actorUserId) {
+    return { allowed: false, reason: 'Authentication required.' };
+  }
+  if (!hasReleasePermission) {
+    return {
+      allowed: false,
+      reason: 'Only authorised client release personnel may modify client releases.',
+    };
+  }
+  if (submittedByUserId && actorUserId === submittedByUserId) {
+    return {
+      allowed: false,
+      reason:
+        'Separation of duties: A different authorised release officer must correct or withdraw evidence you uploaded.',
+    };
+  }
+
+  return { allowed: true };
+}
+
 export function canActorReviewClientSubmission(params: {
   roleKey?: string | null;
   hasReviewPermission?: boolean;
