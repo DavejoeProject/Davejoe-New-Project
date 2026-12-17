@@ -41,6 +41,8 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [workforceType, setWorkforceType] = useState<'' | 'permanent' | 'temporary'>('');
+  const [roleOnProject, setRoleOnProject] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -90,6 +92,8 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
     setStartDate(new Date().toISOString().split('T')[0]);
     setEndDate('');
     setNotes('');
+    setWorkforceType('');
+    setRoleOnProject('');
 
     loadData();
   }, [isOpen, projectId]);
@@ -122,6 +126,11 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
     }
 
     const selectedStaff = workers.find((w) => w.id === selectedWorkerId);
+    const isUnlinkedStaffProfile = selectedWorkerId.startsWith('profile:');
+    if (isUnlinkedStaffProfile && !workforceType) {
+      setFormError('Choose Permanent or Temporary for this staff member before assigning the project.');
+      return false;
+    }
 
     setIsSubmitting(true);
     const res = await ProjectControlService.assignWorkforce({
@@ -134,6 +143,7 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
       phone: selectedStaff?.phone,
       trade: selectedStaff?.rawTrade || selectedStaff?.trade,
       primaryRoleSlug: selectedStaff?.primaryRoleSlug,
+      workforceType: workforceType || undefined,
     });
     setIsSubmitting(false);
 
@@ -156,6 +166,8 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
 
       setSuccessToast(`Successfully assigned ${workerName} to ${projectName}.`);
       setNotes('');
+      setWorkforceType('');
+      setRoleOnProject('');
 
       // Auto select next unassigned worker
       const nextUnassigned = workers.find((w) => !updatedSet.has(w.id));
@@ -244,7 +256,11 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
               <select
                 required
                 value={selectedWorkerId}
-                onChange={(e) => setSelectedWorkerId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedWorkerId(e.target.value);
+                  setWorkforceType('');
+                  setRoleOnProject('');
+                }}
                 className="w-full h-10 px-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#18b892]"
               >
                 {filteredWorkers.map((w) => {
@@ -259,6 +275,23 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
             )}
           </div>
 
+          {selectedWorkerId.startsWith('profile:') && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+              <div>
+                <p className="text-xs font-bold text-amber-900">Create Workforce Directory identity</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-amber-900/80">
+                  This active staff login does not yet have a Workforce Directory record. Choose the correct engagement type; the system will securely link the account and then assign it to this project.
+                </p>
+              </div>
+              <label className="block text-xs font-semibold text-slate-700">Workforce type <span className="text-rose-600">*</span>
+                <select value={workforceType} onChange={(e) => setWorkforceType(e.target.value as 'permanent' | 'temporary' | '')} className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs">
+                  <option value="">Choose workforce type</option>
+                  <option value="permanent">Permanent staff</option>
+                  <option value="temporary">Temporary / contract workforce</option>
+                </select>
+              </label>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -305,7 +338,7 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId)}
+              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId) || (selectedWorkerId.startsWith('profile:') && !workforceType)}
               onClick={() => performAssignment(true)}
               className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-[#18b892] border border-emerald-200 text-xs font-bold rounded-xl shadow-2xs transition-colors disabled:opacity-60 cursor-pointer text-center"
             >
