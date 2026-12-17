@@ -1002,6 +1002,138 @@ using (
   )
 );
 
+-- Work packages must be visible to assigned Davejoe staff only, or explicitly released client contacts.
+alter table public.project_work_packages enable row level security;
+drop policy if exists work_packages_select on public.project_work_packages;
+drop policy if exists work_packages_select_policy on public.project_work_packages;
+drop policy if exists work_packages_manage_policy on public.project_work_packages;
+drop policy if exists work_packages_write on public.project_work_packages;
+drop policy if exists work_packages_select_scoped on public.project_work_packages;
+drop policy if exists work_packages_manage_scoped on public.project_work_packages;
+
+create policy work_packages_select_scoped
+on public.project_work_packages
+for select to authenticated
+using (
+  (
+    exists (
+      select 1 from public.projects p
+      where p.id = project_work_packages.project_id
+        and public.auth_has_company_id_access(p.company_id, auth.uid())
+    )
+    and public.auth_is_assigned_to_project(project_id, auth.uid())
+  )
+  or (
+    client_visible = true
+    and public.auth_client_has_project_access(project_id, null::text, auth.uid())
+  )
+);
+
+create policy work_packages_manage_scoped
+on public.project_work_packages
+for all to authenticated
+using (
+  exists (
+    select 1 from public.projects p
+    where p.id = project_work_packages.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_portal_manager(auth.uid())
+    or (
+      public.auth_is_active(auth.uid())
+      and public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('work_packages.manage')
+        or public.auth_has_permission('Manage Work Packages')
+        or public.auth_has_permission('work_packages.inspect')
+        or public.auth_has_permission('Inspect Work Packages')
+        or public.auth_has_permission('work_packages.approve')
+        or public.auth_has_permission('Approve Work Packages')
+      )
+    )
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects p
+    where p.id = project_work_packages.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_portal_manager(auth.uid())
+    or (
+      public.auth_is_active(auth.uid())
+      and public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (
+        public.auth_has_permission('work_packages.manage')
+        or public.auth_has_permission('Manage Work Packages')
+        or public.auth_has_permission('work_packages.inspect')
+        or public.auth_has_permission('Inspect Work Packages')
+        or public.auth_has_permission('work_packages.approve')
+        or public.auth_has_permission('Approve Work Packages')
+      )
+    )
+  )
+);
+
+-- Progress updates: project assignment is required for staff; clients still need a released update.
+alter table public.project_progress_updates enable row level security;
+drop policy if exists progress_updates_select on public.project_progress_updates;
+drop policy if exists progress_updates_internal_write on public.project_progress_updates;
+drop policy if exists progress_updates_select_scoped on public.project_progress_updates;
+drop policy if exists progress_updates_internal_write_scoped on public.project_progress_updates;
+
+create policy progress_updates_select_scoped
+on public.project_progress_updates
+for select to authenticated
+using (
+  (
+    exists (
+      select 1 from public.projects p
+      where p.id = project_progress_updates.project_id
+        and public.auth_has_company_id_access(p.company_id, auth.uid())
+    )
+    and public.auth_is_assigned_to_project(project_id, auth.uid())
+  )
+  or (
+    client_visible = true
+    and public.auth_client_has_project_access(project_id, null::text, auth.uid())
+  )
+);
+
+create policy progress_updates_internal_write_scoped
+on public.project_progress_updates
+for all to authenticated
+using (
+  exists (
+    select 1 from public.projects p
+    where p.id = project_progress_updates.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_portal_manager(auth.uid())
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (public.auth_has_role('supervisor') or public.auth_has_role('technical'))
+    )
+  )
+)
+with check (
+  exists (
+    select 1 from public.projects p
+    where p.id = project_progress_updates.project_id
+      and public.auth_has_company_id_access(p.company_id, auth.uid())
+  )
+  and (
+    public.auth_is_portal_manager(auth.uid())
+    or (
+      public.auth_is_assigned_to_project(project_id, auth.uid())
+      and (public.auth_has_role('supervisor') or public.auth_has_role('technical'))
+    )
+  )
+);
+
 -- Workforce assignments are visible and manageable only within the user's company boundary.
 alter table public.project_workforce_assignments enable row level security;
 
