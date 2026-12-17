@@ -16,6 +16,7 @@ export type ClientPortalSectionId =
   | 'commercial'
   | 'overview'
   | 'journey'
+  | 'shared_items'
   | 'portfolio'
   | 'work_packages'
   | 'brief'
@@ -221,7 +222,7 @@ export function resolveClientDashboardProfile(
     primaryFocusLabel = 'Technical & Site Coordination';
   }
 
-  const visibleSections: ClientPortalSectionId[] = ['overview', 'journey'];
+  const visibleSections: ClientPortalSectionId[] = ['overview', 'journey', 'shared_items'];
   if (portfolioProjectCount > 1 || hasCorporatePortfolioAccess) {
     visibleSections.push('portfolio');
   }
