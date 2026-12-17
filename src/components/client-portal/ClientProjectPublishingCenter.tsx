@@ -13,6 +13,12 @@ interface Props {
   onSuccess?: (message: string) => void; onError?: (message: string) => void;
 }
 
+const formatDate = (value?: string | null): string => {
+  if (!value) return 'Date pending';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Date unavailable' : date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+};
+
 const destinations: Array<{value: ClientPublicationSection; label: string}> = [
   {value:'overview',label:'Project overview'}, {value:'work_packages',label:'Work packages'},
   {value:'brief',label:'Brief & selections'}, {value:'schedule',label:'Schedule & updates'},
