@@ -27,6 +27,7 @@ export type StandardRoleKey =
   | 'accounts'
   | 'artisan'
   | 'social_media_manager'
+  | 'crm_sales'
   | 'client_partner'
   | 'rehab_inventory_cs'
   | 'rehab_machine_operator';
@@ -111,6 +112,12 @@ export const ROLE_CONFIGS: Record<StandardRoleKey, RoleConfig> = {
       'social media',
     ],
   },
+  crm_sales: {
+    key: 'crm_sales',
+    label: 'CRM Sales & Business Development',
+    route: '/crm',
+    aliases: ['crm_sales', 'crm sales', 'sales', 'business development', 'sales representative'],
+  },
   client_partner: {
     key: 'client_partner',
     label: 'Client / Project Partner',
@@ -170,6 +177,7 @@ export function normalizeRoleKey(roleInput: string | null | undefined): Standard
   if (normalizedSlug === 'procurement') return 'procurement';
   if (normalizedSlug === 'accounts') return 'accounts';
   if (normalizedSlug === 'social_media_manager') return 'social_media_manager';
+  if (normalizedSlug === 'crm_sales') return 'crm_sales';
   if (normalizedSlug === 'client_partner') return 'client_partner';
   if (normalizedSlug === 'rehab_inventory_cs') return 'rehab_inventory_cs';
   if (normalizedSlug === 'rehab_machine_operator') return 'rehab_machine_operator';
