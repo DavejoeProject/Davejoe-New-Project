@@ -302,6 +302,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(newSession.user);
         await loadUserData(newSession.user);
       } else if (event === 'SIGNED_OUT') {
+        authLoadSequence.current += 1;
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -388,6 +389,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
+    authLoadSequence.current += 1;
     setIsLoading(true);
     try {
       await AuthService.signOut();
