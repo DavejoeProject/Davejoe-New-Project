@@ -38,6 +38,13 @@ const EXACT_UNASSIGNED_COPY =
 
 const checks: Array<[string, boolean]> = [
   [
+    'Management / CEO and Executive Director do not load or render personal attendance and clock-in/out controls',
+    widget.includes("const PERSONAL_ATTENDANCE_EXEMPT_ROLES = new Set(['management', 'executive_director'])") &&
+      widget.includes("PERSONAL_ATTENDANCE_EXEMPT_ROLES.has(currentRoleKey || '')") &&
+      widget.includes('if (!user || isLeadershipAttendanceExempt)') &&
+      widget.includes('if (isLeadershipAttendanceExempt) return null;'),
+  ],
+  [
     'Clock-in and clock-out are server RPCs, not browser timestamp writes',
     attendance.includes("'clock_in_to_project'") &&
       attendance.includes("'clock_in_workforce_member'") &&
