@@ -25,6 +25,8 @@ import {
 import { formatNigerianDate } from '../../services/materialsService';
 import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
+const PERSONAL_ATTENDANCE_EXEMPT_ROLES = new Set(['management', 'executive_director']);
+
 interface DailyAttendanceWidgetProps {
   className?: string;
   onAttendanceChanged?: () => void;
@@ -35,6 +37,7 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
   onAttendanceChanged,
 }) => {
   const { user, profile, hasRole, currentRoleKey } = useAuth();
+  const isLeadershipAttendanceExempt = PERSONAL_ATTENDANCE_EXEMPT_ROLES.has(currentRoleKey || '');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +74,7 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
 
   const fetchStatus = useCallback(async () => {
-    if (!user) {
+    if (!user || isLeadershipAttendanceExempt) {
       setLoading(false);
       return;
     }
@@ -108,7 +111,7 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, isLeadershipAttendanceExempt]);
 
   useEffect(() => {
     fetchStatus();
@@ -217,6 +220,9 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
 
   const hours = Math.floor(elapsedMinutes / 60);
   const mins = elapsedMinutes % 60;
+
+  // Management / CEO and Executive Director oversee workforce operations; they do not clock in as project staff.
+  if (isLeadershipAttendanceExempt) return null;
 
   return (
     <div
