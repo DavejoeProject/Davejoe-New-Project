@@ -495,13 +495,19 @@ export class ProjectControlService {
     }
 
     try {
-      const dirRes = await WorkforceService.getCompletePersonnelDirectory({
-        excludeLeadershipRoles: true,
-      });
+      const dirRes = await WorkforceService.getCompletePersonnelDirectory();
 
       if (!dirRes.error && dirRes.data.length > 0) {
         const formatted = dirRes.data
-          .filter((p) => p.status !== 'suspended' && p.status !== 'inactive' && (p.workforceId || p.profileId))
+          .filter((p) => {
+            const internalRoles = new Set([
+              'management','executive_director','admin','supervisor','technical',
+              'procurement','accounts','artisan','social_media_manager','crm_sales',
+            ]);
+            const hasWorkforce = Boolean(p.workforceId);
+            const hasRecognizedRole = internalRoles.has(String(p.primaryRoleSlug || '').toLowerCase());
+            return p.status === 'active' && (hasWorkforce || (p.profileId && hasRecognizedRole));
+          })
           .map((p) => {
             const roleLabels =
               p.assignedRoles.length > 0
@@ -580,6 +586,7 @@ export class ProjectControlService {
     phone?: string | null;
     trade?: string | null;
     primaryRoleSlug?: string;
+    workforceType?: 'permanent' | 'temporary';
   }): Promise<{ error: string | null }> {
     if (!isSupabaseConfigured) {
       return { error: 'Database is not configured.' };
@@ -592,6 +599,8 @@ export class ProjectControlService {
         const profileId = resolvedWorkforceId.replace('profile:', '');
         const ensured = await WorkforceService.ensureWorkforceMemberForStaff({
           profileId,
+          projectId: payload.projectId,
+          workforceType: payload.workforceType,
           fullName: payload.displayName || 'Staff Member',
           phone: payload.phone,
           trade: payload.trade,
