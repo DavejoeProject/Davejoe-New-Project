@@ -23,6 +23,12 @@ const assignWorkforceModal = read('src/components/dashboard/AssignWorkforceModal
 const assignWorkerModal = read('src/components/dashboard/AssignWorkerModal.tsx');
 const addWorkforceModal = read('src/components/dashboard/AddWorkforceModal.tsx');
 const hint = read('src/components/help/ContextualHintDock.tsx');
+const crm = read('src/components/crm/CrmWorkspace.tsx');
+const evidence = read('src/components/evidence/EvidenceRegisterModule.tsx');
+const qcQueue = read('src/components/evidence/QcVerificationQueueModule.tsx');
+const helpTip = read('src/components/help/HelpTip.tsx');
+const adminQcGrant = read('supabase/migrations/20261217172534_grant_admin_evidence_qc_verify.sql');
+const adminQcScope = read('supabase/migrations/20261217172704_allow_admin_qc_verification.sql');
 const migration = read('supabase/migrations/20261217170000_staff_access_attendance_reliability.sql');
 
 const EXACT_UNASSIGNED_COPY =
@@ -115,23 +121,16 @@ const checks: Array<[string, boolean]> = [
       workforceMod.includes('Staff Readiness &amp; Data Integrity Report'),
   ],
   [
-    'Contextual help is globally mounted with ? HelpCircle triggers across every dashboard header & key section, covers 17+ modules, renders all 9 structured sections, and filters by role/permissions',
-    app.includes('<ContextualHintDock />') &&
+    'Individual contextual question marks open local help popovers and the global page guide is not mounted',
+    !app.includes('<ContextualHintDock />') &&
+      !app.includes('<MyMarketingLauncher />') &&
       hint.includes('export const ContextualQuestionHint') &&
-      hint.includes('HelpCircle') &&
-      hint.includes('davejoe:open-contextual-hint') &&
-      hint.includes('Page guide') &&
-      hint.includes('What it is for') &&
-      hint.includes('Who should use it') &&
-      hint.includes('What you can do here') &&
-      hint.includes('What to do here') &&
-      hint.includes('Required info') &&
-      hint.includes('Permissions') &&
-      hint.includes('What happens after submission') &&
-      hint.includes('Troubleshooting') &&
-      hint.includes('Where to go next') &&
-      hint.includes('hasAnyPermission') &&
-      hint.includes('currentRoleKey') &&
+      hint.includes('setIsOpen((open) => !open)') &&
+      hint.includes('hint.whatItIsFor') &&
+      hint.includes('hint.permissionsNeeded') &&
+      helpTip.includes('CircleHelp') &&
+      evidence.includes('<HelpTip') &&
+      qcQueue.includes('<HelpTip') &&
       [
         'src/components/dashboard/Header.tsx',
         'src/components/admin/AdminDashboard.tsx',
@@ -150,25 +149,25 @@ const checks: Array<[string, boolean]> = [
         'src/components/attendance/DailyAttendanceWidget.tsx',
         'src/components/dashboard/WorkforceModule.tsx',
         'src/components/projects/AssignedProjectsSection.tsx',
-      ].every((p) => read(p).includes('<ContextualQuestionHint')) &&
-      [
-        '/attendance',
-        '/supervisor',
-        '/artisan',
-        '/technical',
-        '/procurement',
-        '/accounts',
-        '/social-media',
-        '/crm',
-        '/my-marketing',
-        '/crm/operations',
-        '/admin',
-        '/management',
-        '/executive',
-        '/client-portal',
-        '/rehab/inventory-service',
-        '/rehab/operator',
-      ].every((route) => hint.includes(route)),
+      ].every((p) => read(p).includes('<ContextualQuestionHint')),
+  ],
+  [
+    'My Marketing is a CRM menu item with a permission-gated route, not a floating widget',
+    !app.includes('<MyMarketingLauncher />') &&
+      crm.includes("{ id: 'my-marketing', label: 'My Marketing', icon: Megaphone }") &&
+      crm.includes("navigate('/my-marketing')") &&
+      crm.includes("item.id === 'my-marketing'") &&
+      crm.includes("permissions.includes('crm.capture')"),
+  ],
+  [
+    'Admin, Management and Executive Director have evidence upload/QC permission while uploader self-verification remains blocked',
+    adminQcGrant.includes("p.code = 'evidence.qc_verify'") &&
+      adminQcGrant.includes("lower(r.slug) = 'admin'") &&
+      adminQcScope.includes('auth_is_portal_manager(v_uid)') &&
+      adminQcScope.includes('v_ev.submitted_by = v_uid') &&
+      evidence.includes("hasPermission('evidence.upload')") &&
+      evidence.includes('accept="image/*') &&
+      qcQueue.includes('hasVerifyPermission'),
   ],
   [
     'Migration stores clock-in/out events, prevents dollar-quote syntax errors, and enforces single daily attendance & active project uniqueness',
