@@ -756,6 +756,8 @@ export class WorkforceService {
   static async ensureWorkforceMemberForStaff(person: {
     profileId?: string | null;
     workforceId?: string | null;
+    projectId?: string | null;
+    workforceType?: 'permanent' | 'temporary';
     fullName: string;
     phone?: string | null;
     trade?: string | null;
@@ -774,64 +776,49 @@ export class WorkforceService {
         return { data: null, error: 'Cannot resolve workforce record without a profile or workforce ID.' };
       }
 
-      // 1. Check if a workforce_members record already exists for this profile
-      const { data: existingByProfile } = await supabase
+      const { data: existingByProfile, error: lookupError } = await supabase
         .from('workforce_members')
         .select('id')
         .eq('profile_id', person.profileId)
         .limit(1)
         .maybeSingle();
 
+      if (lookupError) {
+        return { data: null, error: lookupError.message };
+      }
       if (existingByProfile?.id) {
         return await this.getWorkforceMemberById(existingByProfile.id);
       }
 
-      // 2. Try server-side SECURITY DEFINER RPC ensure_user_workforce_member
-      const { data: rpcWfId, error: rpcErr } = await supabase.rpc('ensure_user_workforce_member', {
-        p_user_id: person.profileId,
+      if (!person.projectId) {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user?.id !== person.profileId) {
+          return { data: null, error: 'A project-authorized manager must provision another staff member through a project assignment.' };
+        }
+        const { data: ownId, error: ownError } = await supabase.rpc('ensure_user_workforce_member', {
+          p_user_id: person.profileId,
+        });
+        if (ownError || typeof ownId !== 'string' || !ownId) {
+          return { data: null, error: ownError?.message || 'Unable to provision your staff identity.' };
+        }
+        return await this.getWorkforceMemberById(ownId);
+      }
+
+      if (!person.workforceType) {
+        return { data: null, error: 'Choose whether this staff member is permanent or temporary before linking the Workforce Directory record.' };
+      }
+
+      const { data: workforceId, error: provisionError } = await supabase.rpc('ensure_project_staff_workforce_member', {
+        p_project_id: person.projectId,
+        p_staff_user_id: person.profileId,
+        p_workforce_type: person.workforceType,
       });
 
-      if (!rpcErr && typeof rpcWfId === 'string' && rpcWfId) {
-        return await this.getWorkforceMemberById(rpcWfId);
+      if (provisionError || typeof workforceId !== 'string' || !workforceId) {
+        return { data: null, error: provisionError?.message || 'Unable to provision this staff account for the selected project.' };
       }
 
-      // 3. Direct insert fallback if RPC is unavailable or user status requires direct linking
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      const normSlug = normalizeRoleKey(person.primaryRoleSlug) || person.primaryRoleSlug || 'staff';
-      const prefixMap: Record<string, string> = {
-        supervisor: 'SUP',
-        technical: 'QC',
-        procurement: 'LOG',
-        accounts: 'ACC',
-        artisan: 'ART',
-        social_media_manager: 'SMM',
-        admin: 'ADM',
-      };
-      const prefix = prefixMap[normSlug] || 'STF';
-      const randSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-
-      const { data: inserted, error: insertError } = await supabase
-        .from('workforce_members')
-        .insert({
-          workforce_code: `${prefix}-${randSuffix}`,
-          trade: person.trade?.trim() || 'Enterprise Staff',
-          status: 'active',
-          phone: person.phone?.trim() || null,
-          profile_id: person.profileId,
-          created_by: user?.id || null,
-          notes: `Linked from Staff Directory (${person.fullName})`,
-        })
-        .select('id')
-        .single();
-
-      if (insertError) {
-        return { data: null, error: insertError.message };
-      }
-
-      return await this.getWorkforceMemberById(inserted.id);
+      return await this.getWorkforceMemberById(workforceId);
     } catch (err: any) {
       return {
         data: null,
