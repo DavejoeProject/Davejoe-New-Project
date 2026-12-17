@@ -150,6 +150,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'social_media_manager') ||
         roles.some((r) => normalizeRoleKey(r) === 'social_media_manager');
 
+      const isCrmSales =
+        assignedSlugs.some((s) => s.toLowerCase().trim() === 'crm_sales') ||
+        roles.some((r) => normalizeRoleKey(r) === 'crm_sales');
+
       const isClientPartner =
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'client_partner') ||
         roles.some((r) => normalizeRoleKey(r) === 'client_partner');
@@ -183,7 +187,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isProcurement ||
           isAccounts ||
           isArtisan ||
-          isSocialMedia;
+          isSocialMedia ||
+          isCrmSales;
         const holdsRehabRole =
           isRehabInventoryCs ||
           isRehabMachineOperator ||
@@ -221,6 +226,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         validatedRoleKey = 'artisan';
       } else if (isSocialMedia) {
         validatedRoleKey = 'social_media_manager';
+      } else if (isCrmSales) {
+        validatedRoleKey = 'crm_sales';
       } else if (isClientPartner) {
         validatedRoleKey = 'client_partner';
       } else if (assignedSlugs.length > 0) {
@@ -473,7 +480,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasRole('procurement') ||
         hasRole('accounts') ||
         hasRole('artisan') ||
-        hasRole('social_media_manager');
+        hasRole('social_media_manager') ||
+        hasRole('crm_sales');
 
       // Client portal routes require an isolated non-staff client_partner session
       if (pathname.startsWith('/client-portal') || pathname.startsWith('/client')) {
@@ -521,6 +529,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (pathname.startsWith('/social-media') || pathname.startsWith('/social')) {
         return currentRoleKey === 'social_media_manager' || hasRole('social_media_manager');
+      }
+      if (pathname.startsWith('/crm')) {
+        return (currentRoleKey === 'crm_sales' || hasRole('crm_sales')) && hasPermission('crm.view');
       }
       return false;
     },
