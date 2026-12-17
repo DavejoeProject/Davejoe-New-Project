@@ -29,6 +29,8 @@ const qcQueue = read('src/components/evidence/QcVerificationQueueModule.tsx');
 const helpTip = read('src/components/help/HelpTip.tsx');
 const adminQcGrant = read('supabase/migrations/20261217172534_grant_admin_evidence_qc_verify.sql');
 const adminQcScope = read('supabase/migrations/20261217172704_allow_admin_qc_verification.sql');
+const evidenceWorkflow = read('src/services/evidenceWorkflowService.ts');
+const leadershipSelfQc = read('supabase/migrations/20261217174938_allow_leadership_self_qc_approval.sql');
 const migration = read('supabase/migrations/20261217170000_staff_access_attendance_reliability.sql');
 
 const EXACT_UNASSIGNED_COPY =
@@ -160,11 +162,17 @@ const checks: Array<[string, boolean]> = [
       crm.includes("permissions.includes('crm.capture')"),
   ],
   [
-    'Admin, Management and Executive Director have evidence upload/QC permission while uploader self-verification remains blocked',
+    'Admin, Management and Executive Director may self-approve QC while other reviewers remain restricted',
     adminQcGrant.includes("p.code = 'evidence.qc_verify'") &&
       adminQcGrant.includes("lower(r.slug) = 'admin'") &&
       adminQcScope.includes('auth_is_portal_manager(v_uid)') &&
-      adminQcScope.includes('v_ev.submitted_by = v_uid') &&
+      evidenceWorkflow.includes("const GLOBAL_OVERSIGHT_ROLES = new Set(['management', 'executive_director', 'admin'])") &&
+      evidenceWorkflow.includes(
+        "!GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) &&\n    submittedByUserId &&\n    actorUserId === submittedByUserId"
+      ) &&
+      leadershipSelfQc.includes('v_ev.submitted_by = v_uid') &&
+      leadershipSelfQc.includes('AND NOT public.auth_is_portal_manager(v_uid)') &&
+      leadershipSelfQc.includes('public.auth_can_verify_evidence(v_uid)') &&
       evidence.includes("hasPermission('evidence.upload')") &&
       evidence.includes('accept="image/*') &&
       qcQueue.includes('hasVerifyPermission'),
