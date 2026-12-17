@@ -502,7 +502,14 @@ export function canActorVerifyEvidence(params: {
       reason: 'Technical/QC personnel may only verify evidence for currently assigned projects.',
     };
   }
-  if (submittedByUserId && actorUserId === submittedByUserId) {
+  // Admin, Management / CEO and Executive Director have explicit oversight authority.
+  // They may approve evidence they uploaded themselves; all other reviewer roles
+  // remain subject to the standard separation-of-duties restriction.
+  if (
+    !GLOBAL_OVERSIGHT_ROLES.has(normalizedRole) &&
+    submittedByUserId &&
+    actorUserId === submittedByUserId
+  ) {
     return {
       allowed: false,
       reason: 'Separation of duties: You cannot verify evidence that you uploaded yourself.',
