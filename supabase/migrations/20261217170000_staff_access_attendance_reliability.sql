@@ -187,6 +187,149 @@ $$;
 revoke all on function public.ensure_user_workforce_member(uuid) from public, anon;
 grant execute on function public.ensure_user_workforce_member(uuid) to authenticated, service_role;
 
+-- Administrator / supervisor provisioning for an internal employee who must be added
+-- to a project before they can use the self-service clock-in path.
+create or replace function public.ensure_project_staff_workforce_member(
+  p_project_id uuid,
+  p_staff_user_id uuid,
+  p_workforce_type public.workforce_type default 'temporary'::public.workforce_type
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_actor uuid := auth.uid();
+  v_profile public.profiles%rowtype;
+  v_project_company uuid;
+  v_role_slug text;
+  v_trade text;
+  v_workforce_id uuid;
+  v_workforce_status text;
+  v_code text;
+begin
+  if v_actor is null or not public.auth_is_active(v_actor) then
+    raise exception 'An active authenticated session is required.' using errcode = '42501';
+  end if;
+  if p_project_id is null or p_staff_user_id is null then
+    raise exception 'A project and staff account are required.';
+  end if;
+
+  select pr.company_id into v_project_company
+  from public.projects pr
+  where pr.id = p_project_id;
+  if v_project_company is null then
+    raise exception 'Project not found or company is not configured.';
+  end if;
+
+  if not public.auth_has_company_id_access(v_project_company, v_actor) then
+    raise exception 'You do not have access to this project company.' using errcode = '42501';
+  end if;
+
+  if not (
+    public.auth_is_admin_or_leadership()
+    or (
+      public.auth_is_assigned_to_project(p_project_id, v_actor)
+      and (
+        public.auth_has_permission('workforce.assign')
+        or public.auth_has_role('supervisor')
+      )
+    )
+  ) then
+    raise exception 'You are not authorized to provision staff for this project.' using errcode = '42501';
+  end if;
+
+  select * into v_profile
+  from public.profiles p
+  where p.id = p_staff_user_id
+    and p.status::text = 'active';
+  if v_profile.id is null then
+    raise exception 'The selected staff profile is not active.';
+  end if;
+
+  if not exists (
+    select 1
+    from public.user_company_access uca
+    join public.companies c on c.id = uca.company_id
+    where uca.user_id = p_staff_user_id
+      and uca.company_id = v_project_company
+      and uca.is_active = true
+      and uca.membership_status::text = 'active'
+      and c.is_active = true
+  ) then
+    raise exception 'The selected staff profile does not have active access to this project company.' using errcode = '42501';
+  end if;
+
+  select r.slug into v_role_slug
+  from public.user_roles ur
+  join public.roles r on r.id = ur.role_id
+  where ur.user_id = p_staff_user_id
+    and lower(r.slug) in (
+      'management','executive_director','admin','supervisor','technical',
+      'procurement','accounts','artisan','social_media_manager','crm_sales'
+    )
+  order by ur.assigned_at asc
+  limit 1;
+  if v_role_slug is null then
+    raise exception 'This profile has no recognized Davejoe staff role. Assign the correct job role before project deployment.' using errcode = '42501';
+  end if;
+
+  select wm.id, wm.status::text
+  into v_workforce_id, v_workforce_status
+  from public.workforce_members wm
+  where wm.profile_id = p_staff_user_id
+  order by wm.created_at asc
+  limit 1
+  for update;
+
+  if v_workforce_id is not null then
+    if lower(coalesce(v_workforce_status,'')) <> 'active' then
+      raise exception 'The selected staff member has an inactive Workforce Directory record. Reactivate it before assigning the project.';
+    end if;
+    return v_workforce_id;
+  end if;
+
+  v_trade := coalesce(
+    nullif(trim(v_profile.job_title), ''),
+    case v_role_slug
+      when 'management' then 'Management / CEO'
+      when 'executive_director' then 'Executive Director'
+      when 'admin' then 'Admin / Client & Workforce Coordinator'
+      when 'supervisor' then 'Site Supervisor'
+      when 'technical' then 'Technical Inspection & QC Officer'
+      when 'procurement' then 'Procurement & Logistics'
+      when 'accounts' then 'Accounts / Finance'
+      when 'artisan' then 'Artisan / Workforce'
+      when 'social_media_manager' then 'Social Media Manager'
+      when 'crm_sales' then 'CRM Sales / Business Development'
+      else null
+    end
+  );
+  if v_trade is null then
+    raise exception 'The staff profile has no job function. Update the profile job title or role first.';
+  end if;
+
+  v_code := 'STF-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+
+  insert into public.workforce_members(
+    profile_id, workforce_code, workforce_type, trade, status, phone, created_by, notes
+  ) values (
+    p_staff_user_id, v_code, p_workforce_type, v_trade, 'active',
+    nullif(trim(v_profile.phone), ''), v_actor,
+    'Workforce identity provisioned by authorized project assignment.'
+  )
+  on conflict (profile_id) where profile_id is not null
+  do update set profile_id = excluded.profile_id
+  returning id into v_workforce_id;
+
+  return v_workforce_id;
+end;
+$;
+
+revoke all on function public.ensure_project_staff_workforce_member(uuid,uuid,public.workforce_type) from public, anon;
+grant execute on function public.ensure_project_staff_workforce_member(uuid,uuid,public.workforce_type) to authenticated, service_role;
+
 -- 3. Project assignment index for every signed-in employee. No phone-based identity matching,
 -- removed direct memberships, expired assignments, or cross-company project leakage.
 create or replace function public.get_my_assigned_projects()
