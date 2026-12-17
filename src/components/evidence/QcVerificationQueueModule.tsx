@@ -566,9 +566,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
-                        <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
                           Link Technical Inspection (Optional) <HelpTip content="Connect this review to an existing technical inspection record for traceability. Leave blank when no formal inspection is linked." />
-                        </label>
+                        </div>
                         <select
                           value={linkedInspectionId}
                           onChange={(e) => setLinkedInspectionId(e.target.value)}
@@ -583,9 +583,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
                           Inspection Reference / Standard <HelpTip content="Enter the applicable checklist, drawing, specification or inspection reference used to assess this work." />
-                        </label>
+                        </div>
                         <input
                           type="text"
                           value={inspectionReference}
@@ -598,9 +598,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                     <div className="text-xs space-y-3">
                       <div>
-                        <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
                           QC Findings &amp; Technical Notes * <HelpTip content="Record objective findings: what was inspected, what passed or failed, and how the result compares with the approved specification." />
-                        </label>
+                        </div>
                         <textarea
                           rows={3}
                           value={findingsSummary}
@@ -613,9 +613,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                       {decision !== 'verified' && (
                         <div>
-                          <label className="mb-1 flex items-center gap-1.5 font-semibold text-rose-700">
+                          <div className="mb-1 flex items-center gap-1.5 font-semibold text-rose-700">
                             Corrective Work / Evidence Request Instructions * <HelpTip content="State the exact correction or missing evidence required, where it applies and what must be resubmitted for reinspection." />
-                          </label>
+                          </div>
                           <textarea
                             rows={2}
                             value={correctiveInstructions}
