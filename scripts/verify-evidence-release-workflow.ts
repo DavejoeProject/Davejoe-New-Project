@@ -1034,8 +1034,8 @@ async function run() {
     'Management, Executive Director, and Admin retain org-wide oversight via auth_is_portal_manager / auth_is_leadership'
   );
 
-  // N19 (Req 4.9): Multi-role uploader cannot verify own submission
-  const multiRoleSelfVerifyBlocked = canActorVerifyEvidence({
+  // N19 (Req 4.9): Leadership override applies to multi-role accounts too.
+  const multiRoleSelfVerifyAllowed = canActorVerifyEvidence({
     roleKey: 'management',
     hasVerifyPermission: true,
     actorUserId: MULTI_ROLE_UPLOADER,
@@ -1043,13 +1043,21 @@ async function run() {
     targetProjectId: PROJ_A,
     assignedProjectIds: assignedProjectsFor(MULTI_ROLE_UPLOADER),
   });
+  const technicalOnlySelfVerifyBlocked = canActorVerifyEvidence({
+    roleKey: 'technical',
+    hasVerifyPermission: true,
+    actorUserId: QC_USER,
+    submittedByUserId: QC_USER,
+    targetProjectId: PROJ_A,
+    assignedProjectIds: assignedProjectsFor(QC_USER),
+  });
   check(
     'Negative N19',
-    'Uploader cannot verify their own submission even when holding multiple roles (e.g. Management + Technical)',
-    !multiRoleSelfVerifyBlocked.allowed &&
-      qcRpcFn.includes('IF v_ev.submitted_by = v_uid THEN') &&
-      migrationSql.includes('IF v_ev.submitted_by = NEW.reviewer_id THEN'),
-    'Uploader-vs-verifier separation of duties remains enforced across multi-role and global oversight accounts'
+    'Management + Technical multi-role uploader inherits leadership self-QC authority while Technical-only uploader remains blocked',
+    multiRoleSelfVerifyAllowed.allowed &&
+      !technicalOnlySelfVerifyBlocked.allowed &&
+      leadershipQcTriggerSql.includes('AND NOT public.auth_is_portal_manager(v_uid)'),
+    'The active leadership role grants QC self-approval; Technical-only reviewers still cannot verify their own uploads'
   );
 
   // Acceptance 15: Evidence Register Upgrade (stage, work_date, multi-item verified selection, client-link guard, Client Portal journal)
