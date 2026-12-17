@@ -9,7 +9,12 @@ const attendance = read('src/services/attendanceService.ts');
 const assigned = read('src/services/assignedProjectsService.ts');
 const auth = read('src/context/AuthContext.tsx');
 const app = read('src/App.tsx');
-const hint = read('src/components/help/ContextualHintDock.tsx');
+const crm = read('src/components/crm/CrmWorkspace.tsx');
+const evidence = read('src/components/evidence/EvidenceRegisterModule.tsx');
+const qcQueue = read('src/components/evidence/QcVerificationQueueModule.tsx');
+const helpTip = read('src/components/help/HelpTip.tsx');
+const adminQcGrant = read('supabase/migrations/20261217172534_grant_admin_evidence_qc_verify.sql');
+const adminQcScope = read('supabase/migrations/20261217172704_allow_admin_qc_verification.sql');
 const migration = read('supabase/migrations/20261217170000_staff_access_attendance_reliability.sql');
 
 const checks: Array<[string, boolean]> = [
@@ -51,14 +56,29 @@ const checks: Array<[string, boolean]> = [
       auth.includes('setCurrentRoleKey(null)'),
   ],
   [
-    'Contextual help is globally mounted and has role/workspace-specific guidance',
-    app.includes('<ContextualHintDock />') &&
-      hint.includes('Page guide') &&
-      hint.includes('What to do here') &&
-      hint.includes('/attendance') &&
-      hint.includes('/supervisor') &&
-      hint.includes('/artisan') &&
-      hint.includes('/client-portal'),
+    'Field-level question-mark help is used and the global page guide is not mounted',
+    !app.includes('<ContextualHintDock />') &&
+      !app.includes('<MyMarketingLauncher />') &&
+      helpTip.includes('CircleHelp') &&
+      evidence.includes('<HelpTip') &&
+      evidence.includes('Internal Site Notes (Never Shown to Client)') &&
+      qcQueue.includes('<HelpTip') &&
+      qcQueue.includes('QC Findings &amp; Technical Notes'),
+  ],
+  [
+    'My Marketing is a CRM navigation item, not a floating global widget',
+    !app.includes('<MyMarketingLauncher />') &&
+      crm.includes("{ id: 'my-marketing', label: 'My Marketing', icon: Megaphone }") &&
+      crm.includes("navigate('/my-marketing')"),
+  ],
+  [
+    'Admin has evidence QC permission and global QC authorization while separation of duties remains enforced',
+    adminQcGrant.includes("p.code = 'evidence.qc_verify'") &&
+      adminQcGrant.includes("lower(r.slug) = 'admin'") &&
+      adminQcScope.includes('auth_is_portal_manager(v_uid)') &&
+      adminQcScope.includes('v_ev.submitted_by = v_uid') &&
+      evidence.includes('hasPermission(\'evidence.upload\')') &&
+      evidence.includes('accept="image/*'),
   ],
   [
     'Migration stores clock-in/out events and uses a single daily workforce attendance identity',
