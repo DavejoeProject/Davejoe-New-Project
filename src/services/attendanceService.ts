@@ -1,7 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { ensureValidSession } from '../lib/authSession';
-import { formatNigerianDate } from './materialsService';
-import { AuthService } from './authService';
 
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'half_day' | 'excused';
 
@@ -149,68 +147,25 @@ export class AttendanceService {
    */
   private static async isProjectAuthorizedForUser(userId: string, projectId: string): Promise<boolean> {
     try {
-      const { assignedSlugs } = await AuthService.getUserRolesDetailed(userId);
-      const isPrivileged = assignedSlugs.some((s) =>
-        ['admin', 'management', 'executive_director'].includes(s.toLowerCase().trim())
-      );
-      if (isPrivileged) return true;
-
-      const { data: members } = await supabase
-        .from('project_members')
-        .select('id')
-        .eq('project_id', projectId)
-        .eq('user_id', userId)
-        .limit(1);
-      if (members && members.length > 0) return true;
-
-      const { data: wfMembers } = await supabase
-        .from('workforce_members')
-        .select('id')
-        .eq('profile_id', userId);
-
-      const wfIds = (wfMembers || []).map((w: any) => w.id);
-      if (wfIds.length > 0) {
-        const { data: assignments } = await supabase
-          .from('project_workforce_assignments')
-          .select('id')
-          .eq('project_id', projectId)
-          .in('workforce_member_id', wfIds)
-          .eq('is_active', true)
-          .limit(1);
-        if (assignments && assignments.length > 0) return true;
-      }
-
-      return false;
+      const { session } = await ensureValidSession();
+      if (!session?.user || session.user.id !== userId || !projectId) return false;
+      const { data, error } = await supabase.rpc('auth_is_assigned_to_project', {
+        p_project_id: projectId,
+        p_user_id: session.user.id,
+      });
+      if (error) return false;
+      return data === true;
     } catch {
       return false;
     }
   }
 
   /**
-   * Transforms raw attendance database row with derived clock-in and clock-out times
+   * Transforms raw attendance database row using explicit clock event timestamps.
    */
   private static transformRow(row: any): AttendanceRecordItem {
-    const createdAt = row.created_at || null;
-    const updatedAt = row.updated_at || null;
-
-    let isClockedOut = false;
-    let clockOutTime: string | null = null;
-
-    if (row.actual_hours != null && Number(row.actual_hours) > 0) {
-      isClockedOut = true;
-      clockOutTime = updatedAt || createdAt;
-    } else if (row.evidence_reference === 'clock_out_recorded') {
-      isClockedOut = true;
-      clockOutTime = updatedAt || createdAt;
-    } else if (createdAt && updatedAt) {
-      const createdMs = new Date(createdAt).getTime();
-      const updatedMs = new Date(updatedAt).getTime();
-      if (updatedMs - createdMs > 60000) {
-        isClockedOut = true;
-        clockOutTime = updatedAt;
-      }
-    }
-
+    const clockInAt = row.clock_in_at || row.actual_resumption_at || null;
+    const clockOutAt = row.clock_out_at || null;
     return {
       id: row.id,
       attendance_date: row.attendance_date,
@@ -222,9 +177,9 @@ export class AttendanceService {
       updated_at: row.updated_at,
       project_id: row.project_id,
       workforce_member_id: row.workforce_member_id,
-      clock_in_time: createdAt,
-      clock_out_time: clockOutTime,
-      is_clocked_out: isClockedOut,
+      clock_in_time: clockInAt,
+      clock_out_time: clockOutAt,
+      is_clocked_out: Boolean(clockOutAt),
       projects: row.projects || null,
       workforce_members: row.workforce_members || null,
     };
@@ -279,6 +234,11 @@ export class AttendanceService {
           longitude,
           created_at,
           updated_at,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          actual_hours,
+          evidence_reference,
           project_id,
           workforce_member_id,
           projects:project_id (
@@ -411,198 +371,57 @@ export class AttendanceService {
     latitude?: number;
     longitude?: number;
   }): Promise<{ data: AttendanceRecordItem | null; error: string | null }> {
-    if (!isSupabaseConfigured) {
-      return { data: null, error: 'Database is not configured.' };
-    }
-
+    if (!isSupabaseConfigured) return { data: null, error: 'Database is not configured.' };
     try {
       const { session } = await ensureValidSession();
-      if (!session?.user) {
-        return { data: null, error: 'User session is not authenticated.' };
-      }
+      if (!session?.user) return { data: null, error: 'User session is not authenticated.' };
+      if (!params.projectId) return { data: null, error: 'Choose a project first.' };
+      if (!params.workforceMemberId) return { data: null, error: 'Choose a worker first.' };
 
-      if (!params.projectId) {
-        return { data: null, error: 'Project is required.' };
-      }
-      if (!params.workforceMemberId) {
-        return { data: null, error: 'Workforce member is required.' };
-      }
+      const hasGps = params.latitude != null && params.longitude != null
+        && Number.isFinite(params.latitude) && Number.isFinite(params.longitude)
+        && params.latitude >= -90 && params.latitude <= 90
+        && params.longitude >= -180 && params.longitude <= 180;
 
-      // 1. Authoritative project authorization check
-      const isAuthorized = await this.isProjectAuthorizedForUser(session.user.id, params.projectId);
-      if (!isAuthorized) {
-        return { data: null, error: 'Access Denied: You are not an assigned supervisor for this project.' };
-      }
+      const { data, error } = await supabase.rpc('clock_in_workforce_member', {
+        p_project_id: params.projectId,
+        p_workforce_member_id: params.workforceMemberId,
+        p_status: params.status || 'present',
+        p_latitude: hasGps ? params.latitude : null,
+        p_longitude: hasGps ? params.longitude : null,
+      });
 
-      const today = getNigerianTodayIso();
-      const status = params.status || 'present';
-
-      // 2. Strict verification: prevent duplicate shift for this worker on this project today
-      const { data: existing, error: checkErr } = await supabase
-        .from('attendance_records')
-        .select('id, status, created_at')
-        .eq('workforce_member_id', params.workforceMemberId)
-        .eq('project_id', params.projectId)
-        .eq('attendance_date', today)
-        .maybeSingle();
-
-      if (checkErr) {
-        return { data: null, error: `Verification failed: ${checkErr.message}` };
-      }
-
-      if (existing) {
-        return {
-          data: null,
-          error: `Worker is already clocked in / recorded for today (${existing.status.toUpperCase()}). Duplicate shifts are prevented.`,
-        };
-      }
-
-      // 3. Genuine evidence typing without coordinate fabrication
-      const hasValidGps =
-        params.latitude != null &&
-        !isNaN(params.latitude) &&
-        params.longitude != null &&
-        !isNaN(params.longitude) &&
-        (params.latitude !== 0 || params.longitude !== 0);
-
-      const payload: any = {
-        project_id: params.projectId,
-        workforce_member_id: params.workforceMemberId,
-        attendance_date: today,
-        status,
-        expected_hours: 8,
-        evidence_type: hasValidGps ? 'gps' : 'manual',
-        evidence_reference: 'clock_in_recorded',
-        recorded_by: session.user.id,
-      };
-
-      if (hasValidGps) {
-        payload.latitude = params.latitude;
-        payload.longitude = params.longitude;
-      }
-
-      const { data: inserted, error: insertErr } = await supabase
-        .from('attendance_records')
-        .insert(payload)
-        .select(`
-          id,
-          attendance_date,
-          status,
-          recorded_by,
-          latitude,
-          longitude,
-          created_at,
-          updated_at,
-          project_id,
-          workforce_member_id,
-          actual_hours,
-          expected_hours,
-          evidence_type,
-          evidence_reference,
-          projects:project_id ( id, name, project_code ),
-          workforce_members:workforce_member_id (
-            id,
-            workforce_code,
-            trade,
-            status,
-            profiles:profiles!workforce_members_profile_id_fkey ( id, display_name, first_name, last_name )
-          )
-        `)
-        .single();
-
-      if (insertErr) {
-        return { data: null, error: insertErr.message };
-      }
-
-      return { data: this.transformRow(inserted), error: null };
+      if (error) return { data: null, error: error.message };
+      const attendanceId = (data as any)?.attendance_id || (data as any)?.id;
+      if (!attendanceId) return { data: null, error: 'Attendance was recorded but the server did not return its record ID. Refresh the register.' };
+      return this.getAttendanceById(attendanceId);
     } catch (err: any) {
-      return {
-        data: null,
-        error: err instanceof Error ? err.message : 'Failed to clock in worker.',
-      };
+      return { data: null, error: err instanceof Error ? err.message : 'Failed to clock in worker.' };
     }
   }
 
   /**
-   * Clock out worker: records departure timestamp and calculates actual hours worked.
-   * Rejects invalid or negative work durations and unassigned project mutations.
+   * Clock out worker using the server clock and project-scoped authorization.
    */
   static async clockOutWorker(attendanceRecordId: string): Promise<{ success: boolean; error: string | null }> {
-    if (!isSupabaseConfigured) {
-      return { success: false, error: 'Database is not configured.' };
-    }
+    if (!isSupabaseConfigured) return { success: false, error: 'Database is not configured.' };
+    if (!attendanceRecordId) return { success: false, error: 'Attendance record ID is required.' };
 
     try {
       const { session } = await ensureValidSession();
-      if (!session?.user) {
-        return { success: false, error: 'User session is not authenticated.' };
-      }
-
-      if (!attendanceRecordId) {
-        return { success: false, error: 'Attendance record ID is required.' };
-      }
-
-      // 1. Verify the record exists
-      const { data: record, error: findErr } = await supabase
-        .from('attendance_records')
-        .select('id, project_id, created_at, updated_at, actual_hours, evidence_reference, status')
-        .eq('id', attendanceRecordId)
-        .single();
-
-      if (findErr || !record) {
-        return { success: false, error: findErr ? findErr.message : 'Attendance record not found.' };
-      }
-
-      // 2. Authoritative project authorization check
-      const isAuthorized = await this.isProjectAuthorizedForUser(session.user.id, record.project_id);
-      if (!isAuthorized) {
-        return { success: false, error: 'Access Denied: You are not authorized to modify attendance for this project.' };
-      }
-
-      // 3. Prevent clock-out on already-closed shift
-      const isAlreadyOut =
-        (record.actual_hours != null && Number(record.actual_hours) > 0) ||
-        record.evidence_reference === 'clock_out_recorded';
-      if (isAlreadyOut) {
-        return { success: false, error: 'Worker has already been clocked out for this session.' };
-      }
-
-      // 4. Validate work duration: departure cannot precede arrival
-      const createdMs = new Date(record.created_at).getTime();
-      const nowMs = Date.now();
-      if (nowMs < createdMs) {
-        return { success: false, error: 'Invalid work duration: Departure timestamp cannot precede clock-in timestamp.' };
-      }
-
-      // Calculate work duration in hours rounded to 2 decimals (minimum 0.1 hours for logged session)
-      const durationHours = Math.max(0.1, Math.round(((nowMs - createdMs) / 3600000) * 100) / 100);
-      const nowIso = new Date().toISOString();
-
-      // 5. Update record with departure timestamp & actual hours worked
-      const { error: updateErr } = await supabase
-        .from('attendance_records')
-        .update({
-          actual_hours: durationHours,
-          evidence_reference: 'clock_out_recorded',
-          updated_at: nowIso,
-        })
-        .eq('id', attendanceRecordId);
-
-      if (updateErr) {
-        return { success: false, error: updateErr.message };
-      }
-
-      return { success: true, error: null };
+      if (!session?.user) return { success: false, error: 'User session is not authenticated.' };
+      const { data, error } = await supabase.rpc('clock_out_attendance', {
+        p_attendance_record_id: attendanceRecordId,
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: Boolean((data as any)?.success), error: (data as any)?.success ? null : 'The server could not confirm the clock-out.' };
     } catch (err: any) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Failed to clock out worker.',
-      };
+      return { success: false, error: err instanceof Error ? err.message : 'Failed to clock out worker.' };
     }
   }
 
   /**
-   * Manual attendance record (for setting specific status, e.g. Absent, Excused, Half-Day)
+   * Manual attendance record (Absent, Excused, Half-Day or administrative correction).
    */
   static async recordAttendance(params: {
     projectId: string;
@@ -662,6 +481,11 @@ export class AttendanceService {
             longitude,
             created_at,
             updated_at,
+            clock_in_at,
+            clock_out_at,
+            actual_resumption_at,
+            actual_hours,
+            evidence_reference,
             project_id,
             workforce_member_id,
             projects:project_id ( id, name, project_code ),
@@ -715,6 +539,11 @@ export class AttendanceService {
           longitude,
           created_at,
           updated_at,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          actual_hours,
+          evidence_reference,
           project_id,
           workforce_member_id,
           projects:project_id ( id, name, project_code ),
@@ -759,6 +588,11 @@ export class AttendanceService {
           longitude,
           created_at,
           updated_at,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          actual_hours,
+          evidence_reference,
           project_id,
           workforce_member_id,
           projects:project_id ( id, name, project_code ),
@@ -819,90 +653,54 @@ export class AttendanceService {
       projectId: null,
       error: null,
     };
-
     if (!isSupabaseConfigured || !userId) return fallback;
 
     try {
-      await ensureValidSession();
+      const { session } = await ensureValidSession();
+      if (!session?.user || session.user.id !== userId) {
+        return { ...fallback, error: 'Attendance status can only be read for the signed-in user.' };
+      }
       const today = getNigerianTodayIso();
-
-      // 1. Find ALL linked workforce_member records (multi-row safe)
-      const { data: wfMembers } = await supabase
+      const { data: workforceRows, error: workforceError } = await supabase
         .from('workforce_members')
         .select('id')
-        .eq('profile_id', userId);
+        .eq('profile_id', session.user.id);
+      if (workforceError) return { ...fallback, error: workforceError.message };
 
-      const memberIds = (wfMembers || []).map((w: any) => w.id);
-
-      // 2. Query today's attendance record
+      const workforceIds = (workforceRows || []).map((row: any) => row.id);
       let query = supabase
         .from('attendance_records')
         .select(`
-          id,
-          attendance_date,
-          status,
-          created_at,
-          updated_at,
-          actual_hours,
-          project_id,
+          id, attendance_date, status, created_at, updated_at, actual_hours,
+          clock_in_at, clock_out_at, actual_resumption_at, project_id,
           projects:project_id(id, name)
         `)
         .eq('attendance_date', today);
 
-      if (memberIds.length > 0) {
-        query = query.or(`workforce_member_id.in.(${memberIds.join(',')}),recorded_by.eq.${userId}`);
+      if (workforceIds.length > 0) {
+        query = query.or(`workforce_member_id.in.(${workforceIds.join(',')}),recorded_by.eq.${session.user.id}`);
       } else {
-        query = query.eq('recorded_by', userId);
+        query = query.eq('recorded_by', session.user.id);
       }
 
-      let record: any = null;
-      const { data: recordRows, error } = await query.order('created_at', { ascending: false }).limit(1);
-
-      if (!error && recordRows && recordRows.length > 0) {
-        record = recordRows[0];
-      } else if (error) {
-        let fallbackQuery = supabase
-          .from('attendance_records')
-          .select('id, attendance_date, status, created_at, updated_at, actual_hours, project_id')
-          .eq('attendance_date', today);
-
-        if (memberIds.length > 0) {
-          fallbackQuery = fallbackQuery.or(`workforce_member_id.in.(${memberIds.join(',')}),recorded_by.eq.${userId}`);
-        } else {
-          fallbackQuery = fallbackQuery.eq('recorded_by', userId);
-        }
-
-        const { data: fbRows } = await fallbackQuery.order('created_at', { ascending: false }).limit(1);
-        record = fbRows?.[0] || null;
-      }
-
+      const { data, error } = await query.order('created_at', { ascending: false }).limit(1);
+      if (error) return { ...fallback, error: error.message };
+      const record = data?.[0];
       if (!record) return fallback;
 
-      const createdAt = record.created_at;
-      const updatedAt = record.updated_at;
-      let isOut = false;
-      let clockOutTime: string | null = null;
-      let actualHours = Number(record.actual_hours) || 0;
-
-      if (createdAt && updatedAt) {
-        const diffMs = new Date(updatedAt).getTime() - new Date(createdAt).getTime();
-        if (diffMs > 60000 || actualHours > 0) {
-          isOut = true;
-          clockOutTime = updatedAt;
-          if (actualHours <= 0) {
-            actualHours = Number((diffMs / 3600000).toFixed(2));
-          }
-        }
-      }
+      const clockInTime = (record as any).clock_in_at || (record as any).actual_resumption_at || null;
+      const clockOutTime = (record as any).clock_out_at || null;
+      const actualHours = Number((record as any).actual_hours) || 0;
+      const isClockedOut = Boolean(clockOutTime);
 
       return {
         hasRecord: true,
         attendanceId: record.id,
         status: (record.status as AttendanceStatus) || 'present',
-        clockInTime: createdAt,
+        clockInTime,
         clockOutTime,
-        isClockedIn: !isOut,
-        isClockedOut: isOut,
+        isClockedIn: Boolean(clockInTime) && !isClockedOut,
+        isClockedOut,
         actualHours,
         projectName: (record as any).projects?.name || 'Project Operation',
         projectId: record.project_id || null,
@@ -910,182 +708,40 @@ export class AttendanceService {
       };
     } catch (err: any) {
       console.warn('[AttendanceService] getUserTodayAttendanceStatus warning:', err);
-      return fallback;
+      return { ...fallback, error: err instanceof Error ? err.message : 'Failed to load attendance status.' };
     }
   }
 
   /**
-   * Resolves or dynamically ensures a workforce_members identity for any corporate or field user.
-   * Covers all 9 enterprise and operational roles:
-   * Management/CEO, Executive Director, Admin, Site Supervisor, Technical QC,
-   * Procurement & Logistics, Accounts & Finance, Artisan, Social Media Manager.
+   * Resolves or dynamically ensures a workforce_members identity through the
+   * authenticated database function. The browser never links identities by phone
+   * or inserts workforce rows directly.
    */
   static async resolveOrCreateStaffIdentity(
     userId: string,
-    profile: any,
-    assignedSlugs: string[] = []
+    _profile: any,
+    _assignedSlugs: string[] = []
   ): Promise<string | null> {
     if (!isSupabaseConfigured || !userId) return null;
-
-    // Resolve assigned roles if not provided
-    let activeSlugs = [...assignedSlugs];
-    if (activeSlugs.length === 0) {
-      try {
-        const { assignedSlugs: fetchedSlugs } = await AuthService.getUserRolesDetailed(userId);
-        if (fetchedSlugs && fetchedSlugs.length > 0) {
-          activeSlugs = fetchedSlugs;
-        }
-      } catch (rolesErr) {
-        console.warn('[AttendanceService] Could not pre-fetch user roles for identity resolution:', rolesErr);
-      }
-    }
-
-    const primaryRole = activeSlugs[0] || 'staff';
-    const rolePrefixes: Record<string, string> = {
-      supervisor: 'SUP',
-      technical: 'QC',
-      procurement: 'LOG',
-      accounts: 'ACC',
-      artisan: 'ART',
-      social_media_manager: 'SMM',
-      admin: 'ADM',
-      management: 'MGT',
-      executive_director: 'EXEC',
-    };
-    const prefix = rolePrefixes[primaryRole] || 'STF';
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const generatedCode = `${prefix}-${randomSuffix}`;
-
-    const roleTrades: Record<string, string> = {
-      supervisor: 'Site Supervisor',
-      technical: 'Technical Inspection & QC Officer',
-      procurement: 'Procurement & Logistics Officer',
-      accounts: 'Accounts & Finance Officer',
-      artisan: 'Site Artisan',
-      social_media_manager: 'Social Media & Communications Manager',
-      admin: 'Admin & Workforce Coordinator',
-      management: 'Management / CEO',
-      executive_director: 'Executive Director',
-    };
-    const tradeLabel = profile?.job_title || roleTrades[primaryRole] || 'Enterprise Staff';
-
-    // Phase 1: Check if already explicitly linked by profile_id (multi-row safe)
     try {
-      const { data: existingWfs, error: existingErr } = await supabase
-        .from('workforce_members')
-        .select('id, workforce_code, trade')
-        .eq('profile_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      if (!existingErr && existingWfs && existingWfs[0]?.id) {
-        return existingWfs[0].id;
+      const { session } = await ensureValidSession();
+      if (!session?.user || session.user.id !== userId) return null;
+      const { data, error } = await supabase.rpc('ensure_user_workforce_member', {
+        p_user_id: session.user.id,
+      });
+      if (error) {
+        console.error('[AttendanceService] Workforce identity resolution failed:', error.message);
+        return null;
       }
+      return typeof data === 'string' ? data : null;
     } catch (err) {
-      console.warn('[AttendanceService] Phase 1 check error:', err);
+      console.error('[AttendanceService] Workforce identity resolution failed:', err);
+      return null;
     }
-
-    // Phase 2: Call SECURITY DEFINER RPC ensure_user_workforce_member
-    // Supports parameter signatures: { p_user_id: userId }, { user_id: userId }, or parameterless {}
-    const rpcAttempts = [
-      { name: 'ensure_user_workforce_member', args: { p_user_id: userId } },
-      { name: 'ensure_user_workforce_member', args: { user_id: userId } },
-      { name: 'ensure_user_workforce_member', args: {} },
-    ];
-
-    for (const attempt of rpcAttempts) {
-      try {
-        const { data: rpcWfId, error: rpcErr } = await supabase.rpc(attempt.name, attempt.args);
-        if (!rpcErr && rpcWfId && typeof rpcWfId === 'string' && rpcWfId.length > 10) {
-          return rpcWfId;
-        }
-        if (rpcErr) {
-          console.warn(`[AttendanceService] Phase 2 RPC attempt (${JSON.stringify(attempt.args)}) returned:`, rpcErr.message);
-        }
-      } catch (rpcEx) {
-        console.warn('[AttendanceService] Phase 2 RPC exception:', rpcEx);
-      }
-    }
-
-    // Phase 3: Match with an existing unlinked workforce_member record (by phone)
-    try {
-      const phone = profile?.phone?.trim();
-      if (phone) {
-        const { data: matchedPhoneWf } = await supabase
-          .from('workforce_members')
-          .select('id, profile_id')
-          .eq('phone', phone)
-          .maybeSingle();
-
-        if (matchedPhoneWf?.id) {
-          if (!matchedPhoneWf.profile_id) {
-            await supabase
-              .from('workforce_members')
-              .update({ profile_id: userId, status: 'active' })
-              .eq('id', matchedPhoneWf.id);
-          }
-          return matchedPhoneWf.id;
-        }
-      }
-    } catch (phoneErr) {
-      console.warn('[AttendanceService] Phase 3 phone link warning:', phoneErr);
-    }
-
-    // Phase 4: Direct client-side insertion into public.workforce_members
-    const insertPayload: any = {
-      workforce_code: generatedCode,
-      trade: tradeLabel,
-      status: 'active',
-      profile_id: userId,
-      phone: profile?.phone?.trim() || null,
-      created_by: userId,
-      notes: `Staff profile enrolled for ${tradeLabel} daily operational attendance`,
-    };
-
-    try {
-      const { data: createdWf, error: insertErr } = await supabase
-        .from('workforce_members')
-        .insert(insertPayload)
-        .select('id')
-        .single();
-
-      if (!insertErr && createdWf?.id) {
-        return createdWf.id;
-      }
-
-      if (insertErr) {
-        console.warn('[AttendanceService] Phase 4 direct insert returned:', insertErr.message);
-      }
-    } catch (err) {
-      console.warn('[AttendanceService] Phase 4 direct insert exception:', err);
-    }
-
-    // Phase 5: Re-check if parallel action or DB trigger created the record
-    try {
-      const { data: recheckedWfs } = await supabase
-        .from('workforce_members')
-        .select('id')
-        .eq('profile_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      if (recheckedWfs && recheckedWfs[0]?.id) {
-        return recheckedWfs[0].id;
-      }
-    } catch {
-      // Non-blocking
-    }
-
-    return null;
   }
 
   /**
-   * Universal Clock-In for ALL Active Authorized Staff Roles:
-   * Site Supervisor, Technical QC, Procurement & Logistics, Accounts & Finance,
-   * Artisan, Social Media Manager, Admin, Management / CEO, and Executive Director.
-   *
-   * Enforces project start-date readiness: assigned staff can clock in on or after
-   * the project/assignment start date (Africa/Lagos), not before it begins.
+   * Universal self clock-in for active Davejoe staff assigned to a project.
    */
   static async clockInNonLeadershipUser(params: {
     userId: string;
@@ -1098,241 +754,30 @@ export class AttendanceService {
     try {
       const { session } = await ensureValidSession();
       if (!session?.user) return { success: false, error: 'User is not authenticated.' };
-
-      const today = getNigerianTodayIso();
-
-      // 0. Try authoritative SECURITY DEFINER RPC clock_in_to_project if deployed
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('clock_in_to_project', {
-          p_project_id: params.projectId || null,
-          p_latitude: params.latitude ?? null,
-          p_longitude: params.longitude ?? null,
-        });
-
-        if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
-          const payload = rpcRes as { success?: boolean; error?: string; attendance_id?: string; project_name?: string };
-          if (payload.success) {
-            return { success: true, data: payload, error: null };
-          }
-          if (payload.error) {
-            return { success: false, error: payload.error };
-          }
-        } else if (rpcErr && rpcErr.code !== 'PGRST202' && !rpcErr.message?.includes('Could not find the function')) {
-          console.warn('[AttendanceService] clock_in_to_project RPC warning:', rpcErr.message);
-        }
-      } catch {
-        // Fallback below if RPC is not yet deployed
+      if (params.userId !== session.user.id) {
+        return { success: false, error: 'You can only clock in for your own staff account.' };
       }
 
-      // 1. Verify user profile and account status
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('id, status, display_name, first_name, last_name, job_title, phone')
-        .eq('id', params.userId)
-        .maybeSingle();
+      const hasGps = params.latitude != null && params.longitude != null
+        && Number.isFinite(params.latitude) && Number.isFinite(params.longitude)
+        && params.latitude >= -90 && params.latitude <= 90
+        && params.longitude >= -180 && params.longitude <= 180;
 
-      if (profile?.status && profile.status.toLowerCase().trim() !== 'active') {
-        return {
-          success: false,
-          error: `Account status is ${profile.status.toUpperCase()}. Only active personnel may clock in.`,
-        };
-      }
-
-      // 2. Allow all 9 corporate and field roles to record daily attendance
-      const { assignedSlugs } = await AuthService.getUserRolesDetailed(params.userId);
-
-      // 3. Resolve or auto-ensure workforce_members record for staff
-      const workforceMemberId = await AttendanceService.resolveOrCreateStaffIdentity(
-        params.userId,
-        profile,
-        assignedSlugs
-      );
-
-      if (!workforceMemberId) {
-        return {
-          success: false,
-          error: 'Unable to establish employee attendance identity in database. Please ask an Administrator to register you in the Staff Directory.',
-        };
-      }
-
-      // 4. Resolve target project & enforce start-date readiness
-      const { AssignedProjectsService } = await import('./assignedProjectsService');
-      const { projects: assignedProjects } = await AssignedProjectsService.getMyAssignedProjects(params.userId);
-
-      let targetProjectId = params.projectId;
-      if (targetProjectId) {
-        const matchedAssigned = assignedProjects.find((p) => p.project_id === targetProjectId);
-        if (matchedAssigned) {
-          if (matchedAssigned.is_upcoming && matchedAssigned.effective_start_date) {
-            return {
-              success: false,
-              error: `Project "${matchedAssigned.name}" is scheduled to start on ${formatNigerianDate(matchedAssigned.effective_start_date)}. You can clock in on that day.`,
-            };
-          }
-          if (!matchedAssigned.can_clock_in_today) {
-            return {
-              success: false,
-              error: `Project "${matchedAssigned.name}" is currently ${matchedAssigned.status.toUpperCase()} and is not open for daily clock-in.`,
-            };
-          }
-        } else {
-          // Verify start date if selected directly
-          const { data: projRow } = await supabase
-            .from('projects')
-            .select('id, name, start_date, status')
-            .eq('id', targetProjectId)
-            .maybeSingle();
-          if (projRow?.start_date && String(projRow.start_date).slice(0, 10) > today) {
-            return {
-              success: false,
-              error: `Project "${projRow.name}" is scheduled to start on ${formatNigerianDate(projRow.start_date)}. You can clock in on that day.`,
-            };
-          }
-        }
-      } else {
-        if (assignedProjects.length > 0) {
-          const eligible =
-            assignedProjects.find((p) => p.is_starting_today && p.can_clock_in_today) ||
-            assignedProjects.find((p) => p.can_clock_in_today);
-
-          if (eligible) {
-            targetProjectId = eligible.project_id;
-          } else {
-            const upcomingSorted = assignedProjects
-              .filter((p) => p.effective_start_date)
-              .sort((a, b) => (a.effective_start_date || '').localeCompare(b.effective_start_date || ''));
-            const nextProj = upcomingSorted[0];
-            if (nextProj?.effective_start_date) {
-              return {
-                success: false,
-                error: `Your assigned project "${nextProj.name}" is scheduled to start on ${formatNigerianDate(nextProj.effective_start_date)}. You can clock in on the start date.`,
-              };
-            }
-          }
-        }
-
-        if (!targetProjectId) {
-          // Fallback to first available operational project for unallocated head-office staff
-          const { data: projRows } = await supabase
-            .from('projects')
-            .select('id, start_date')
-            .order('created_at', { ascending: true })
-            .limit(10);
-          const readyProj = (projRows || []).find(
-            (p: any) => !p.start_date || String(p.start_date).slice(0, 10) <= today
-          );
-          targetProjectId = readyProj?.id || projRows?.[0]?.id;
-
-          if (!targetProjectId) {
-            try {
-              const { data: defaultProj } = await supabase
-                .from('projects')
-                .insert({
-                  name: 'Davejoe Head Office & Central Operations',
-                  project_code: 'HQ-OPS',
-                  status: 'in_progress',
-                  description: 'Default operational location for corporate and site attendance',
-                  created_by: params.userId,
-                })
-                .select('id')
-                .maybeSingle();
-              if (defaultProj?.id) {
-                targetProjectId = defaultProj.id;
-              }
-            } catch {
-              // Non-blocking
-            }
-          }
-        }
-      }
-
-      if (!targetProjectId) {
-        return {
-          success: false,
-          error: 'No active project or operational site found to register attendance.',
-        };
-      }
-
-      // 5. Prevent duplicate clock-in for today across ALL matching workforce_member_ids
-      const { data: allWfRows } = await supabase
-        .from('workforce_members')
-        .select('id')
-        .eq('profile_id', params.userId);
-      const allWfIds = Array.from(new Set([workforceMemberId, ...(allWfRows || []).map((w: any) => w.id)]));
-
-      const { data: existingShifts } = await supabase
-        .from('attendance_records')
-        .select('id, status, created_at')
-        .eq('attendance_date', today)
-        .or(`workforce_member_id.in.(${allWfIds.join(',')}),recorded_by.eq.${params.userId}`)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      const existingShift = existingShifts?.[0] || null;
-
-      if (existingShift) {
-        return {
-          success: false,
-          error: `You have already clocked in for today (${existingShift.status.toUpperCase()}). Duplicate shifts are prevented.`,
-        };
-      }
-
-      // 6. Persist attendance record
-      const hasGps = params.latitude != null && params.longitude != null;
-      const payload: any = {
-        project_id: targetProjectId,
-        workforce_member_id: workforceMemberId,
-        attendance_date: today,
-        status: 'present',
-        expected_hours: 8,
-        recorded_by: params.userId,
-        evidence_type: hasGps ? 'gps' : 'manual',
-        evidence_reference: 'non_leadership_self_clock',
-      };
-
-      if (hasGps) {
-        payload.latitude = params.latitude;
-        payload.longitude = params.longitude;
-      }
-
-      let insertedRecord: any = null;
-      const { data: inserted, error: insErr } = await supabase
-        .from('attendance_records')
-        .insert(payload)
-        .select(`
-          id,
-          attendance_date,
-          status,
-          created_at,
-          projects:project_id(name)
-        `)
-        .single();
-
-      if (insErr) {
-        console.warn('[AttendanceService] Insert with join failed, retrying simple insert:', insErr.message);
-        const { data: retryData, error: retryErr } = await supabase
-          .from('attendance_records')
-          .insert(payload)
-          .select('id, attendance_date, status, created_at, project_id')
-          .single();
-
-        if (retryErr) {
-          return { success: false, error: retryErr.message };
-        }
-        insertedRecord = retryData;
-      } else {
-        insertedRecord = inserted;
-      }
-
-      return { success: true, data: insertedRecord, error: null };
+      const { data, error } = await supabase.rpc('clock_in_to_project', {
+        p_project_id: params.projectId || null,
+        p_latitude: hasGps ? params.latitude : null,
+        p_longitude: hasGps ? params.longitude : null,
+      });
+      if (error) return { success: false, error: error.message };
+      if (!(data as any)?.success) return { success: false, error: 'The server did not confirm your clock-in.' };
+      return { success: true, data, error: null };
     } catch (err: any) {
-      console.warn('[AttendanceService] clockInNonLeadershipUser warning:', err);
-      return { success: false, error: err.message || 'Failed to record clock-in.' };
+      return { success: false, error: err instanceof Error ? err.message : 'Failed to record clock-in.' };
     }
   }
 
   /**
-   * Universal Clock-Out for Non-Leadership Roles
+   * Universal self clock-out for the current attendance session.
    */
   static async clockOutNonLeadershipUser(params: {
     userId: string;
@@ -1341,12 +786,16 @@ export class AttendanceService {
     if (!isSupabaseConfigured) return { success: false, actualHours: 0, error: 'Database is not configured.' };
 
     try {
-      const today = getNigerianTodayIso();
-      let recordId = params.attendanceRecordId;
+      const { session } = await ensureValidSession();
+      if (!session?.user) return { success: false, actualHours: 0, error: 'User is not authenticated.' };
+      if (params.userId !== session.user.id) {
+        return { success: false, actualHours: 0, error: 'You can only clock out your own staff account.' };
+      }
 
-      // If ID not provided, resolve today's open record
+      let recordId = params.attendanceRecordId;
       if (!recordId) {
-        const status = await this.getUserTodayAttendanceStatus(params.userId);
+        const status = await this.getUserTodayAttendanceStatus(session.user.id);
+        if (status.error) return { success: false, actualHours: 0, error: status.error };
         if (!status.hasRecord || !status.attendanceId) {
           return { success: false, actualHours: 0, error: 'No active clock-in session found for today.' };
         }
@@ -1356,44 +805,22 @@ export class AttendanceService {
         recordId = status.attendanceId;
       }
 
-      // Fetch the clock-in timestamp to compute duration
-      const { data: record, error: findErr } = await supabase
-        .from('attendance_records')
-        .select('id, created_at, updated_at, actual_hours')
-        .eq('id', recordId)
-        .single();
-
-      if (findErr || !record) {
-        return { success: false, actualHours: 0, error: 'Attendance record not found.' };
-      }
-
-      const clockInTime = new Date(record.created_at).getTime();
-      const nowTime = Date.now();
-      const elapsedHours = Number(Math.max(0.1, (nowTime - clockInTime) / 3600000).toFixed(2));
-      const nowIso = new Date().toISOString();
-
-      const { error: updateErr } = await supabase
-        .from('attendance_records')
-        .update({
-          updated_at: nowIso,
-          actual_hours: elapsedHours,
-          status: 'present',
-        })
-        .eq('id', recordId);
-
-      if (updateErr) {
-        return { success: false, actualHours: 0, error: updateErr.message };
-      }
-
-      return { success: true, actualHours: elapsedHours, error: null };
+      const { data, error } = await supabase.rpc('clock_out_attendance', {
+        p_attendance_record_id: recordId,
+      });
+      if (error) return { success: false, actualHours: 0, error: error.message };
+      return {
+        success: Boolean((data as any)?.success),
+        actualHours: Number((data as any)?.actual_hours) || 0,
+        error: (data as any)?.success ? null : 'The server could not confirm the clock-out.',
+      };
     } catch (err: any) {
-      console.error('[AttendanceService] clockOutNonLeadershipUser error:', err);
-      return { success: false, actualHours: 0, error: err.message || 'Failed to process clock-out.' };
+      return { success: false, actualHours: 0, error: err instanceof Error ? err.message : 'Failed to process clock-out.' };
     }
   }
 
   /**
-   * Universal Clock-In alias for all authorized staff roles
+   * Universal clock-in alias for staff dashboard callers.
    */
   static async clockInStaffUser(params: {
     userId: string;
@@ -1443,6 +870,10 @@ export class AttendanceService {
           created_at,
           updated_at,
           actual_hours,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
+          evidence_reference,
           project_id,
           projects:project_id(id, name, project_code)
         `);

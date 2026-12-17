@@ -82,6 +82,8 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
         AssignedProjectsService.getMyAssignedProjects(user.id),
       ]);
       setStatusData(res);
+      if (res.error) setError(res.error);
+      if (projRes.error) setError(projRes.error);
 
       const loadedProjects = projRes.projects || [];
       setAssignedProjects(loadedProjects);
@@ -292,6 +294,13 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
               )}
             </div>
 
+            {/* A staff member must be assigned to a live project before clock-in is enabled. */}
+            {!loading && !statusData.hasRecord && assignedProjects.length === 0 && (
+              <div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                No active project is assigned to your account. Ask Administration or the Project Manager to add you to the correct project; clock-in will be available after that assignment is active.
+              </div>
+            )}
+
             {/* Project Target Selector when not yet clocked in */}
             {!loading && !statusData.isClockedIn && !statusData.isClockedOut && assignedProjects.length > 0 && (() => {
               const activeSel = assignedProjects.find((p) => p.project_id === selectedProjectId) || assignedProjects[0];
@@ -360,18 +369,21 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
           ) : !statusData.isClockedIn && !statusData.isClockedOut ? (() => {
             const activeSel = assignedProjects.find((p) => p.project_id === selectedProjectId);
             const blockedByStartDate = Boolean(activeSel && activeSel.is_upcoming);
+            const blockedByAssignment = assignedProjects.length === 0;
             return (
               <button
                 type="button"
-                disabled={submitting || blockedByStartDate}
+                disabled={submitting || blockedByStartDate || blockedByAssignment}
                 onClick={handleClockIn}
                 title={
-                  blockedByStartDate && activeSel?.effective_start_date
+                  blockedByAssignment
+                    ? 'You need an active project assignment before clocking in.'
+                    : blockedByStartDate && activeSel?.effective_start_date
                     ? `Project starts on ${formatNigerianDate(activeSel.effective_start_date)}. You can clock in on that day.`
                     : 'Record today attendance clock-in'
                 }
                 className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold rounded-xl shadow-xs transition-all min-h-[44px] whitespace-nowrap ${
-                  blockedByStartDate
+                  blockedByStartDate || blockedByAssignment
                     ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                     : 'bg-[#18b892] hover:bg-[#139c7b] active:scale-[0.98] text-white cursor-pointer disabled:opacity-50'
                 }`}
@@ -382,6 +394,8 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
                     ? 'Clocking In...'
                     : blockedByStartDate && activeSel?.effective_start_date
                     ? `Starts ${formatNigerianDate(activeSel.effective_start_date)}`
+                    : blockedByAssignment
+                    ? 'Project Assignment Required'
                     : 'Clock In for Today'}
                 </span>
               </button>
@@ -468,9 +482,9 @@ export const DailyAttendanceWidget: React.FC<DailyAttendanceWidgetProps> = ({
                           Project: {rec.projects?.name || 'General Operations'}
                         </div>
                         <div className="text-[10px] text-slate-400 mt-0.5">
-                          In: {formatTimeFromIso(rec.created_at)}
-                          {rec.updated_at && rec.updated_at !== rec.created_at && (
-                            <> • Out: {formatTimeFromIso(rec.updated_at)}</>
+                          In: {formatTimeFromIso(rec.clock_in_at || rec.actual_resumption_at || rec.created_at)}
+                          {rec.clock_out_at && (
+                            <> • Out: {formatTimeFromIso(rec.clock_out_at)}</>
                           )}
                         </div>
                       </div>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
+import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
@@ -43,7 +44,7 @@ const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG
 }).format(amount || 0);
 
 export const CrmWorkspace: React.FC = () => {
-  const { user, profile, permissions, logout } = useAuth();
+  const { user, profile, permissions, logout, hasRole } = useAuth();
   const navigate = useNavigate();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
@@ -442,6 +443,11 @@ export const CrmWorkspace: React.FC = () => {
         </header>
 
         <div className="mx-auto max-w-[1600px] p-5 sm:p-8">
+          {hasRole('crm_sales') && (
+            <div className="mb-6">
+              <DailyAttendanceWidget />
+            </div>
+          )}
           {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           {!companies.length && !loading && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Your account does not currently have an active company membership for CRM.</div>}
           {loading ? <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500"><Loader2 className="animate-spin" size={18}/> Loading company CRM…</div> : activeCompany && <>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { companyAccessIncludes } from '../lib/company';
@@ -46,19 +46,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentRoleKey, setCurrentRoleKey] = useState<StandardRoleKey | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
+  const authLoadSequence = useRef(0);
 
-  // Authoritatively load user profile, roles, and permissions from the database
+  // Authoritatively load user profile, roles, and permissions from the database.
+  // A failed or stale refresh must never leave a previous user's permission cache active.
   const loadUserData = useCallback(async (authUser: User) => {
+    const requestSequence = ++authLoadSequence.current;
     try {
       // Ensure we have a valid session token before querying database
       const { session: currentSession } = await ensureValidSession();
-      if (!currentSession) {
-        console.warn('[AuthContext] Cannot load user data without a valid session.');
-        setProfile(null);
-        setAssignedRoles([]);
-        setPermissions([]);
-        setCompanyAccess([]);
-        setCurrentRoleKey(null);
+      if (!currentSession || currentSession.user.id !== authUser.id) {
+        console.warn('[AuthContext] Cannot load user data without a matching valid session.');
+        if (requestSequence === authLoadSequence.current) {
+          setProfile(null);
+          setAssignedRoles([]);
+          setPermissions([]);
+          setCompanyAccess([]);
+          setCurrentRoleKey(null);
+        }
         return;
       }
 
@@ -72,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         AuthService.getUserRolesDetailed(authUser.id),
       ]);
 
+      if (requestSequence !== authLoadSequence.current) return;
       const roles = Array.from(new Set([...assignedSlugs, ...assignedNames]));
 
       setProfile(userProfile);
@@ -144,6 +150,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'social_media_manager') ||
         roles.some((r) => normalizeRoleKey(r) === 'social_media_manager');
 
+      const isCrmSales =
+        assignedSlugs.some((s) => s.toLowerCase().trim() === 'crm_sales') ||
+        roles.some((r) => normalizeRoleKey(r) === 'crm_sales');
+
       const isClientPartner =
         assignedSlugs.some((s) => s.toLowerCase().trim() === 'client_partner') ||
         roles.some((r) => normalizeRoleKey(r) === 'client_partner');
@@ -177,7 +187,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isProcurement ||
           isAccounts ||
           isArtisan ||
-          isSocialMedia;
+          isSocialMedia ||
+          isCrmSales;
         const holdsRehabRole =
           isRehabInventoryCs ||
           isRehabMachineOperator ||
@@ -215,6 +226,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         validatedRoleKey = 'artisan';
       } else if (isSocialMedia) {
         validatedRoleKey = 'social_media_manager';
+      } else if (isCrmSales) {
+        validatedRoleKey = 'crm_sales';
       } else if (isClientPartner) {
         validatedRoleKey = 'client_partner';
       } else if (assignedSlugs.length > 0) {
@@ -226,6 +239,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentRoleKey(validatedRoleKey);
     } catch (err) {
       console.warn('[AuthContext] Error loading user authorization data:', err);
+      if (requestSequence === authLoadSequence.current) {
+        setProfile(null);
+        setAssignedRoles([]);
+        setPermissions([]);
+        setCompanyAccess([]);
+        setCurrentRoleKey(null);
+      }
     }
   }, []);
 
@@ -282,6 +302,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(newSession.user);
         await loadUserData(newSession.user);
       } else if (event === 'SIGNED_OUT') {
+        authLoadSequence.current += 1;
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -368,6 +389,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
+    authLoadSequence.current += 1;
     setIsLoading(true);
     try {
       await AuthService.signOut();
@@ -460,7 +482,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasRole('procurement') ||
         hasRole('accounts') ||
         hasRole('artisan') ||
-        hasRole('social_media_manager');
+        hasRole('social_media_manager') ||
+        hasRole('crm_sales');
 
       // Client portal routes require an isolated non-staff client_partner session
       if (pathname.startsWith('/client-portal') || pathname.startsWith('/client')) {
@@ -508,6 +531,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (pathname.startsWith('/social-media') || pathname.startsWith('/social')) {
         return currentRoleKey === 'social_media_manager' || hasRole('social_media_manager');
+      }
+      if (pathname.startsWith('/crm')) {
+        return (currentRoleKey === 'crm_sales' || hasRole('crm_sales')) && hasPermission('crm.view');
       }
       return false;
     },

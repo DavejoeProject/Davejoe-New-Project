@@ -12,7 +12,7 @@ export const CRM_OPERATIONS_PERMISSIONS = [
 ] as const;
 
 export const CrmRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, profile, isLoading, isInitialized, hasPermission } = useAuth();
+  const { user, profile, isLoading, isInitialized, hasPermission, hasCompanyAccess } = useAuth();
 
   if (isLoading || !isInitialized) {
     return <div className="min-h-screen grid place-items-center bg-slate-50 text-sm text-slate-500">Verifying CRM access…</div>;
@@ -20,7 +20,7 @@ export const CrmRouteGuard: React.FC<{ children: React.ReactNode }> = ({ childre
   if (!user || profile?.status?.toLowerCase().trim() !== 'active') {
     return <Navigate to="/login" replace />;
   }
-  if (!hasPermission('crm.view')) {
+  if (!hasCompanyAccess('davejoe_interiors') || !hasPermission('crm.view')) {
     return <Navigate to="/access-denied" replace />;
   }
   return <>{children}</>;
