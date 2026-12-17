@@ -706,7 +706,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             {!fixedProjectId && (
               <div>
-                <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Project * <HelpTip content="Choose the project where the work was performed. This connects the evidence to the correct project and its access controls." /></label>
+                <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Project * <HelpTip content="Choose the project where the work was performed. This connects the evidence to the correct project and its access controls." /></div>
                 <select
                   value={formProjectId}
                   onChange={(e) => setFormProjectId(e.target.value)}
@@ -724,7 +724,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             )}
 
             <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Category * <HelpTip content="Select the type of work or record shown in the attachment, such as site progress, workmanship or a completed milestone." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Category * <HelpTip content="Select the type of work or record shown in the attachment, such as site progress, workmanship or a completed milestone." /></div>
               <select
                 value={evidenceCategory}
                 onChange={(e) => setEvidenceCategory(e.target.value as EvidenceCategory)}
@@ -739,7 +739,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Construction Stage <HelpTip content="Choose the construction phase visible in the evidence. This helps reviewers compare the work with the right stage requirement." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Construction Stage <HelpTip content="Choose the construction phase visible in the evidence. This helps reviewers compare the work with the right stage requirement." /></div>
               <select
                 value={constructionStage}
                 onChange={(e) => {
@@ -757,7 +757,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Work Package (Optional) <HelpTip content="Link evidence to a defined work package where relevant. Leave blank for general project evidence." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Work Package (Optional) <HelpTip content="Link evidence to a defined work package where relevant. Leave blank for general project evidence." /></div>
               <select
                 value={workPackageId}
                 onChange={(e) => setWorkPackageId(e.target.value)}
@@ -773,7 +773,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Area / Room / Zone * <HelpTip content="Give a precise location so the reviewer can identify the exact room, floor area or site zone shown." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Area / Room / Zone * <HelpTip content="Give a precise location so the reviewer can identify the exact room, floor area or site zone shown." /></div>
               <input
                 type="text"
                 value={areaLabel}
@@ -785,7 +785,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Floor / Level</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Floor / Level <HelpTip content="Enter the floor, storey or level where the evidence was captured, for example Ground Floor or First Floor." /></div>
               <input
                 type="text"
                 value={floorLevel}
@@ -796,7 +796,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Milestone / Work Activity</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Milestone / Work Activity <HelpTip content="Describe the activity or milestone visible in the evidence, such as plastering completed or first coat applied." /></div>
               <input
                 type="text"
                 value={milestoneLabel}
@@ -807,7 +807,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Title * <HelpTip content="Use a short, descriptive title that explains what the photo or document proves. Avoid vague titles such as 'progress photo'." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Evidence Title * <HelpTip content="Use a short, descriptive title that explains what the photo or document proves. Avoid vague titles such as 'progress photo'." /></div>
               <input
                 type="text"
                 value={title}
@@ -819,7 +819,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Capture Timestamp <HelpTip content="Enter when the photo or video was captured, not when the evidence record is being uploaded, where those times differ." /></label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Capture Timestamp <HelpTip content="Enter when the photo or video was captured, not when the evidence record is being uploaded, where those times differ." /></div>
               <input
                 type="datetime-local"
                 value={capturedDateTime}
@@ -831,7 +831,7 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Work Activity / Trade Detail</label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">Work Activity / Trade Detail <HelpTip content="Add the relevant trade or technical detail, such as the product, finish, layer or method used on site." /></div>
               <input
                 type="text"
                 value={workActivity}
@@ -841,9 +841,9 @@ export const EvidenceRegisterModule: React.FC<EvidenceRegisterModuleProps> = ({
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Internal Site Notes (Never Shown to Client)
-              </label>
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                Internal Site Notes (Never Shown to Client) <HelpTip content="Record private operational observations such as moisture readings, defects, snag points or supervisor notes. These notes are not displayed to clients." />
+              </div>
               <input
                 type="text"
                 value={internalNotes}
