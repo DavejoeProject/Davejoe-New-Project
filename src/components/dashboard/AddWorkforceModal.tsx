@@ -36,6 +36,7 @@ export const AddWorkforceModal: React.FC<AddWorkforceModalProps> = ({
 }) => {
   const [workforceCode, setWorkforceCode] = useState('');
   const [trade, setTrade] = useState('');
+  const [workforceType, setWorkforceType] = useState<'permanent' | 'temporary'>('permanent');
   const [status, setStatus] = useState<WorkforceStatus>('active');
   const [phone, setPhone] = useState('');
   const [emergencyContactName, setEmergencyContactName] = useState('');
@@ -53,6 +54,7 @@ export const AddWorkforceModal: React.FC<AddWorkforceModalProps> = ({
     // Reset fields
     setWorkforceCode('');
     setTrade('');
+    setWorkforceType('permanent');
     setStatus('active');
     setPhone('');
     setEmergencyContactName('');
@@ -92,6 +94,7 @@ export const AddWorkforceModal: React.FC<AddWorkforceModalProps> = ({
     const res = await WorkforceService.createWorkforceMember({
       workforce_code: workforceCode.trim().toUpperCase(),
       trade: trade.trim(),
+      workforce_type: workforceType,
       status,
       phone: phone.trim() || null,
       emergency_contact_name: emergencyContactName.trim() || null,
@@ -153,7 +156,7 @@ export const AddWorkforceModal: React.FC<AddWorkforceModalProps> = ({
               <span>Core Identification</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Staff ID / Code <span className="text-red-500">*</span>
@@ -169,6 +172,20 @@ export const AddWorkforceModal: React.FC<AddWorkforceModalProps> = ({
                 <span className="text-[11px] text-slate-400 mt-1 block">
                   Must be unique across the organization.
                 </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Engagement Type <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={workforceType}
+                  onChange={(e) => setWorkforceType(e.target.value as 'permanent' | 'temporary')}
+                  className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#18b892] cursor-pointer"
+                >
+                  <option value="permanent">Permanent Staff</option>
+                  <option value="temporary">Temporary / Contract</option>
+                </select>
               </div>
 
               <div>

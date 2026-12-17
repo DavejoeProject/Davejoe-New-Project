@@ -257,27 +257,17 @@ export class ArtisanDashboardService {
       };
 
       if (todayAtt) {
-        const createdAt = todayAtt.created_at || null;
-        const updatedAt = todayAtt.updated_at || null;
-        let isClockedOut = false;
-        let clockOutTime: string | null = null;
-
-        if (createdAt && updatedAt) {
-          const createdMs = new Date(createdAt).getTime();
-          const updatedMs = new Date(updatedAt).getTime();
-          if (updatedMs - createdMs > 60000) {
-            isClockedOut = true;
-            clockOutTime = updatedAt;
-          }
-        }
+        const clockInTime = todayAtt.clock_in_at || todayAtt.actual_resumption_at || null;
+        const clockOutTime = todayAtt.clock_out_at || null;
+        const isClockedOut = Boolean(clockOutTime);
 
         todayStatus = {
           hasRecord: true,
           attendanceId: todayAtt.id,
           status: todayAtt.status as AttendanceStatus,
-          clockInTime: createdAt,
+          clockInTime,
           clockOutTime,
-          isClockedIn: true,
+          isClockedIn: Boolean(clockInTime) && !isClockedOut,
           isClockedOut,
         };
       }
@@ -294,6 +284,9 @@ export class ArtisanDashboardService {
           longitude,
           created_at,
           updated_at,
+          clock_in_at,
+          clock_out_at,
+          actual_resumption_at,
           project_id,
           workforce_member_id,
           projects:project_id ( id, name, project_code )
@@ -310,14 +303,8 @@ export class ArtisanDashboardService {
       const { data: recentAttData } = await recentQuery;
 
       const recentAttendance: AttendanceRecordItem[] = (recentAttData || []).map((r: any) => {
-        const createdAt = r.created_at || null;
-        const updatedAt = r.updated_at || null;
-        let isOut = false;
-        if (createdAt && updatedAt) {
-          if (new Date(updatedAt).getTime() - new Date(createdAt).getTime() > 60000) {
-            isOut = true;
-          }
-        }
+        const clockInTime = r.clock_in_at || r.actual_resumption_at || null;
+        const clockOutTime = r.clock_out_at || null;
         return {
           id: r.id,
           attendance_date: r.attendance_date,
@@ -329,9 +316,9 @@ export class ArtisanDashboardService {
           updated_at: r.updated_at,
           project_id: r.project_id,
           workforce_member_id: r.workforce_member_id,
-          clock_in_time: createdAt,
-          clock_out_time: isOut ? updatedAt : null,
-          is_clocked_out: isOut,
+          clock_in_time: clockInTime,
+          clock_out_time: clockOutTime,
+          is_clocked_out: Boolean(clockOutTime),
           projects: r.projects,
         };
       });
@@ -435,27 +422,17 @@ export class ArtisanDashboardService {
    */
   static async selfClockOut(
     attendanceId: string,
-    userId?: string
+    userId: string
   ): Promise<{ success: boolean; error: string | null }> {
     if (!isSupabaseConfigured) return { success: false, error: 'Database is not configured.' };
+    if (!userId) return { success: false, error: 'Authenticated staff identity is required to clock out.' };
 
     try {
-      if (userId) {
-        const res = await AttendanceService.clockOutNonLeadershipUser({
-          userId,
-          attendanceRecordId: attendanceId,
-        });
-        return { success: res.success, error: res.error };
-      }
-
-      const nowIso = new Date().toISOString();
-      const { error } = await supabase
-        .from('attendance_records')
-        .update({ updated_at: nowIso, actual_hours: 8, status: 'present' })
-        .eq('id', attendanceId);
-
-      if (error) return { success: false, error: error.message };
-      return { success: true, error: null };
+      const res = await AttendanceService.clockOutNonLeadershipUser({
+        userId,
+        attendanceRecordId: attendanceId,
+      });
+      return { success: res.success, error: res.error };
     } catch (err: any) {
       return { success: false, error: err instanceof Error ? err.message : 'Failed to clock out.' };
     }
@@ -477,24 +454,27 @@ export class ArtisanDashboardService {
 
       let targetProjectId = params.projectId;
       if (!targetProjectId) {
+        const todayLagos = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date());
         const { data: assign } = await supabase
           .from('project_workforce_assignments')
-          .select('project_id')
+          .select('project_id, end_date')
           .eq('workforce_member_id', profile.id)
           .eq('is_active', true)
-          .limit(1)
-          .maybeSingle();
+          .limit(5);
 
-        if (assign?.project_id) {
-          targetProjectId = assign.project_id;
-        } else {
-          const { data: proj } = await supabase.from('projects').select('id').limit(1).maybeSingle();
-          if (proj?.id) targetProjectId = proj.id;
+        const validAssign = (assign || []).find(
+          (a: any) => !a.end_date || String(a.end_date) >= todayLagos
+        );
+        if (validAssign?.project_id) {
+          targetProjectId = validAssign.project_id;
         }
       }
 
       if (!targetProjectId) {
-        return { success: false, error: 'A project must be assigned to request overtime.' };
+        return {
+          success: false,
+          error: 'No active project is assigned to your account. Ask Administration or the Project Manager to add you to the correct project.',
+        };
       }
 
       const { error } = await supabase.from('overtime_requests').insert({

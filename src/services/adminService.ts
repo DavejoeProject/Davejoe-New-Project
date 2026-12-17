@@ -548,6 +548,7 @@ export class AdminService {
           'accounts',
           'artisan',
           'social_media_manager',
+          'crm_sales',
           'rehab_inventory_cs',
           'rehab_machine_operator',
         ]);
@@ -686,6 +687,7 @@ export class AdminService {
         'accounts',
         'artisan',
         'social_media_manager',
+        'crm_sales',
         'rehab_inventory_cs',
         'rehab_machine_operator',
       ]);
@@ -1222,6 +1224,7 @@ export class AdminService {
         'procurement',
         'accounts',
         'social_media_manager',
+        'crm_sales',
         'client_partner',
         'rehab_inventory_cs',
         'rehab_machine_operator',

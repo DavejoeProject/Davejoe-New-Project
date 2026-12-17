@@ -22,6 +22,10 @@ import {
   UserCheck,
   AlertTriangle,
   FolderPlus,
+  ClipboardCheck,
+  ChevronDown,
+  ChevronUp,
+  X,
 } from 'lucide-react';
 import {
   WorkforceService,
@@ -29,6 +33,7 @@ import {
   PersonnelDirectoryMetrics,
   ALL_NINE_ROLES,
   WorkforceMemberRecord,
+  StaffReadinessIntegrityReport,
 } from '../../services/workforceService';
 import { AddWorkforceModal } from './AddWorkforceModal';
 import { EditWorkforceModal } from './EditWorkforceModal';
@@ -74,6 +79,7 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
       accounts: 0,
       artisan: 0,
       social_media_manager: 0,
+      crm_sales: 0,
     },
   });
   const [uniqueRoles, setUniqueRoles] = useState<{ slug: string; name: string }[]>(() =>
@@ -88,6 +94,14 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   const [schemaWarning, setSchemaWarning] = useState<string | null>(null);
   const [resolvingActionId, setResolvingActionId] = useState<string | null>(null);
 
+  // Staff Readiness & Integrity Report
+  const [integrityReport, setIntegrityReport] = useState<StaffReadinessIntegrityReport | null>(null);
+  const [integrityReportError, setIntegrityReportError] = useState<string | null>(null);
+  const [showIntegrityReport, setShowIntegrityReport] = useState(true);
+  const [activeIntegrityTab, setActiveIntegrityTab] = useState<
+    'missing_identity' | 'unassigned' | 'inactive' | 'expired' | 'future' | 'unlinked'
+  >('missing_identity');
+
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
@@ -100,6 +114,14 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   const [editingMember, setEditingMember] = useState<WorkforceMemberRecord | null>(null);
   const [viewingMember, setViewingMember] = useState<WorkforceMemberRecord | null>(null);
   const [assigningMember, setAssigningMember] = useState<WorkforceMemberRecord | null>(null);
+  const [assigningStaffCandidate, setAssigningStaffCandidate] = useState<PersonnelRecord | null>(null);
+  const [provisioningCandidate, setProvisioningCandidate] = useState<{
+    profileId: string;
+    fullName: string;
+    roleName: string;
+  } | null>(null);
+  const [provisionType, setProvisionType] = useState<'permanent' | 'temporary'>('permanent');
+  const [isProvisioning, setIsProvisioning] = useState(false);
 
   // Toast notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -121,14 +143,17 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
       }
       setErrorMessage(null);
 
-      const res = await WorkforceService.getCompletePersonnelDirectory({
-        search: searchQuery,
-        role: roleFilter,
-        status: statusFilter,
-        trade: tradeFilter,
-        assignmentStatus: assignmentFilter,
-        excludeLeadershipRoles: shouldExcludeLeadership,
-      });
+      const [res, reportRes] = await Promise.all([
+        WorkforceService.getCompletePersonnelDirectory({
+          search: searchQuery,
+          role: roleFilter,
+          status: statusFilter,
+          trade: tradeFilter,
+          assignmentStatus: assignmentFilter,
+          excludeLeadershipRoles: shouldExcludeLeadership,
+        }),
+        WorkforceService.getStaffReadinessIntegrityReport(),
+      ]);
 
       if (res.error) {
         setErrorMessage(res.error);
@@ -138,6 +163,13 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
         setUniqueRoles(res.uniqueRoles);
         setUniqueTrades(res.uniqueTrades);
         setSchemaWarning(res.schemaWarning || null);
+      }
+
+      if (reportRes.data) {
+        setIntegrityReport(reportRes.data);
+        setIntegrityReportError(null);
+      } else if (reportRes.error) {
+        setIntegrityReportError(reportRes.error);
       }
 
       setIsLoading(false);
@@ -151,23 +183,28 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   }, [fetchPersonnel]);
 
   const handleOpenAssignModal = async (person: PersonnelRecord) => {
-    setResolvingActionId(`assign:${person.id}`);
-    const res = await WorkforceService.ensureWorkforceMemberForStaff({
-      profileId: person.profileId,
-      workforceId: person.workforceId,
-      fullName: person.fullName,
-      phone: person.phone,
-      trade: person.trade,
-      primaryRoleSlug: person.primaryRoleSlug,
-    });
-    setResolvingActionId(null);
+    if (person.workforceId) {
+      setResolvingActionId(`assign:${person.id}`);
+      const res = await WorkforceService.getWorkforceMemberById(person.workforceId);
+      setResolvingActionId(null);
 
-    if (res.error || !res.data) {
-      setErrorMessage(res.error || 'Unable to prepare this staff member for project assignment.');
+      if (res.error || !res.data) {
+        setErrorMessage(res.error || 'Unable to load workforce record for project assignment.');
+        return;
+      }
+
+      setAssigningStaffCandidate(null);
+      setAssigningMember(res.data);
       return;
     }
 
-    setAssigningMember(res.data);
+    if (!person.profileId) {
+      setErrorMessage('Cannot assign a person without a profile or workforce ID.');
+      return;
+    }
+
+    setAssigningMember(null);
+    setAssigningStaffCandidate(person);
   };
 
   const handleOpenControlCentre = async (person: PersonnelRecord) => {
@@ -176,23 +213,41 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
       return;
     }
 
-    setResolvingActionId(`centre:${person.id}`);
-    const res = await WorkforceService.ensureWorkforceMemberForStaff({
-      profileId: person.profileId,
-      workforceId: person.workforceId,
-      fullName: person.fullName,
-      phone: person.phone,
-      trade: person.trade,
-      primaryRoleSlug: person.primaryRoleSlug,
-    });
-    setResolvingActionId(null);
-
-    if (res.error || !res.data) {
-      setErrorMessage(res.error || 'Unable to open Control Centre for this staff member.');
+    if (!person.profileId) {
+      setErrorMessage('Cannot open Control Centre without a profile or workforce record.');
       return;
     }
 
-    navigate(`${baseStaffPath}/${res.data.id}`);
+    setProvisionType('permanent');
+    setProvisioningCandidate({
+      profileId: person.profileId,
+      fullName: person.fullName,
+      roleName: person.primaryRoleName,
+    });
+  };
+
+  const handleConfirmProvisionIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!provisioningCandidate) return;
+
+    setIsProvisioning(true);
+    const res = await WorkforceService.adminProvisionWorkforceIdentity(
+      provisioningCandidate.profileId,
+      provisionType
+    );
+    setIsProvisioning(false);
+
+    if (res.error || !res.data) {
+      setErrorMessage(res.error || 'Unable to provision workforce identity.');
+      return;
+    }
+
+    const provisionedId = res.data.id;
+    const candidateName = provisioningCandidate.fullName;
+    setProvisioningCandidate(null);
+    showToast(`Provisioned ${provisionType} workforce identity for ${candidateName}.`);
+    await fetchPersonnel(true);
+    navigate(`${baseStaffPath}/${provisionedId}`);
   };
 
   // Role badge helper
@@ -403,6 +458,282 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
             );
           })}
         </div>
+      </div>
+
+      {/* Staff Readiness & Data Integrity Report */}
+      <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#E6F4EA] text-[#18b892] flex items-center justify-center">
+              <ClipboardCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Staff Readiness &amp; Data Integrity Report
+              </h2>
+              <p className="text-xs text-slate-500">
+                {integrityReport
+                  ? `${integrityReport.summary.ready_staff_count} of ${integrityReport.summary.active_staff_total} active Davejoe staff ready for deployment & daily attendance (Lagos date: ${integrityReport.server_date_lagos})`
+                  : 'Live operational audit of staff workforce identities, assignments, and attendance eligibility'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowIntegrityReport((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <span>{showIntegrityReport ? 'Hide Report' : 'Inspect Report'}</span>
+            {showIntegrityReport ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {showIntegrityReport && (
+          <div className="p-5 space-y-4">
+            {integrityReportError ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                {integrityReportError}
+              </div>
+            ) : !integrityReport ? (
+              <div className="text-xs text-slate-400 py-3">Loading live readiness report...</div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {[
+                    {
+                      key: 'missing_identity' as const,
+                      label: 'Needs Workforce ID',
+                      count: integrityReport.summary.missing_workforce_identity_count,
+                      tone: 'amber',
+                    },
+                    {
+                      key: 'unassigned' as const,
+                      label: 'Unassigned Active Staff',
+                      count: integrityReport.summary.active_staff_unassigned_count,
+                      tone: 'amber',
+                    },
+                    {
+                      key: 'inactive' as const,
+                      label: 'Inactive Workforce',
+                      count: integrityReport.summary.inactive_workforce_count,
+                      tone: 'rose',
+                    },
+                    {
+                      key: 'expired' as const,
+                      label: 'Expired Active Dates',
+                      count: integrityReport.summary.expired_active_assignments_count,
+                      tone: 'rose',
+                    },
+                    {
+                      key: 'future' as const,
+                      label: 'Future Start Dates',
+                      count: integrityReport.summary.future_assignments_count,
+                      tone: 'blue',
+                    },
+                    {
+                      key: 'unlinked' as const,
+                      label: 'Unlinked / Standalone',
+                      count: integrityReport.summary.duplicate_or_unlinked_workforce_count,
+                      tone: 'slate',
+                    },
+                  ].map((item) => {
+                    const isActive = activeIntegrityTab === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setActiveIntegrityTab(item.key)}
+                        className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                          isActive
+                            ? 'border-[#18b892] bg-emerald-50/60 shadow-2xs'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold text-slate-500 truncate">{item.label}</div>
+                        <div className="text-xl font-bold font-mono text-slate-900 mt-1">{item.count}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Integrity List */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 max-h-60 overflow-y-auto space-y-2">
+                  {activeIntegrityTab === 'missing_identity' &&
+                    (integrityReport.missing_workforce_identity.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-medium py-2 px-1">
+                        All active Davejoe staff logins have linked Workforce Directory identities.
+                      </p>
+                    ) : (
+                      integrityReport.missing_workforce_identity.map((row) => (
+                        <div
+                          key={row.profile_id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900">{row.full_name}</span>
+                            {row.email && <span className="text-slate-500 ml-2">{row.email}</span>}
+                            <span className="ml-2 text-[11px] text-slate-500">
+                              Roles: {(row.roles || []).join(', ') || 'None'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProvisioningCandidate({
+                                profileId: row.profile_id,
+                                fullName: row.full_name,
+                                roleName: (row.roles || [])[0] || 'Staff',
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-md bg-[#18b892] hover:bg-[#139c7b] text-white font-semibold cursor-pointer"
+                          >
+                            Provision Identity
+                          </button>
+                        </div>
+                      ))
+                    ))}
+
+                  {activeIntegrityTab === 'unassigned' &&
+                    (integrityReport.unassigned_active_staff.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-medium py-2 px-1">
+                        All active Davejoe staff hold at least one active project assignment.
+                      </p>
+                    ) : (
+                      integrityReport.unassigned_active_staff.map((row) => {
+                        const matchingPerson = personnel.find((p) => p.profileId === row.profile_id);
+                        return (
+                          <div
+                            key={row.profile_id}
+                            className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-bold text-slate-900">{row.full_name}</span>
+                              {row.email && <span className="text-slate-500 ml-2">{row.email}</span>}
+                              <span className="ml-2 text-[11px] text-slate-500">
+                                {row.workforce_id ? 'Identity Ready' : 'Needs Identity'}
+                              </span>
+                            </div>
+                            {matchingPerson && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenAssignModal(matchingPerson)}
+                                className="px-2.5 py-1 rounded-md bg-[#18b892] hover:bg-[#139c7b] text-white font-semibold cursor-pointer"
+                              >
+                                Assign Project
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    ))}
+
+                  {activeIntegrityTab === 'inactive' &&
+                    (integrityReport.inactive_workforce_records.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-medium py-2 px-1">
+                        No inactive or suspended workforce records detected.
+                      </p>
+                    ) : (
+                      integrityReport.inactive_workforce_records.map((row) => (
+                        <div
+                          key={row.workforce_id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900">{row.full_name}</span>
+                            <span className="ml-2 font-mono text-slate-500">{row.workforce_code}</span>
+                            <span className="ml-2 text-rose-700 font-semibold capitalize">
+                              Workforce: {row.workforce_status}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`${baseStaffPath}/${row.workforce_id}`)}
+                            className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                          >
+                            Open Control Centre
+                          </button>
+                        </div>
+                      ))
+                    ))}
+
+                  {activeIntegrityTab === 'expired' &&
+                    (integrityReport.expired_active_assignments.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-medium py-2 px-1">
+                        No expired active project assignments found.
+                      </p>
+                    ) : (
+                      integrityReport.expired_active_assignments.map((row) => (
+                        <div
+                          key={row.assignment_id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900">{row.staff_name}</span>
+                            <span className="ml-2 text-slate-600">{row.project_name}</span>
+                            <span className="ml-2 font-mono text-rose-700">Ended: {row.end_date}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`${baseStaffPath}/${row.workforce_member_id}`)}
+                            className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                          >
+                            Review Assignment
+                          </button>
+                        </div>
+                      ))
+                    ))}
+
+                  {activeIntegrityTab === 'future' &&
+                    (integrityReport.future_assignments.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-2 px-1">
+                        No upcoming future-dated project assignments queued.
+                      </p>
+                    ) : (
+                      integrityReport.future_assignments.map((row) => (
+                        <div
+                          key={row.assignment_id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900">{row.staff_name}</span>
+                            <span className="ml-2 text-slate-600">{row.project_name}</span>
+                            <span className="ml-2 font-mono text-blue-700">Starts: {row.effective_start_date}</span>
+                          </div>
+                        </div>
+                      ))
+                    ))}
+
+                  {activeIntegrityTab === 'unlinked' &&
+                    (integrityReport.duplicate_or_unlinked_identities.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-medium py-2 px-1">
+                        No unlinked or phone-only workforce records found.
+                      </p>
+                    ) : (
+                      integrityReport.duplicate_or_unlinked_identities.map((row) => (
+                        <div
+                          key={row.workforce_id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-slate-900">{row.workforce_code}</span>
+                            <span className="ml-2 text-slate-600">{row.trade}</span>
+                            <span className="ml-2 text-amber-700 font-semibold">{row.issue.replace(/_/g, ' ')}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`${baseStaffPath}/${row.workforce_id}`)}
+                            className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                          >
+                            Inspect Record
+                          </button>
+                        </div>
+                      ))
+                    ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -746,13 +1077,74 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
 
       <AssignWorkerModal
         member={assigningMember}
-        isOpen={Boolean(assigningMember)}
-        onClose={() => setAssigningMember(null)}
+        staffCandidate={assigningStaffCandidate}
+        isOpen={Boolean(assigningMember || assigningStaffCandidate)}
+        onClose={() => {
+          setAssigningMember(null);
+          setAssigningStaffCandidate(null);
+        }}
         onAssigned={(msg) => {
           showToast(msg);
           fetchPersonnel(true);
         }}
       />
+
+      {provisioningCandidate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-2xs">
+          <form
+            onSubmit={handleConfirmProvisionIdentity}
+            className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Provision Workforce Identity</h2>
+                <p className="text-xs text-slate-500">
+                  {provisioningCandidate.fullName} • {provisioningCandidate.roleName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProvisioningCandidate(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Create a strict profile-linked Workforce Directory identity so this staff account can be assigned to projects, tracked in Control Centre, and clock in for attendance.
+              </p>
+              <label className="block text-xs font-semibold text-slate-700">
+                Engagement Type <span className="text-rose-600">*</span>
+                <select
+                  value={provisionType}
+                  onChange={(e) => setProvisionType(e.target.value as 'permanent' | 'temporary')}
+                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:outline-none focus:border-[#18b892]"
+                >
+                  <option value="permanent">Permanent Staff</option>
+                  <option value="temporary">Temporary / Contract Workforce</option>
+                </select>
+              </label>
+            </div>
+            <div className="px-6 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setProvisioningCandidate(null)}
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isProvisioning}
+                className="px-4 py-2 rounded-lg bg-[#18b892] hover:bg-[#139c7b] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                {isProvisioning ? 'Provisioning...' : 'Provision & Open Control Centre'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

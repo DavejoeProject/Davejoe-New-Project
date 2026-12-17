@@ -120,6 +120,7 @@ export interface WorkforceFilter {
 export interface CreateWorkforceMemberPayload {
   workforce_code: string;
   trade: string;
+  workforce_type?: 'permanent' | 'temporary';
   status?: WorkforceStatus;
   phone?: string | null;
   emergency_contact_name?: string | null;
@@ -140,11 +141,75 @@ export interface UpdateWorkforceMemberPayload {
 
 export interface AssignWorkerPayload {
   projectId: string;
-  workforceMemberId: string;
+  workforceMemberId?: string | null;
+  staffUserId?: string | null;
+  workforceType?: 'permanent' | 'temporary';
   roleOnProject?: string | null;
+  expectedDailyHours?: number | null;
   startDate?: string | null;
   endDate?: string | null;
   notes?: string | null;
+}
+
+export interface StaffReadinessIntegrityReport {
+  generated_at: string;
+  server_date_lagos: string;
+  summary: {
+    active_staff_total: number;
+    ready_staff_count: number;
+    missing_workforce_identity_count: number;
+    active_staff_unassigned_count: number;
+    inactive_workforce_count: number;
+    expired_active_assignments_count: number;
+    future_assignments_count: number;
+    duplicate_or_unlinked_workforce_count: number;
+  };
+  missing_workforce_identity: Array<{
+    profile_id: string;
+    full_name: string;
+    email: string | null;
+    roles: string[];
+  }>;
+  unassigned_active_staff: Array<{
+    profile_id: string;
+    workforce_id: string | null;
+    full_name: string;
+    email: string | null;
+    roles: string[];
+  }>;
+  inactive_workforce_records: Array<{
+    workforce_id: string;
+    workforce_code: string;
+    profile_id: string | null;
+    full_name: string;
+    workforce_status: string;
+    profile_status: string | null;
+  }>;
+  expired_active_assignments: Array<{
+    assignment_id: string;
+    project_id: string;
+    project_name: string;
+    workforce_member_id: string;
+    workforce_code: string;
+    staff_name: string;
+    end_date: string;
+  }>;
+  future_assignments: Array<{
+    assignment_id: string;
+    project_id: string;
+    project_name: string;
+    workforce_member_id: string;
+    workforce_code: string;
+    staff_name: string;
+    effective_start_date: string;
+  }>;
+  duplicate_or_unlinked_identities: Array<{
+    workforce_id: string;
+    workforce_code: string;
+    trade: string;
+    phone: string | null;
+    issue: string;
+  }>;
 }
 
 export const ALL_NINE_ROLES: Array<{
@@ -162,6 +227,7 @@ export const ALL_NINE_ROLES: Array<{
   { slug: 'accounts', name: 'Accounts / Finance', department: 'Financial Control', badgeClasses: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   { slug: 'artisan', name: 'Artisan / Site Trades', department: 'Field Execution', badgeClasses: 'bg-orange-50 text-orange-700 border-orange-200' },
   { slug: 'social_media_manager', name: 'Social Media Manager', department: 'Digital Communications', badgeClasses: 'bg-pink-50 text-pink-700 border-pink-200' },
+  { slug: 'crm_sales', name: 'CRM Sales & Business Development', department: 'Sales & Growth', badgeClasses: 'bg-lime-50 text-lime-700 border-lime-200' },
 ];
 
 export interface PersonnelRecord {
@@ -554,6 +620,7 @@ export class WorkforceService {
       const insertData = {
         workforce_code: payload.workforce_code.trim(),
         trade: payload.trade.trim(),
+        workforce_type: payload.workforce_type || 'permanent',
         status: payload.status || 'active',
         phone: payload.phone?.trim() || null,
         emergency_contact_name: payload.emergency_contact_name?.trim() || null,
@@ -673,7 +740,8 @@ export class WorkforceService {
   }
 
   /**
-   * Assigns a workforce member to a project in public.project_workforce_assignments
+   * Assigns a workforce member (or active internal staff profile with workforceType)
+   * to a project using the atomic assign_staff_to_project RPC with fallback.
    */
   static async assignWorkerToProject(
     payload: AssignWorkerPayload
@@ -683,6 +751,48 @@ export class WorkforceService {
     }
 
     try {
+      const expectedHours =
+        payload.expectedDailyHours !== undefined && payload.expectedDailyHours !== null
+          ? Number(payload.expectedDailyHours)
+          : 8;
+
+      if (Number.isNaN(expectedHours) || expectedHours <= 0 || expectedHours > 24) {
+        return { error: 'Expected daily hours must be between 0.5 and 24.' };
+      }
+
+      if (payload.startDate && payload.endDate && payload.endDate < payload.startDate) {
+        return { error: 'Assignment end date cannot be earlier than the start date.' };
+      }
+
+      const rpcRes = await supabase.rpc('assign_staff_to_project', {
+        p_project_id: payload.projectId,
+        p_workforce_member_id: payload.workforceMemberId || null,
+        p_staff_user_id: payload.staffUserId || null,
+        p_workforce_type: payload.workforceType || null,
+        p_role_on_project: payload.roleOnProject?.trim() || null,
+        p_expected_daily_hours: expectedHours,
+        p_start_date: payload.startDate || null,
+        p_end_date: payload.endDate || null,
+        p_notes: payload.notes?.trim() || null,
+      });
+
+      if (!rpcRes.error) {
+        return { error: null };
+      }
+
+      const rpcMissing =
+        rpcRes.error.code === '42883' ||
+        rpcRes.error.code === 'PGRST202' ||
+        (rpcRes.error.message || '').toLowerCase().includes('could not find the function');
+
+      if (!rpcMissing) {
+        return { error: rpcRes.error.message };
+      }
+
+      if (!payload.workforceMemberId) {
+        return { error: 'Deploy the latest database migration before provisioning and assigning staff in one step.' };
+      }
+
       const { data: existingActive } = await supabase
         .from('project_workforce_assignments')
         .select('id')
@@ -704,6 +814,7 @@ export class WorkforceService {
         project_id: payload.projectId,
         workforce_member_id: payload.workforceMemberId,
         role_on_project: payload.roleOnProject?.trim() || null,
+        expected_daily_hours: expectedHours,
         start_date: payload.startDate || null,
         end_date: payload.endDate || null,
         notes: payload.notes?.trim() || null,
@@ -750,12 +861,82 @@ export class WorkforceService {
   }
 
   /**
+   * Provisions a strict profile_id-linked Workforce Directory identity for an active Davejoe staff profile.
+   */
+  static async adminProvisionWorkforceIdentity(
+    profileId: string,
+    workforceType: 'permanent' | 'temporary' = 'permanent'
+  ): Promise<{ data: WorkforceMemberRecord | null; error: string | null }> {
+    if (!isSupabaseConfigured) {
+      return { data: null, error: 'Database is not configured.' };
+    }
+    if (!profileId) {
+      return { data: null, error: 'Staff profile ID is required.' };
+    }
+
+    try {
+      const { data: workforceId, error } = await supabase.rpc('admin_provision_workforce_identity', {
+        p_profile_id: profileId,
+        p_workforce_type: workforceType,
+      });
+
+      if (error || typeof workforceId !== 'string' || !workforceId) {
+        return { data: null, error: error?.message || 'Unable to provision workforce identity.' };
+      }
+
+      return await this.getWorkforceMemberById(workforceId);
+    } catch (err: any) {
+      return { data: null, error: err?.message || 'Failed to provision workforce identity.' };
+    }
+  }
+
+  /**
+   * Fetches the real database-backed Staff Readiness & Data Integrity Report.
+   */
+  static async getStaffReadinessIntegrityReport(): Promise<{
+    data: StaffReadinessIntegrityReport | null;
+    error: string | null;
+  }> {
+    if (!isSupabaseConfigured) {
+      return { data: null, error: 'Database is not configured.' };
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('get_staff_readiness_integrity_report');
+      if (!error && data) {
+        return { data: data as StaffReadinessIntegrityReport, error: null };
+      }
+
+      const rpcMissing =
+        error?.code === '42883' ||
+        error?.code === 'PGRST202' ||
+        (error?.message || '').toLowerCase().includes('could not find the function');
+
+      if (!rpcMissing && error) {
+        return { data: null, error: error.message };
+      }
+
+      return {
+        data: null,
+        error: 'Database migration "20261217170000_staff_access_attendance_reliability.sql" is required for the live integrity report RPC.',
+      };
+    } catch (err: any) {
+      return {
+        data: null,
+        error: err?.message || 'Failed to load staff readiness integrity report.',
+      };
+    }
+  }
+
+  /**
    * Resolves or creates a public.workforce_members identity for any registered staff user
    * so Admin/Management/Exec can assign them to projects or open their Control Centre.
    */
   static async ensureWorkforceMemberForStaff(person: {
     profileId?: string | null;
     workforceId?: string | null;
+    projectId?: string | null;
+    workforceType?: 'permanent' | 'temporary';
     fullName: string;
     phone?: string | null;
     trade?: string | null;
@@ -774,64 +955,49 @@ export class WorkforceService {
         return { data: null, error: 'Cannot resolve workforce record without a profile or workforce ID.' };
       }
 
-      // 1. Check if a workforce_members record already exists for this profile
-      const { data: existingByProfile } = await supabase
+      const { data: existingByProfile, error: lookupError } = await supabase
         .from('workforce_members')
         .select('id')
         .eq('profile_id', person.profileId)
         .limit(1)
         .maybeSingle();
 
+      if (lookupError) {
+        return { data: null, error: lookupError.message };
+      }
       if (existingByProfile?.id) {
         return await this.getWorkforceMemberById(existingByProfile.id);
       }
 
-      // 2. Try server-side SECURITY DEFINER RPC ensure_user_workforce_member
-      const { data: rpcWfId, error: rpcErr } = await supabase.rpc('ensure_user_workforce_member', {
-        p_user_id: person.profileId,
+      if (!person.projectId) {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user?.id !== person.profileId) {
+          return { data: null, error: 'A project-authorized manager must provision another staff member through a project assignment.' };
+        }
+        const { data: ownId, error: ownError } = await supabase.rpc('ensure_user_workforce_member', {
+          p_user_id: person.profileId,
+        });
+        if (ownError || typeof ownId !== 'string' || !ownId) {
+          return { data: null, error: ownError?.message || 'Unable to provision your staff identity.' };
+        }
+        return await this.getWorkforceMemberById(ownId);
+      }
+
+      if (!person.workforceType) {
+        return { data: null, error: 'Choose whether this staff member is permanent or temporary before linking the Workforce Directory record.' };
+      }
+
+      const { data: workforceId, error: provisionError } = await supabase.rpc('ensure_project_staff_workforce_member', {
+        p_project_id: person.projectId,
+        p_staff_user_id: person.profileId,
+        p_workforce_type: person.workforceType,
       });
 
-      if (!rpcErr && typeof rpcWfId === 'string' && rpcWfId) {
-        return await this.getWorkforceMemberById(rpcWfId);
+      if (provisionError || typeof workforceId !== 'string' || !workforceId) {
+        return { data: null, error: provisionError?.message || 'Unable to provision this staff account for the selected project.' };
       }
 
-      // 3. Direct insert fallback if RPC is unavailable or user status requires direct linking
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      const normSlug = normalizeRoleKey(person.primaryRoleSlug) || person.primaryRoleSlug || 'staff';
-      const prefixMap: Record<string, string> = {
-        supervisor: 'SUP',
-        technical: 'QC',
-        procurement: 'LOG',
-        accounts: 'ACC',
-        artisan: 'ART',
-        social_media_manager: 'SMM',
-        admin: 'ADM',
-      };
-      const prefix = prefixMap[normSlug] || 'STF';
-      const randSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-
-      const { data: inserted, error: insertError } = await supabase
-        .from('workforce_members')
-        .insert({
-          workforce_code: `${prefix}-${randSuffix}`,
-          trade: person.trade?.trim() || 'Enterprise Staff',
-          status: 'active',
-          phone: person.phone?.trim() || null,
-          profile_id: person.profileId,
-          created_by: user?.id || null,
-          notes: `Linked from Staff Directory (${person.fullName})`,
-        })
-        .select('id')
-        .single();
-
-      if (insertError) {
-        return { data: null, error: insertError.message };
-      }
-
-      return await this.getWorkforceMemberById(inserted.id);
+      return await this.getWorkforceMemberById(workforceId);
     } catch (err: any) {
       return {
         data: null,
@@ -931,6 +1097,7 @@ export class WorkforceService {
           accounts: 0,
           artisan: 0,
           social_media_manager: 0,
+          crm_sales: 0,
         },
       },
       uniqueRoles: baseRoles.map((r) => ({ slug: r.slug, name: r.name })),
@@ -1109,6 +1276,7 @@ export class WorkforceService {
         'accounts',
         'artisan',
         'social_media_manager',
+        'crm_sales',
       ]);
 
       const priorityOrder = [
@@ -1120,6 +1288,7 @@ export class WorkforceService {
         'procurement',
         'accounts',
         'social_media_manager',
+        'crm_sales',
         'artisan',
       ];
 
@@ -1276,6 +1445,7 @@ export class WorkforceService {
         accounts: 0,
         artisan: 0,
         social_media_manager: 0,
+        crm_sales: 0,
       };
 
       for (const p of records) {

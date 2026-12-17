@@ -27,6 +27,7 @@ export type StandardRoleKey =
   | 'accounts'
   | 'artisan'
   | 'social_media_manager'
+  | 'crm_sales'
   | 'client_partner'
   | 'rehab_inventory_cs'
   | 'rehab_machine_operator';
@@ -111,6 +112,12 @@ export const ROLE_CONFIGS: Record<StandardRoleKey, RoleConfig> = {
       'social media',
     ],
   },
+  crm_sales: {
+    key: 'crm_sales',
+    label: 'CRM Sales & Business Development',
+    route: '/crm',
+    aliases: ['crm_sales', 'crm sales', 'sales', 'business development', 'sales representative'],
+  },
   client_partner: {
     key: 'client_partner',
     label: 'Client / Project Partner',
@@ -170,6 +177,7 @@ export function normalizeRoleKey(roleInput: string | null | undefined): Standard
   if (normalizedSlug === 'procurement') return 'procurement';
   if (normalizedSlug === 'accounts') return 'accounts';
   if (normalizedSlug === 'social_media_manager') return 'social_media_manager';
+  if (normalizedSlug === 'crm_sales') return 'crm_sales';
   if (normalizedSlug === 'client_partner') return 'client_partner';
   if (normalizedSlug === 'rehab_inventory_cs') return 'rehab_inventory_cs';
   if (normalizedSlug === 'rehab_machine_operator') return 'rehab_machine_operator';
@@ -205,6 +213,7 @@ export function normalizeRoleKey(roleInput: string | null | undefined): Standard
   if (cleaned.includes('account') || cleaned.includes('finance')) return 'accounts';
   if (cleaned.includes('artisan') || cleaned.includes('workforce')) return 'artisan';
   if (cleaned.includes('social media')) return 'social_media_manager';
+  if (cleaned.includes('crm') || cleaned.includes('business development') || cleaned.includes('sales representative')) return 'crm_sales';
   if (cleaned.includes('client partner') || cleaned.includes('project partner') || cleaned === 'client') return 'client_partner';
 
   return null;
@@ -365,9 +374,10 @@ export class AuthService {
       { id: '7', name: 'Artisan / Workforce', slug: 'artisan' },
       { id: '8', name: 'Executive Director — Business Operations & Strategy', slug: 'executive_director' },
       { id: '9', name: 'Social Media Manager', slug: 'social_media_manager' },
-      { id: '10', name: 'Client / Project Partner', slug: 'client_partner' },
-      { id: '11', name: 'Rehab Factory Inventory & CS Officer', slug: 'rehab_inventory_cs' },
-      { id: '12', name: 'Rehab Machine Operator', slug: 'rehab_machine_operator' },
+      { id: '10', name: 'CRM Sales & Business Development', slug: 'crm_sales' },
+      { id: '11', name: 'Client / Project Partner', slug: 'client_partner' },
+      { id: '12', name: 'Rehab Factory Inventory & CS Officer', slug: 'rehab_inventory_cs' },
+      { id: '13', name: 'Rehab Machine Operator', slug: 'rehab_machine_operator' },
     ];
   }
 
@@ -702,9 +712,10 @@ export class AuthService {
     try {
       const { data, error } = await supabase
         .from('user_company_access')
-        .select('is_active, companies(slug)')
+        .select('is_active, membership_status, companies(slug)')
         .eq('user_id', userId)
-        .eq('is_active', true);
+        .eq('is_active', true)
+        .eq('membership_status', 'active');
 
       if (error) {
         return { slugs: [], tableAvailable: false };
@@ -903,6 +914,7 @@ const activeRoles: StandardRoleKey[] = [
   'accounts',
   'artisan',
   'social_media_manager',
+  'crm_sales',
   'client_partner',
   'rehab_inventory_cs',
   'rehab_machine_operator',
@@ -1074,6 +1086,7 @@ const activeRoles: StandardRoleKey[] = [
       'rehab_machine_operator',
       'artisan',
       'social_media_manager',
+      'crm_sales',
       'client_partner',
     ];
 

@@ -823,7 +823,7 @@ export class SiteSupervisorService {
   }
 
   /**
-   * Fetches workers assigned to a specific project
+   * Fetches active, non-expired workers assigned to a specific project
    */
   static async getProjectWorkforce(projectId: string): Promise<{
     workers: Array<{
@@ -834,6 +834,7 @@ export class SiteSupervisorService {
       status: string;
       role_on_project: string | null;
       start_date: string | null;
+      end_date: string | null;
     }>;
     error: string | null;
   }> {
@@ -841,12 +842,14 @@ export class SiteSupervisorService {
 
     try {
       await ensureValidSession();
+      const todayLagos = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date());
       const { data, error } = await supabase
         .from('project_workforce_assignments')
         .select(`
           id,
           role_on_project,
           start_date,
+          end_date,
           workforce_members:workforce_member_id (
             id,
             workforce_code,
@@ -865,24 +868,33 @@ export class SiteSupervisorService {
 
       if (error) return { workers: [], error: error.message };
 
-      const workers = (data || []).map((item: any) => {
-        const m = item.workforce_members;
-        const prof = m?.profiles;
-        const name =
-          prof?.display_name ||
-          `${prof?.first_name || ''} ${prof?.last_name || ''}`.trim() ||
-          `Artisan ${m?.workforce_code || '---'}`;
+      const workers = (data || [])
+        .filter((item: any) => {
+          const m = item.workforce_members;
+          const workerStatus = String(m?.status || '').toLowerCase().trim();
+          if (!m?.id || workerStatus !== 'active') return false;
+          if (item.end_date && String(item.end_date) < todayLagos) return false;
+          return true;
+        })
+        .map((item: any) => {
+          const m = item.workforce_members;
+          const prof = m?.profiles;
+          const name =
+            prof?.display_name ||
+            `${prof?.first_name || ''} ${prof?.last_name || ''}`.trim() ||
+            `Artisan ${m?.workforce_code || '---'}`;
 
-        return {
-          id: m?.id || item.id,
-          workforce_code: m?.workforce_code || '---',
-          name,
-          trade: m?.trade || 'Artisan',
-          status: m?.status || 'active',
-          role_on_project: item.role_on_project || null,
-          start_date: item.start_date || null,
-        };
-      });
+          return {
+            id: m.id,
+            workforce_code: m?.workforce_code || '---',
+            name,
+            trade: m?.trade || 'Artisan',
+            status: m?.status || 'active',
+            role_on_project: item.role_on_project || null,
+            start_date: item.start_date || null,
+            end_date: item.end_date || null,
+          };
+        });
 
       return { workers, error: null };
     } catch (err: any) {

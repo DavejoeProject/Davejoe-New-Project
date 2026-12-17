@@ -495,13 +495,19 @@ export class ProjectControlService {
     }
 
     try {
-      const dirRes = await WorkforceService.getCompletePersonnelDirectory({
-        excludeLeadershipRoles: true,
-      });
+      const dirRes = await WorkforceService.getCompletePersonnelDirectory();
 
       if (!dirRes.error && dirRes.data.length > 0) {
         const formatted = dirRes.data
-          .filter((p) => p.status !== 'suspended' && p.status !== 'inactive' && (p.workforceId || p.profileId))
+          .filter((p) => {
+            const internalRoles = new Set([
+              'management','executive_director','admin','supervisor','technical',
+              'procurement','accounts','artisan','social_media_manager','crm_sales',
+            ]);
+            const hasWorkforce = Boolean(p.workforceId);
+            const hasRecognizedRole = internalRoles.has(String(p.primaryRoleSlug || '').toLowerCase());
+            return p.status === 'active' && (hasWorkforce || (p.profileId && hasRecognizedRole));
+          })
           .map((p) => {
             const roleLabels =
               p.assignedRoles.length > 0
@@ -568,11 +574,13 @@ export class ProjectControlService {
   }
 
   /**
-   * Assigns a real workforce member or staff profile to a project
+   * Assigns a real workforce member or staff profile to a project via atomic RPC
    */
   static async assignWorkforce(payload: {
     projectId: string;
     workforceMemberId: string;
+    roleOnProject?: string | null;
+    expectedDailyHours?: number | null;
     startDate?: string | null;
     endDate?: string | null;
     notes?: string | null;
@@ -580,18 +588,60 @@ export class ProjectControlService {
     phone?: string | null;
     trade?: string | null;
     primaryRoleSlug?: string;
+    workforceType?: 'permanent' | 'temporary';
   }): Promise<{ error: string | null }> {
     if (!isSupabaseConfigured) {
       return { error: 'Database is not configured.' };
     }
 
     try {
+      const isProfileTarget = payload.workforceMemberId.startsWith('profile:');
+      const staffUserId = isProfileTarget ? payload.workforceMemberId.replace('profile:', '') : null;
+      const expectedHours =
+        payload.expectedDailyHours !== undefined && payload.expectedDailyHours !== null
+          ? Number(payload.expectedDailyHours)
+          : 8;
+
+      if (Number.isNaN(expectedHours) || expectedHours <= 0 || expectedHours > 24) {
+        return { error: 'Expected daily hours must be between 0.5 and 24.' };
+      }
+      if (payload.startDate && payload.endDate && payload.endDate < payload.startDate) {
+        return { error: 'Assignment end date cannot be earlier than the start date.' };
+      }
+
+      const rpcRes = await supabase.rpc('assign_staff_to_project', {
+        p_project_id: payload.projectId,
+        p_workforce_member_id: isProfileTarget ? null : payload.workforceMemberId,
+        p_staff_user_id: staffUserId,
+        p_workforce_type: payload.workforceType || null,
+        p_role_on_project: payload.roleOnProject?.trim() || null,
+        p_expected_daily_hours: expectedHours,
+        p_start_date: payload.startDate || null,
+        p_end_date: payload.endDate || null,
+        p_notes: payload.notes?.trim() || null,
+      });
+
+      if (!rpcRes.error) {
+        return { error: null };
+      }
+
+      const rpcMissing =
+        rpcRes.error.code === '42883' ||
+        rpcRes.error.code === 'PGRST202' ||
+        (rpcRes.error.message || '').toLowerCase().includes('could not find the function');
+
+      if (!rpcMissing) {
+        return { error: rpcRes.error.message };
+      }
+
       let resolvedWorkforceId = payload.workforceMemberId;
 
       if (resolvedWorkforceId.startsWith('profile:')) {
         const profileId = resolvedWorkforceId.replace('profile:', '');
         const ensured = await WorkforceService.ensureWorkforceMemberForStaff({
           profileId,
+          projectId: payload.projectId,
+          workforceType: payload.workforceType,
           fullName: payload.displayName || 'Staff Member',
           phone: payload.phone,
           trade: payload.trade,
@@ -623,6 +673,8 @@ export class ProjectControlService {
       const { error } = await supabase.from('project_workforce_assignments').insert({
         project_id: payload.projectId,
         workforce_member_id: resolvedWorkforceId,
+        role_on_project: payload.roleOnProject?.trim() || null,
+        expected_daily_hours: expectedHours,
         start_date: payload.startDate || null,
         end_date: payload.endDate || null,
         notes: payload.notes?.trim() || null,
@@ -654,7 +706,7 @@ export class ProjectControlService {
             await supabase.from('project_members').insert({
               project_id: payload.projectId,
               user_id: wfRow.profile_id,
-              role: payload.primaryRoleSlug || wfRow.trade || 'staff',
+              role: payload.roleOnProject?.trim() || payload.primaryRoleSlug || wfRow.trade || 'staff',
             });
           }
         }

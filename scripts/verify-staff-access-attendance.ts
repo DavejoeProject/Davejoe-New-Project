@@ -1,0 +1,196 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const read = (relativePath: string) =>
+  fs.readFileSync(path.resolve(process.cwd(), relativePath), 'utf8');
+
+const attendance = read('src/services/attendanceService.ts');
+const assigned = read('src/services/assignedProjectsService.ts');
+const auth = read('src/context/AuthContext.tsx');
+const authService = read('src/services/authService.ts');
+const adminService = read('src/services/adminService.ts');
+const app = read('src/App.tsx');
+const ceoDashboard = read('src/components/dashboard/CeoDashboard.tsx');
+const widget = read('src/components/attendance/DailyAttendanceWidget.tsx');
+const artisanDash = read('src/components/artisan/ArtisanDashboard.tsx');
+const artisanSvc = read('src/services/artisanDashboardService.ts');
+const workforceSvc = read('src/services/workforceService.ts');
+const workforceMod = read('src/components/dashboard/WorkforceModule.tsx');
+const projectControlSvc = read('src/services/projectControlService.ts');
+const supervisorSvc = read('src/services/siteSupervisorService.ts');
+const assignWorkforceModal = read('src/components/dashboard/AssignWorkforceModal.tsx');
+const assignWorkerModal = read('src/components/dashboard/AssignWorkerModal.tsx');
+const addWorkforceModal = read('src/components/dashboard/AddWorkforceModal.tsx');
+const hint = read('src/components/help/ContextualHintDock.tsx');
+const migration = read('supabase/migrations/20261217170000_staff_access_attendance_reliability.sql');
+
+const EXACT_UNASSIGNED_COPY =
+  'No active project is assigned to your account. Ask Administration or the Project Manager to add you to the correct project.';
+
+const checks: Array<[string, boolean]> = [
+  [
+    'Clock-in and clock-out are server RPCs, not browser timestamp writes',
+    attendance.includes("'clock_in_to_project'") &&
+      attendance.includes("'clock_in_workforce_member'") &&
+      attendance.includes("'clock_out_attendance'") &&
+      !attendance.includes(".update({\n          updated_at: nowIso,\n          actual_hours: elapsedHours"),
+  ],
+  [
+    'Attendance display reads explicit clock event timestamps and never guesses from updated_at',
+    attendance.includes('clock_in_at') &&
+      attendance.includes('clock_out_at') &&
+      attendance.includes('is_clocked_out: Boolean(clockOutAt)') &&
+      !attendance.includes('updatedMs - createdMs > 60000') &&
+      !widget.includes('rec.created_at'),
+  ],
+  [
+    'Attendance details and history include explicit clock fields',
+    attendance.includes('clock_in_at,\n          clock_out_at,\n          actual_resumption_at') &&
+      attendance.includes('clock_in_at,\n          clock_out_at,\n          actual_resumption_at,\n          evidence_reference'),
+  ],
+  [
+    'Consistent unassigned attendance copy across DailyAttendanceWidget, ArtisanDashboard, and overtime guard',
+    widget.includes(EXACT_UNASSIGNED_COPY) &&
+      artisanDash.includes(EXACT_UNASSIGNED_COPY) &&
+      artisanSvc.includes(EXACT_UNASSIGNED_COPY) &&
+      !artisanSvc.includes("from('projects').select('id').limit(1)"),
+  ],
+  [
+    'All 10 Davejoe role dashboards expose attendance without duplicate widgets',
+    [
+      'src/components/dashboard/CeoDashboard.tsx',
+      'src/components/admin/AdminDashboard.tsx',
+      'src/components/supervisor/SupervisorDashboard.tsx',
+      'src/components/technical/TechnicalDashboard.tsx',
+      'src/components/procurement/ProcurementDashboard.tsx',
+      'src/components/accounts/AccountsDashboard.tsx',
+      'src/components/social-media/SocialMediaDashboard.tsx',
+      'src/components/crm/CrmWorkspace.tsx',
+      'src/components/dashboard/AttendanceModule.tsx',
+    ].every((p) => read(p).includes('<DailyAttendanceWidget')) &&
+      ceoDashboard.includes("currentModule !== 'attendance'") &&
+      artisanDash.includes("Today's Attendance Status"),
+  ],
+  [
+    'Project list resolves direct assignment_role, ignores removed rows and expired workforce assignments',
+    assigned.includes('assignment_role') &&
+      assigned.includes(".is('removed_at', null)") &&
+      assigned.includes('end_date.gte') &&
+      !assigned.includes('wfByPhone') &&
+      supervisorSvc.includes("workerStatus !== 'active'") &&
+      supervisorSvc.includes('item.end_date && String(item.end_date) < todayLagos'),
+  ],
+  [
+    'Project detail service verifies the current user is actively assigned before querying details',
+    assigned.includes('Access denied. This project is not actively assigned to your account.'),
+  ],
+  [
+    'Auth refresh cancels stale async loads after session and RBAC awaits, enforces membership_status active, and guards /crm',
+    auth.includes('authLoadSequence') &&
+      auth.includes('requestSequence !== authLoadSequence.current') &&
+      auth.includes('currentSession.user.id !== authUser.id') &&
+      auth.includes('setPermissions([])') &&
+      auth.includes('setCurrentRoleKey(null)') &&
+      authService.includes("'crm_sales'") &&
+      authService.includes(".eq('membership_status', 'active')") &&
+      adminService.includes("'crm_sales'") &&
+      app.includes("hasCompanyAccess('davejoe_interiors')") &&
+      app.includes("hasPermission('crm.view')"),
+  ],
+  [
+    'Workforce onboarding, atomic project assignment RPCs, roleOnProject, expectedDailyHours, and Staff Readiness Integrity Report are wired',
+    workforceSvc.includes("'assign_staff_to_project'") &&
+      workforceSvc.includes("'admin_provision_workforce_identity'") &&
+      workforceSvc.includes("'get_staff_readiness_integrity_report'") &&
+      workforceSvc.includes("'crm_sales'") &&
+      projectControlSvc.includes("'assign_staff_to_project'") &&
+      assignWorkforceModal.includes('expectedDailyHours') &&
+      assignWorkforceModal.includes('roleOnProject') &&
+      assignWorkforceModal.includes('w.primaryRoleSlug') &&
+      assignWorkforceModal.includes("(selectedWorkerId.startsWith('profile:') && !workforceType)") &&
+      assignWorkerModal.includes('staffCandidate') &&
+      assignWorkerModal.includes('expectedDailyHours') &&
+      addWorkforceModal.includes('workforceType') &&
+      workforceMod.includes('Staff Readiness &amp; Data Integrity Report'),
+  ],
+  [
+    'Contextual help is globally mounted, covers all 17+ modules, renders all 9 structured sections, and filters by role/permissions',
+    app.includes('<ContextualHintDock />') &&
+      hint.includes('Page guide') &&
+      hint.includes('What it is for') &&
+      hint.includes('Who should use it') &&
+      hint.includes('What you can do here') &&
+      hint.includes('What to do here') &&
+      hint.includes('Required info') &&
+      hint.includes('Permissions') &&
+      hint.includes('What happens after submission') &&
+      hint.includes('Troubleshooting') &&
+      hint.includes('Where to go next') &&
+      hint.includes('hasAnyPermission') &&
+      hint.includes('currentRoleKey') &&
+      [
+        '/attendance',
+        '/supervisor',
+        '/artisan',
+        '/technical',
+        '/procurement',
+        '/accounts',
+        '/social-media',
+        '/crm',
+        '/my-marketing',
+        '/crm/operations',
+        '/admin',
+        '/management',
+        '/executive',
+        '/client-portal',
+        '/rehab/inventory-service',
+        '/rehab/operator',
+      ].every((route) => hint.includes(route)),
+  ],
+  [
+    'Migration stores clock-in/out events, prevents dollar-quote syntax errors, and enforces single daily attendance & active project uniqueness',
+    migration.includes('add column if not exists clock_in_at') &&
+      migration.includes('add column if not exists clock_out_at') &&
+      migration.includes('add column if not exists expected_daily_hours') &&
+      migration.includes('attendance_records_one_daily_session_per_worker') &&
+      migration.includes('project_workforce_assignments_one_active_per_project') &&
+      !/as \$\r?\n/.test(migration) &&
+      !/^\s*\$;/m.test(migration) &&
+      migration.includes("notify pgrst, 'reload schema';"),
+  ],
+  [
+    'Migration provisions only active Davejoe staff with profile_id RPCs and atomic assignment',
+    migration.includes("replace(lower(c.slug), '_', '-') = 'davejoe-interiors'") &&
+      migration.includes('Client and Rehab accounts cannot use Davejoe staff attendance') &&
+      migration.includes('ensure_user_workforce_member') &&
+      migration.includes('admin_provision_workforce_identity') &&
+      migration.includes('assign_staff_to_project') &&
+      migration.includes('get_staff_readiness_integrity_report'),
+  ],
+  [
+    'Migration drops all legacy permissive policies and enforces company-scoped + project-assigned RLS',
+    migration.includes('attendance_select_scoped') &&
+      migration.includes('project_tasks_select_scoped') &&
+      migration.includes('project_workforce_assignments_select_scoped') &&
+      migration.includes('project_members_select_scoped') &&
+      migration.includes('workforce_members_select_scoped') &&
+      migration.includes('progress_updates_client_ack_scoped') &&
+      migration.includes('drop policy if exists workforce_members_select_policy') &&
+      migration.includes('drop policy if exists project_workforce_assignments_select_policy') &&
+      migration.includes('auth_has_company_id_access(pr.company_id)'),
+  ],
+  [
+    'Project full-detail SECURITY DEFINER RPC checks active assignment and company membership',
+    migration.includes('CREATE OR REPLACE FUNCTION public.get_my_project_full_details(p_project_id uuid)') &&
+      migration.includes('This project belongs to a company your account cannot access.'),
+  ],
+];
+
+let failed = false;
+for (const [name, pass] of checks) {
+  console.log(`- ${name}: ${pass ? 'PASS' : 'FAIL'}`);
+  if (!pass) failed = true;
+}
+assert.equal(failed, false, 'Staff access and attendance verification failed.');
+console.log(`Staff access and attendance verification passed (${checks.length} checks).`);

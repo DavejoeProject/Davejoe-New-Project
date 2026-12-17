@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
+import { getRouteForRole } from '../../services/authService';
+import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
+import { CRM_OPERATIONS_PERMISSIONS } from './CrmRouteGuard';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CheckCircle2,
   ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard, Loader2,
@@ -43,7 +46,7 @@ const money = (amount: number, currency = 'NGN') => new Intl.NumberFormat('en-NG
 }).format(amount || 0);
 
 export const CrmWorkspace: React.FC = () => {
-  const { user, profile, permissions, logout } = useAuth();
+  const { user, profile, permissions, currentRoleKey, logout, hasRole } = useAuth();
   const navigate = useNavigate();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
@@ -85,6 +88,11 @@ export const CrmWorkspace: React.FC = () => {
   const canManagePipeline = permissions.includes('crm.pipeline.manage');
   const canManageTasks = permissions.includes('crm.tasks.manage');
   const canConvertLeads = canManageLeads && canManageOpportunities;
+  const canAccessOperations = CRM_OPERATIONS_PERMISSIONS.some((perm) => permissions.includes(perm));
+  const mainDashboardRoute =
+    currentRoleKey && currentRoleKey !== 'crm_sales'
+      ? getRouteForRole(currentRoleKey)
+      : null;
   const activeCompany = companies.find(c => c.id === companyId);
 
   const loadCompanies = useCallback(async () => {
@@ -429,9 +437,20 @@ export const CrmWorkspace: React.FC = () => {
         <header className="sticky top-0 z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-5 py-4 shadow-sm shadow-slate-200/30 backdrop-blur-xl sm:px-8">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer relationship management</p><h1 className="mt-1 text-xl font-bold tracking-tight">{nav.find(n => n.id === tab)?.label}</h1></div>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => navigate('/management')} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
-              <LayoutDashboard size={16}/> Main dashboard
-            </button>
+            {canAccessOperations && (
+              <button
+                type="button"
+                onClick={() => navigate('/crm/operations')}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+              >
+                <Settings2 size={16} /> CRM Operations
+              </button>
+            )}
+            {mainDashboardRoute && mainDashboardRoute !== '/crm' && mainDashboardRoute !== '/login' && (
+              <button type="button" onClick={() => navigate(mainDashboardRoute)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800">
+                <LayoutDashboard size={16}/> Main dashboard
+              </button>
+            )}
             <label className="relative">
               <Building2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
               <select aria-label="Select company" value={companyId} onChange={e => setCompanyId(e.target.value)} className="h-10 max-w-[220px] appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm font-semibold outline-none focus:border-emerald-600">
@@ -442,6 +461,11 @@ export const CrmWorkspace: React.FC = () => {
         </header>
 
         <div className="mx-auto max-w-[1600px] p-5 sm:p-8">
+          {hasRole('crm_sales') && (
+            <div className="mb-6">
+              <DailyAttendanceWidget />
+            </div>
+          )}
           {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           {!companies.length && !loading && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Your account does not currently have an active company membership for CRM.</div>}
           {loading ? <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500"><Loader2 className="animate-spin" size={18}/> Loading company CRM…</div> : activeCompany && <>

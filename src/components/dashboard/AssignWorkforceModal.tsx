@@ -41,6 +41,9 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [workforceType, setWorkforceType] = useState<'' | 'permanent' | 'temporary'>('');
+  const [roleOnProject, setRoleOnProject] = useState('');
+  const [expectedDailyHours, setExpectedDailyHours] = useState('8');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -90,22 +93,29 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
     setStartDate(new Date().toISOString().split('T')[0]);
     setEndDate('');
     setNotes('');
+    setWorkforceType('');
+    setRoleOnProject('');
+    setExpectedDailyHours('8');
 
     loadData();
   }, [isOpen, projectId]);
 
   if (!isOpen) return null;
 
-  // Filtered workers
+  // Filtered workers (search by name, code, trade, or role)
   const filteredWorkers = workers.filter((w) => {
     if (!searchFilter.trim()) return true;
     const term = searchFilter.toLowerCase().trim();
     return (
       w.displayName.toLowerCase().includes(term) ||
       w.workforce_code.toLowerCase().includes(term) ||
-      (w.trade || '').toLowerCase().includes(term)
+      (w.trade || '').toLowerCase().includes(term) ||
+      (w.rawTrade || '').toLowerCase().includes(term) ||
+      (w.primaryRoleSlug || '').toLowerCase().includes(term)
     );
   });
+
+  const selectedWorkerRecord = workers.find((w) => w.id === selectedWorkerId);
 
   const performAssignment = async (keepOpen: boolean): Promise<boolean> => {
     setFormError(null);
@@ -122,11 +132,29 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
     }
 
     const selectedStaff = workers.find((w) => w.id === selectedWorkerId);
+    const isUnlinkedStaffProfile = selectedWorkerId.startsWith('profile:');
+    if (isUnlinkedStaffProfile && !workforceType) {
+      setFormError('Choose Permanent or Temporary for this staff member before assigning the project.');
+      return false;
+    }
+
+    const parsedHours = Number(expectedDailyHours || 8);
+    if (Number.isNaN(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+      setFormError('Expected daily hours must be between 0.5 and 24.');
+      return false;
+    }
+
+    if (startDate && endDate && endDate < startDate) {
+      setFormError('Expected end date cannot be earlier than the assignment start date.');
+      return false;
+    }
 
     setIsSubmitting(true);
     const res = await ProjectControlService.assignWorkforce({
       projectId,
       workforceMemberId: selectedWorkerId,
+      roleOnProject: roleOnProject.trim() || null,
+      expectedDailyHours: parsedHours,
       startDate: startDate || null,
       endDate: endDate || null,
       notes: notes.trim() || null,
@@ -134,6 +162,7 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
       phone: selectedStaff?.phone,
       trade: selectedStaff?.rawTrade || selectedStaff?.trade,
       primaryRoleSlug: selectedStaff?.primaryRoleSlug,
+      workforceType: workforceType || undefined,
     });
     setIsSubmitting(false);
 
@@ -156,6 +185,9 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
 
       setSuccessToast(`Successfully assigned ${workerName} to ${projectName}.`);
       setNotes('');
+      setWorkforceType('');
+      setRoleOnProject('');
+      setExpectedDailyHours('8');
 
       // Auto select next unassigned worker
       const nextUnassigned = workers.find((w) => !updatedSet.has(w.id));
@@ -244,7 +276,11 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
               <select
                 required
                 value={selectedWorkerId}
-                onChange={(e) => setSelectedWorkerId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedWorkerId(e.target.value);
+                  setWorkforceType('');
+                  setRoleOnProject('');
+                }}
                 className="w-full h-10 px-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#18b892]"
               >
                 {filteredWorkers.map((w) => {
@@ -259,6 +295,67 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
             )}
           </div>
 
+          {selectedWorkerRecord && !selectedWorkerId.startsWith('profile:') && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-emerald-800">
+                <UserCheck className="w-4 h-4 shrink-0 text-[#18b892]" />
+                <span>
+                  Workforce Identity Ready (<span className="font-mono font-bold">{selectedWorkerRecord.workforce_code}</span>)
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700">Ready</span>
+            </div>
+          )}
+
+          {selectedWorkerId.startsWith('profile:') && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-amber-900">Needs Workforce Identity Onboarding</p>
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  Needs Identity
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-amber-900/80">
+                This active staff login does not yet have a Workforce Directory record. Choose the engagement type; the system will securely provision the identity and assign this project in one step.
+              </p>
+              <label className="block text-xs font-semibold text-slate-700">Workforce type <span className="text-rose-600">*</span>
+                <select value={workforceType} onChange={(e) => setWorkforceType(e.target.value as 'permanent' | 'temporary' | '')} className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs">
+                  <option value="">Choose workforce type</option>
+                  <option value="permanent">Permanent staff</option>
+                  <option value="temporary">Temporary / contract workforce</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Role on Project
+              </label>
+              <input
+                type="text"
+                value={roleOnProject}
+                onChange={(e) => setRoleOnProject(e.target.value)}
+                placeholder={selectedWorkerRecord?.rawTrade || 'e.g. Site Supervisor, Lead Mason, Sales'}
+                className="w-full h-9 px-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#18b892]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Expected Daily Hours
+              </label>
+              <input
+                type="number"
+                min={0.5}
+                max={24}
+                step={0.5}
+                value={expectedDailyHours}
+                onChange={(e) => setExpectedDailyHours(e.target.value)}
+                className="w-full h-9 px-3 bg-white border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-[#18b892]"
+              />
+            </div>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -305,7 +402,7 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId)}
+              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId) || (selectedWorkerId.startsWith('profile:') && !workforceType)}
               onClick={() => performAssignment(true)}
               className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-[#18b892] border border-emerald-200 text-xs font-bold rounded-xl shadow-2xs transition-colors disabled:opacity-60 cursor-pointer text-center"
             >
@@ -313,7 +410,7 @@ export const AssignWorkforceModal: React.FC<AssignWorkforceModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId)}
+              disabled={isSubmitting || loading || workers.length === 0 || activeAssignedWorkerIds.has(selectedWorkerId) || (selectedWorkerId.startsWith('profile:') && !workforceType)}
               onClick={() => performAssignment(false)}
               className="px-4 py-2 bg-[#18b892] hover:bg-[#139c7b] text-white text-xs font-bold rounded-xl shadow-sm transition-colors disabled:opacity-60 cursor-pointer text-center"
             >

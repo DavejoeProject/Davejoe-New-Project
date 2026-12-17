@@ -39,10 +39,11 @@ import { useAuth } from './hooks/useAuth';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAUpdateToast } from './components/pwa/PWAUpdateToast';
 import { PWAOfflineIndicator } from './components/pwa/PWAOfflineIndicator';
+import { ContextualHintDock } from './components/help/ContextualHintDock';
 import { UserX, LogOut } from 'lucide-react';
 
 const RootRedirect: React.FC = () => {
-  const { user, profile, currentRoleKey, isInitialized, isLoading, logout } = useAuth();
+  const { user, profile, currentRoleKey, hasCompanyAccess, hasPermission, isInitialized, isLoading, logout } = useAuth();
 
   if (isLoading || !isInitialized) {
     return (
@@ -132,6 +133,13 @@ const RootRedirect: React.FC = () => {
     }
     if (currentRoleKey === 'social_media_manager') {
       return <Navigate to="/social-media" replace />;
+    }
+    if (currentRoleKey === 'crm_sales') {
+      return hasCompanyAccess('davejoe_interiors') && hasPermission('crm.view') ? (
+        <Navigate to="/crm" replace />
+      ) : (
+        <Navigate to="/access-denied" replace />
+      );
     }
     if (currentRoleKey === 'client_partner') {
       return <Navigate to="/client-portal/dashboard" replace />;
@@ -1541,6 +1549,9 @@ export default function App() {
 
         {/* Global Live Chat Widget for active authenticated users */}
         <FloatingChatWidget />
+
+        {/* Context-sensitive help for the current page and role. */}
+        <ContextualHintDock />
 
         {/* Progressive Web App Support: Install Prompt, Service Worker Update Toast, Offline Status */}
         <PWAInstallPrompt />
