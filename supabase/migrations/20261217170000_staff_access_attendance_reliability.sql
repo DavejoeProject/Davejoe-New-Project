@@ -548,8 +548,8 @@ begin
 
   if exists (
     select 1 from public.attendance_records ar
-    where ar.workforce_member_id = v_workforce_id
-      and ar.attendance_date = v_today
+    where ar.attendance_date = v_today
+      and (ar.workforce_member_id = v_workforce_id or ar.recorded_by = v_user_id)
   ) then
     raise exception 'You already have an attendance record for today. Refresh your attendance panel to see whether you are clocked in or clocked out.' using errcode = '23505';
   end if;
@@ -668,8 +668,11 @@ begin
 
   if exists (
     select 1 from public.attendance_records ar
-    where ar.workforce_member_id = p_workforce_member_id
-      and ar.attendance_date = v_today
+    where ar.attendance_date = v_today
+      and (
+        ar.workforce_member_id = p_workforce_member_id
+        or (v_worker.profile_id is not null and ar.recorded_by = v_worker.profile_id)
+      )
   ) then
     raise exception 'This worker already has an attendance record for today.';
   end if;
@@ -736,7 +739,7 @@ begin
   from public.workforce_members wm
   where wm.id = v_record.workforce_member_id;
 
-  v_is_owner := v_worker_profile_id = v_user_id;
+  v_is_owner := v_worker_profile_id = v_user_id or v_record.recorded_by = v_user_id;
 
   v_can_manage := public.auth_has_company_id_access(
       (select p.company_id from public.projects p where p.id = v_record.project_id),
@@ -1651,5 +1654,92 @@ revoke all on function public.clock_out_attendance(uuid) from public, anon;
 grant execute on function public.clock_in_to_project(uuid,double precision,double precision) to authenticated, service_role;
 grant execute on function public.clock_in_workforce_member(uuid,uuid,public.attendance_status,double precision,double precision) to authenticated, service_role;
 grant execute on function public.clock_out_attendance(uuid) to authenticated, service_role;
+
+
+
+-- 8. Correct company slug normalization and include the registered CRM Sales staff role.
+create or replace function public.auth_has_company_access(
+  p_company_slug text,
+  p_user_id uuid default auth.uid()
+)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_auth_uid uuid := auth.uid();
+  v_uid uuid;
+  v_slug text;
+  v_explicit_active boolean;
+begin
+  if v_auth_uid is not null and p_user_id is not null and p_user_id is distinct from v_auth_uid then
+    return false;
+  end if;
+
+  v_uid := coalesce(v_auth_uid, p_user_id);
+  v_slug := replace(lower(trim(coalesce(p_company_slug,''))),'-','_');
+
+  if v_uid is null or v_slug = '' or not public.auth_is_active(v_uid) then
+    return false;
+  end if;
+
+  select uca.is_active
+  into v_explicit_active
+  from public.user_company_access uca
+  join public.companies c on c.id = uca.company_id
+  where uca.user_id = v_uid
+    and replace(lower(c.slug),'-','_') = v_slug
+    and c.is_active = true
+  limit 1;
+
+  if v_explicit_active is not null then
+    return v_explicit_active;
+  end if;
+
+  if v_slug = 'rehab_global' then
+    return exists (
+      select 1
+      from public.user_roles ur
+      join public.roles r on r.id = ur.role_id
+      where ur.user_id = v_uid
+        and lower(coalesce(r.slug,'')) in ('rehab_inventory_cs','rehab_machine_operator')
+    );
+  end if;
+
+  if v_slug = 'davejoe_interiors' then
+    return exists (
+      select 1
+      from public.user_roles ur
+      join public.roles r on r.id = ur.role_id
+      where ur.user_id = v_uid
+        and lower(coalesce(r.slug,'')) in (
+          'management','executive_director','admin','technical','supervisor',
+          'procurement','accounts','artisan','social_media_manager','crm_sales'
+        )
+    );
+  end if;
+
+  return false;
+end;
+$$;
+
+revoke all on function public.auth_has_company_access(text,uuid) from public, anon;
+grant execute on function public.auth_has_company_access(text,uuid) to authenticated, service_role;
+
+-- 9. Ensure employee workspaces and self-clock-in exist for every active Davejoe role.
+-- No finance approval, project approval, client approval or administrator capabilities are added.
+insert into public.role_permissions(role_id, permission_id)
+select r.id, p.id
+from public.roles r
+join public.permissions p on p.code in (
+  'dashboard.view', 'profile.view', 'profile.update', 'projects.view', 'attendance.create'
+)
+where r.slug in ('procurement','social_media_manager','crm_sales')
+  and not exists (
+    select 1 from public.role_permissions rp
+    where rp.role_id = r.id and rp.permission_id = p.id
+  );
 
 commit;
