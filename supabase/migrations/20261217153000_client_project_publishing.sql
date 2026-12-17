@@ -9,6 +9,7 @@ create table if not exists public.client_project_publications (
   project_id uuid not null references public.projects(id) on delete restrict,
   client_id uuid not null references public.clients(id) on delete restrict,
   work_package_id uuid null,
+  source_was_client_visible boolean not null default false,
   source_type text not null check (source_type in (
     'project_overview', 'project_task', 'work_package', 'progress_update', 'specification', 'prework_inspection',
     'area_completion', 'quotation', 'variation', 'rfi', 'site_instruction', 'weekly_summary'
@@ -48,6 +49,9 @@ create table if not exists public.client_project_publications (
     requires_action = false or nullif(btrim(action_label), '') is not null
   )
 );
+
+alter table public.client_project_publications
+  add column if not exists source_was_client_visible boolean not null default false;
 
 create unique index if not exists client_project_publications_one_active_source
   on public.client_project_publications(project_id, source_type, source_record_id)
@@ -431,6 +435,14 @@ begin
   ) then raise exception 'The selected work package does not belong to this project.'; end if;
 
   if p_audience_scope not in ('all_authorized_clients','selected_contacts') then raise exception 'Invalid publication audience.'; end if;
+
+  -- client_visible is a project-wide native-tab flag. Never widen it for a selected-contact release.
+  if p_audience_scope = 'selected_contacts'
+     and p_source_type in ('work_package','progress_update','prework_inspection')
+     and coalesce((v_source->>'client_visible')::boolean, false) then
+    raise exception 'This record is already visible in a project-wide client tab. Withdraw its native release first or publish it to all authorized project contacts.';
+  end if;
+
   if p_audience_scope = 'all_authorized_clients' then
     p_target_contact_ids := '{}';
   else
@@ -452,12 +464,14 @@ begin
   end if;
 
   insert into public.client_project_publications (
-    project_id, client_id, work_package_id, source_type, source_record_id,
+    project_id, client_id, work_package_id, source_was_client_visible, source_type, source_record_id,
     portal_section, source_reference, client_facing_title, summary, details,
     attachments, audience_scope, target_contact_ids, requires_action, action_label,
     action_due_at, published_by, published_by_name
   ) values (
-    p_project_id, v_client_id, p_work_package_id, p_source_type, p_source_record_id,
+    p_project_id, v_client_id, p_work_package_id,
+    case when p_source_type in ('work_package','progress_update','prework_inspection') then coalesce((v_source->>'client_visible')::boolean, false) else false end,
+    p_source_type, p_source_record_id,
     p_portal_section, coalesce(nullif(v_source->>'reference_no',''), nullif(v_source->>'package_code',''), p_source_record_id::text),
     btrim(p_client_facing_title), coalesce(p_summary,''), coalesce(p_details,''),
     coalesce(p_attachments,'[]'::jsonb), p_audience_scope, p_target_contact_ids,
@@ -466,7 +480,8 @@ begin
   ) returning * into v_row;
 
   -- Keep the three existing native tabs aligned with explicit publication.
-  if p_source_type in ('work_package','progress_update','prework_inspection') then
+  if p_audience_scope = 'all_authorized_clients'
+     and p_source_type in ('work_package','progress_update','prework_inspection') then
     execute format('update public.%I set client_visible = true where id = $1 and project_id = $2', v_table)
       using p_source_record_id, p_project_id;
   end if;
@@ -511,11 +526,11 @@ begin
   returning * into v_row;
   if v_row.id is null then raise exception 'Publication is already withdrawn or unavailable.'; end if;
   if v_row.source_type in ('work_package','progress_update','prework_inspection') then
-    update public.project_work_packages set client_visible = false
+    update public.project_work_packages set client_visible = v_row.source_was_client_visible
       where v_row.source_type = 'work_package' and id = v_row.source_record_id and project_id = v_row.project_id;
-    update public.project_progress_updates set client_visible = false
+    update public.project_progress_updates set client_visible = v_row.source_was_client_visible
       where v_row.source_type = 'progress_update' and id = v_row.source_record_id and project_id = v_row.project_id;
-    update public.prework_surface_inspections set client_visible = false
+    update public.prework_surface_inspections set client_visible = v_row.source_was_client_visible
       where v_row.source_type = 'prework_inspection' and id = v_row.source_record_id and project_id = v_row.project_id;
   end if;
   return v_row;
