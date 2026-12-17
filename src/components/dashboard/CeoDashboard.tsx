@@ -18,6 +18,7 @@ import { WorkforceModule } from './WorkforceModule';
 import { WorkforceControlCentre } from './WorkforceControlCentre';
 import { WorkforcePerformanceModule } from './WorkforcePerformanceModule';
 import { AttendanceModule } from './AttendanceModule';
+import { DailyAttendanceWidget } from '../attendance/DailyAttendanceWidget';
 import { ProductivityModule } from './ProductivityModule';
 import { OvertimeModule } from './OvertimeModule';
 import { ConductModule } from './ConductModule';
@@ -726,6 +727,9 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
 
         {/* Scrollable Main Workspace */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+          <div className="max-w-7xl mx-auto mb-5">
+            <DailyAttendanceWidget />
+          </div>
           {isLoading ? (
             /* Subtle clean skeleton loader during initial database fetch */
             <div className="space-y-6 animate-pulse max-w-7xl mx-auto">
