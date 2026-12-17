@@ -678,7 +678,7 @@ export class AttendanceService {
         .eq('attendance_date', today);
 
       if (workforceIds.length > 0) {
-        query = query.in('workforce_member_id', workforceIds);
+        query = query.or(`workforce_member_id.in.(${workforceIds.join(',')}),recorded_by.eq.${session.user.id}`);
       } else {
         query = query.eq('recorded_by', session.user.id);
       }
