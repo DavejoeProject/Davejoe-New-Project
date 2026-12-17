@@ -28,6 +28,7 @@ import {
   inferConstructionStage,
 } from '../../services/evidenceWorkflowService';
 import { StatusText } from '../client-portal/ClientPortalShared';
+import { HelpTip } from '../help/HelpTip';
 import { EvidenceMediaViewer } from './EvidenceMediaViewer';
 
 interface QcVerificationQueueModuleProps {
@@ -261,8 +262,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
             <ClipboardCheck className="w-4 h-4" />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-sky-900">
+            <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-900">
               Technical &amp; QC Evidence Verification Gate
+              <HelpTip label="About QC verification" content="QC checks whether submitted work meets the approved specification and workmanship standard. A QC pass moves evidence to the Client Release Queue; it does not publish it to the client." />
             </p>
             <p className="text-xs text-sky-800 mt-0.5 leading-relaxed">
               Verified does not mean released. QC approval advances evidence to the Client Release Queue only; rejected or corrective items remain strictly internal. Uploaders cannot verify their own submissions.
@@ -464,7 +466,7 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                 )}
 
                 <div>
-                  <p className="text-xs font-bold text-slate-800 mb-1">Original Internal Media</p>
+                  <p className="mb-1 inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">Original Internal Media <HelpTip content="Review the original files submitted by the site team. Confirm the location, stage and work are visible clearly before making a decision." /></p>
                   <EvidenceMediaViewer items={selectedEvidence.media_items} />
                 </div>
 
@@ -483,11 +485,13 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                   </div>
                 ) : (
                   <form onSubmit={handleDecisionSubmit} className="space-y-4 pt-3 border-t border-slate-100">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <h4 className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                       Record Independent QC Verification Decision
+                      <HelpTip label="How to record a QC decision" content="Review the original evidence and checklist, record specific findings, then choose Verify, Reject, More Photos or Corrective Work. Give corrective instructions for every non-verified decision. Uploaders cannot approve their own evidence." />
                     </h4>
 
                     {/* 5-Point Technical QC Checklist */}
+                    <p className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">Technical quality checklist <HelpTip content="Mark each requirement only after checking the work and its evidence. Unticked or failed checks should be explained in the findings and corrective instructions." /></p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
                       {(
                         [
@@ -562,9 +566,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          Link Technical Inspection (Optional)
-                        </label>
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                          Link Technical Inspection (Optional) <HelpTip content="Connect this review to an existing technical inspection record for traceability. Leave blank when no formal inspection is linked." />
+                        </div>
                         <select
                           value={linkedInspectionId}
                           onChange={(e) => setLinkedInspectionId(e.target.value)}
@@ -579,9 +583,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                         </select>
                       </div>
                       <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          Inspection Reference / Standard
-                        </label>
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                          Inspection Reference / Standard <HelpTip content="Enter the applicable checklist, drawing, specification or inspection reference used to assess this work." />
+                        </div>
                         <input
                           type="text"
                           value={inspectionReference}
@@ -594,9 +598,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                     <div className="text-xs space-y-3">
                       <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          QC Findings &amp; Technical Notes *
-                        </label>
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                          QC Findings &amp; Technical Notes * <HelpTip content="Record objective findings: what was inspected, what passed or failed, and how the result compares with the approved specification." />
+                        </div>
                         <textarea
                           rows={3}
                           value={findingsSummary}
@@ -609,9 +613,9 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
 
                       {decision !== 'verified' && (
                         <div>
-                          <label className="block font-semibold text-rose-700 mb-1">
-                            Corrective Work / Evidence Request Instructions *
-                          </label>
+                          <div className="mb-1 flex items-center gap-1.5 font-semibold text-rose-700">
+                            Corrective Work / Evidence Request Instructions * <HelpTip content="State the exact correction or missing evidence required, where it applies and what must be resubmitted for reinspection." />
+                          </div>
                           <textarea
                             rows={2}
                             value={correctiveInstructions}
@@ -624,6 +628,7 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                       )}
 
                       <div>
+                        <div className="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">QC reference attachments <HelpTip content="Attach marked-up photos, close-up images or supporting documents that explain a finding or show exactly where corrective work is needed." /></div>
                         <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer">
                           <FileUp className="w-3.5 h-3.5 text-[#18b892]" />
                           <span>Attach QC Reference Photos / Snag Markup (Optional)</span>
@@ -667,8 +672,8 @@ export const QcVerificationQueueModule: React.FC<QcVerificationQueueModuleProps>
                 {/* Historical QC Audit Records */}
                 {selectedHistory.length > 0 && (
                   <div className="pt-4 border-t border-slate-100 space-y-2">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Audit Trail — Previous QC Reviews
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Audit Trail — Previous QC Reviews <HelpTip content="This read-only history records previous QC decisions, reviewers, findings and evidence versions for traceability." />
                     </p>
                     {selectedHistory.map((h) => (
                       <div key={h.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
