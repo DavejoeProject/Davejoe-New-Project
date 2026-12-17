@@ -134,6 +134,9 @@ const RootRedirect: React.FC = () => {
     if (currentRoleKey === 'social_media_manager') {
       return <Navigate to="/social-media" replace />;
     }
+    if (currentRoleKey === 'crm_sales') {
+      return <Navigate to="/crm" replace />;
+    }
     if (currentRoleKey === 'client_partner') {
       return <Navigate to="/client-portal/dashboard" replace />;
     }
