@@ -49,7 +49,7 @@ async function run() {
     'supabase/migrations/20261217181000_allow_leadership_self_qc_trigger.sql'
   );
   const serviceSrc = readRepoFile('src/services/evidenceWorkflowService.ts');
-  const releaseQueueSrc = readRepoFile('src/components/evidence/ClientReleaseQueueModule.tsx');
+  const clientReleaseUiSrc = readRepoFile('src/components/evidence/ClientReleaseQueueModule.tsx');
   const supervisorSrc = readRepoFile('src/components/supervisor/SupervisorDashboard.tsx');
   const technicalSrc = readRepoFile('src/components/technical/TechnicalDashboard.tsx');
   const ceoSrc = readRepoFile('src/components/dashboard/CeoDashboard.tsx');
@@ -406,10 +406,10 @@ async function run() {
     'Client release correction/withdrawal keeps independent uploader review and supports selecting individual or all media',
     !ownReleaseManagementBlocked.allowed &&
       independentReleaseManagementAllowed.allowed &&
-      releaseQueueSrc.includes('sourceEvidence?.submitted_by') &&
-      releaseQueueSrc.includes('Select all') &&
-      releaseQueueSrc.includes('Clear selection') &&
-      releaseQueueSrc.includes('onToggleSelect={toggleMediaPath}') &&
+      clientReleaseUiSrc.includes('sourceEvidence?.submitted_by') &&
+      clientReleaseUiSrc.includes('Select all') &&
+      clientReleaseUiSrc.includes('Clear selection') &&
+      clientReleaseUiSrc.includes('onToggleSelect={toggleMediaPath}') &&
       serviceSrc.includes('canActorManageClientRelease'),
     'The original uploader cannot correct/withdraw their own release; another authorised officer can, and the queue offers per-file selection plus select-all/clear controls for initial and corrected releases'
   );
