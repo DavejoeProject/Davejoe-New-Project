@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, Eye, Loader2, Send, ShieldCheck, Users, XCircle } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Eye, Loader2, MessageCircle, Send, ShieldCheck, Users, XCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
-  ClientProjectPublication, ClientProjectPublicationService, ClientPublicationSection,
+  ClientProjectPublication, ClientProjectPublicationResponse, ClientProjectPublicationService, ClientPublicationSection,
   PublishableProjectItem,
 } from '../../services/clientProjectPublicationService';
 
@@ -28,6 +28,8 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
 }) => {
   const [sources,setSources] = useState<PublishableProjectItem[]>([]);
   const [published,setPublished] = useState<ClientProjectPublication[]>([]);
+  const [responses,setResponses] = useState<ClientProjectPublicationResponse[]>([]);
+  const [staffNotes,setStaffNotes] = useState<Record<string,string>>({});
   const [contacts,setContacts] = useState<ContactOption[]>([]);
   const [packages,setPackages] = useState<WorkPackageOption[]>([]);
   const [selected,setSelected] = useState('');
@@ -67,6 +69,7 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
       if (packageResult.error) throw packageResult.error;
       setSources(sourceRows);
       setPublished(publishedRows);
+      setResponses(await ClientProjectPublicationService.getResponses(publishedRows.map(row => row.id)));
       setContacts(Array.from(new Map((contactResult.data || []).map((row:any) => row.contact)
         .filter(Boolean).map((c:any) => [c.id,c])).values()) as ContactOption[]);
       setPackages((packageResult.data || []) as WorkPackageOption[]);
@@ -85,6 +88,27 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
     setSection(selectedSource.portal_section);
     setWorkPackageId(selectedSource.source_type === 'work_package' ? selectedSource.source_record_id : '');
   },[selectedSource]);
+
+  const responsesByPublication = useMemo(() => {
+    const grouped = new Map<string,ClientProjectPublicationResponse[]>();
+    for (const response of responses) {
+      const rows = grouped.get(response.publication_id) || [];
+      rows.push(response); grouped.set(response.publication_id,rows);
+    }
+    return grouped;
+  },[responses]);
+
+  const addStaffMinute = async (item: ClientProjectPublication) => {
+    const body = (staffNotes[item.id] || '').trim();
+    if (!body) { setError('Enter a staff minute or response first.'); return; }
+    setBusy(true); setError(null);
+    try {
+      await ClientProjectPublicationService.respond({ publicationId:item.id, responseType:'minute', body, actorName });
+      setStaffNotes(previous => ({...previous,[item.id]:''}));
+      await load(); onSuccess?.('Staff minute added to the shared project record.');
+    } catch (e:any) { setError(e?.message || 'Unable to add this staff minute.'); }
+    finally { setBusy(false); }
+  };
 
   const publish = async () => {
     if (!selectedSource || !title.trim()) return;
@@ -162,6 +186,7 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
           <option value="all_authorized_clients">All authorized project contacts</option>
           <option value="selected_contacts">Selected contacts only</option>
         </select>
+        <p className="text-[10px] leading-relaxed text-slate-500">This audience setting controls visibility of this shared publication. Original project records remain governed by their existing portal permissions and formal workflows.</p>
         {audience === 'selected_contacts' && <div className="max-h-40 overflow-y-auto space-y-2">
           {contacts.length === 0 ? <p className="text-xs text-amber-700">No active contacts are linked to this project.</p> : contacts.map(c=><label key={c.id} className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={targetIds.includes(c.id)} onChange={e=>setTargetIds(old=>e.target.checked?[...old,c.id]:old.filter(id=>id!==c.id))}/>{c.full_name} <span className="text-slate-400">{c.email}</span></label>)}
         </div>}
@@ -183,6 +208,11 @@ export const ClientProjectPublishingCenter: React.FC<Props> = ({
       {published.length===0?<p className="py-8 text-center text-xs text-slate-500">Nothing has been published to this project yet.</p>:published.map(row=><article key={row.id} className="rounded-lg border border-slate-200 p-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-[10px] font-bold uppercase text-emerald-700">{row.source_type.replaceAll('_',' ')} · {row.portal_section}</p><h4 className="mt-1 text-sm font-semibold text-slate-900">{row.client_facing_title}</h4></div><span className="text-[10px] text-slate-500 flex items-center gap-1"><Eye className="h-3 w-3"/>{row.audience_scope==='all_authorized_clients'?'All authorized contacts':row.target_contact_ids.length+' selected contact(s)'}</span></div>
         {row.summary&&<p className="text-xs text-slate-600">{row.summary}</p>}
+        <div className="rounded-lg bg-slate-50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2"><p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"><MessageCircle className="h-3.5 w-3.5"/> Minutes & client responses</p><span className="text-[10px] text-slate-500">{(responsesByPublication.get(row.id)||[]).length} entries</span></div>
+          {(responsesByPublication.get(row.id)||[]).map(response=><div key={response.id} className="rounded-md border border-slate-200 bg-white p-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-semibold text-slate-800">{response.actor_name} · {response.actor_side==='client'?'Client':'Davejoe team'}</span><span className="text-[10px] text-slate-500">{response.response_type.replaceAll('_',' ')} · {formatDate(response.created_at)}</span></div>{response.body&&<p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-600">{response.body}</p>}</div>)}
+          <div className="flex flex-wrap gap-2"><input value={staffNotes[row.id]||''} onChange={e=>setStaffNotes(previous=>({...previous,[row.id]:e.target.value}))} placeholder="Add a staff minute or reply to the client" className="h-8 min-w-[220px] flex-1 rounded-md border border-slate-200 bg-white px-2 text-[11px]"/><button type="button" disabled={busy||!(staffNotes[row.id]||'').trim()} onClick={()=>void addStaffMinute(row)} className="h-8 rounded-md bg-[#22372a] px-3 text-[11px] font-semibold text-white disabled:opacity-40">Add minute</button></div>
+        </div>
         <div className="flex flex-wrap items-center gap-2"><input value={withdrawReasons[row.id]||''} onChange={e=>setWithdrawReasons(p=>({...p,[row.id]:e.target.value}))} placeholder="Reason for withdrawal (optional)" className="h-8 min-w-[220px] flex-1 rounded-md border border-slate-200 px-2 text-[11px]"/><button type="button" disabled={busy} onClick={()=>void withdraw(row)} className="h-8 rounded-md border border-rose-200 px-3 text-[11px] font-semibold text-rose-700 inline-flex items-center gap-1 disabled:opacity-40"><XCircle className="h-3 w-3"/> Withdraw</button></div>
       </article>)}
     </section>
