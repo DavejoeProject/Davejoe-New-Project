@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { companyAccessIncludes } from '../lib/company';
@@ -46,19 +46,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentRoleKey, setCurrentRoleKey] = useState<StandardRoleKey | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
+  const authLoadSequence = useRef(0);
 
-  // Authoritatively load user profile, roles, and permissions from the database
+  // Authoritatively load user profile, roles, and permissions from the database.
+  // A failed or stale refresh must never leave a previous user's permission cache active.
   const loadUserData = useCallback(async (authUser: User) => {
+    const requestSequence = ++authLoadSequence.current;
     try {
       // Ensure we have a valid session token before querying database
       const { session: currentSession } = await ensureValidSession();
-      if (!currentSession) {
-        console.warn('[AuthContext] Cannot load user data without a valid session.');
-        setProfile(null);
-        setAssignedRoles([]);
-        setPermissions([]);
-        setCompanyAccess([]);
-        setCurrentRoleKey(null);
+      if (!currentSession || currentSession.user.id !== authUser.id) {
+        console.warn('[AuthContext] Cannot load user data without a matching valid session.');
+        if (requestSequence === authLoadSequence.current) {
+          setProfile(null);
+          setAssignedRoles([]);
+          setPermissions([]);
+          setCompanyAccess([]);
+          setCurrentRoleKey(null);
+        }
         return;
       }
 
@@ -72,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         AuthService.getUserRolesDetailed(authUser.id),
       ]);
 
+      if (requestSequence !== authLoadSequence.current) return;
       const roles = Array.from(new Set([...assignedSlugs, ...assignedNames]));
 
       setProfile(userProfile);
@@ -226,6 +232,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentRoleKey(validatedRoleKey);
     } catch (err) {
       console.warn('[AuthContext] Error loading user authorization data:', err);
+      if (requestSequence === authLoadSequence.current) {
+        setProfile(null);
+        setAssignedRoles([]);
+        setPermissions([]);
+        setCompanyAccess([]);
+        setCurrentRoleKey(null);
+      }
     }
   }, []);
 
