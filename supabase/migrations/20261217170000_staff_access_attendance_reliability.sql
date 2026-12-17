@@ -1817,7 +1817,7 @@ begin
     return false;
   end if;
 
-  select uca.is_active
+  select (uca.is_active and uca.membership_status::text = 'active')
   into v_explicit_active
   from public.user_company_access uca
   join public.companies c on c.id = uca.company_id
