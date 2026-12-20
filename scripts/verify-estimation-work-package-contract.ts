@@ -5,6 +5,11 @@ const migration = readFileSync(
   'utf8',
 );
 
+const scopeAclMigration = readFileSync(
+  new URL('../supabase/migrations/20261220180000_estimation_scope_helper_rpc_hardening.sql', import.meta.url),
+  'utf8',
+);
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -50,5 +55,10 @@ const requiredRpcAclStatements = [
 for (const statement of requiredRpcAclStatements) {
   assert(migration.toLowerCase().includes(statement.toLowerCase()), 'Missing estimation RPC ACL hardening: ' + statement);
 }
+
+assert(
+  scopeAclMigration.toLowerCase().includes('revoke all on function public.estimation_can_edit_scope(uuid,uuid) from public, anon;'),
+  'Anonymous execution must be revoked from the internal estimation scope-edit helper.',
+);
 
 console.log('Estimation work-package and measurement contract verification passed.');
