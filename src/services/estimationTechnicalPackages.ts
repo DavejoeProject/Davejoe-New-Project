@@ -110,7 +110,7 @@ export function parseTechnicalCondition(source:string):FormulaNode{
   return{op:ops[cmp[2]],left:l,right:r};
 }
 function numberValue(v:unknown,label:string):number{if(typeof v!=='number'||!Number.isFinite(v))throw new Error(label+' must be a finite number.');return v;}
-function evalNum(ast:FormulaNode,inputs:FormulaInputs,label:string){const result=evaluateFormula(ast,inputs);if(typeof result.value!=='number'||!Number.isFinite(result.value))throw new Error(label+' did not return a finite number.');return result;}
+function evalNum(ast:FormulaNode,inputs:FormulaInputs,label:string){const result=evaluateFormula(ast,inputs);const value=numberValue(result.value,label);return{...result,value};}
 async function readPackageManifest(): Promise<any> {
   const bytes = Uint8Array.from(atob(PACKAGE_GZIP_BASE64), (char) => char.charCodeAt(0));
   const blob = new Blob([bytes.buffer as ArrayBuffer]);
