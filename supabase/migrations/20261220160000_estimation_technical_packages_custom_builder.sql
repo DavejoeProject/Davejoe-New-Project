@@ -269,7 +269,7 @@ begin
     select workflow_stage into v_estimate_stage
     from public.estimation_estimates
     where id=new.estimate_id and company_id=new.company_id;
-    if v_estimate_stage not in ('draft','technical_review') then
+    if v_estimate_stage is null or v_estimate_stage not in ('draft','technical_review') then
       raise exception 'A one-off custom service can only be attached to an editable estimate';
     end if;
     if new.commercial_eligible then
@@ -297,11 +297,11 @@ begin
     or new.version_number is distinct from old.version_number
     or new.schema_scope is distinct from old.schema_scope
     or new.package_id is distinct from old.package_id
-    or new.package_version_id is distinct from old.package_version_id
+    or (old.package_version_id is not null and new.package_version_id is distinct from old.package_version_id)
     or new.estimate_id is distinct from old.estimate_id
-    or new.service_id is distinct from old.service_id
-    or new.formula_version_id is distinct from old.formula_version_id
-    or new.knowledge_version_id is distinct from old.knowledge_version_id
+    or (old.service_id is not null and new.service_id is distinct from old.service_id)
+    or (old.formula_version_id is not null and new.formula_version_id is distinct from old.formula_version_id)
+    or (old.knowledge_version_id is not null and new.knowledge_version_id is distinct from old.knowledge_version_id)
   ) then
     raise exception 'Calculator schema identity and scope are immutable; create a new version';
   end if;
@@ -529,10 +529,18 @@ begin
     raise exception 'Calculator schema is not available for technical verification';
   end if;
   if not exists (
-    select 1 from public.estimation_calculator_schema_test_runs
-    where schema_id=p_schema_id and company_id=v_company_id and passed=true
+    select 1
+    from public.estimation_service_calculator_schemas s
+    join public.estimation_calculator_schema_test_runs tr
+      on tr.schema_id=s.id and tr.company_id=s.company_id
+     and tr.schema_version_number=s.version_number
+     and tr.formula_definition_snapshot=s.formula_definition
+     and tr.input_schema_snapshot=s.input_schema
+     and tr.configuration_snapshot=s.configuration_definition
+     and tr.passed=true
+    where s.id=p_schema_id and s.company_id=v_company_id
   ) then
-    raise exception 'A passing server-side calculator test is required before technical verification';
+    raise exception 'A passing server-side test of the exact current calculator version is required before technical verification';
   end if;
   if not exists (
     select 1 from public.estimation_service_calculator_schemas
@@ -617,10 +625,18 @@ begin
     raise exception 'Validated calculator schema was not found or is outside your company access';
   end if;
   if not exists (
-    select 1 from public.estimation_calculator_schema_test_runs
-    where schema_id=p_schema_id and company_id=v_company_id and passed=true
+    select 1
+    from public.estimation_service_calculator_schemas s
+    join public.estimation_calculator_schema_test_runs tr
+      on tr.schema_id=s.id and tr.company_id=s.company_id
+     and tr.schema_version_number=s.version_number
+     and tr.formula_definition_snapshot=s.formula_definition
+     and tr.input_schema_snapshot=s.input_schema
+     and tr.configuration_snapshot=s.configuration_definition
+     and tr.passed=true
+    where s.id=p_schema_id and s.company_id=v_company_id
   ) then
-    raise exception 'A passing server-side calculator test is required before approval';
+    raise exception 'A passing server-side test of the exact current calculator version is required before approval';
   end if;
   if v_scope='package_template' and v_package_status<>'approved' then
     raise exception 'The parent technical package revision must be approved first';
@@ -635,19 +651,30 @@ begin
     if v_knowledge_version_id is null or v_knowledge_status <> 'approved' then
       raise exception 'The linked technical knowledge version must be approved before releasing this reusable calculator';
     end if;
-    if not exists (
+  if v_scope in ('package_template','custom_reusable') and v_formula_version_id is not null then
+    if v_formula_status <> 'approved' or not exists (
       select 1 from public.estimation_formula_versions fv
       join public.estimation_formulas f on f.id=fv.formula_id and f.company_id=fv.company_id
       where fv.id=v_formula_version_id and fv.company_id=v_company_id
         and f.service_id=v_service_id
-    ) or not exists (
+    ) then
+      raise exception 'Linked Formula Studio version must be approved and belong to the selected service';
+    end if;
+  end if;
+  if v_scope in ('package_template','custom_reusable') and v_knowledge_version_id is not null then
+    if v_knowledge_status <> 'approved' or not exists (
       select 1 from public.estimation_knowledge_versions kv
       join public.estimation_knowledge_items ki on ki.id=kv.knowledge_item_id and ki.company_id=kv.company_id
       where kv.id=v_knowledge_version_id and kv.company_id=v_company_id
         and ki.service_id=v_service_id
     ) then
-      raise exception 'Linked Formula Studio and Technical Library versions must belong to the selected service';
+      raise exception 'Linked Technical Library version must be approved and belong to the selected service';
     end if;
+  end if;
+  if v_scope in ('package_template','custom_reusable') and (
+    v_formula_version_id is null or v_knowledge_version_id is null
+  ) then
+    raise exception 'A reusable or package-template calculator requires linked formula and technical-knowledge versions';
   end if;
 
   v_eligible := (
@@ -656,7 +683,9 @@ begin
     and v_formula_version_id is not null
     and v_formula_status='approved'
     and v_formula_demo=false
-    and (v_scope <> 'custom_reusable' or (v_knowledge_version_id is not null and v_knowledge_status='approved' and v_knowledge_demo=false))
+    and v_knowledge_version_id is not null
+    and v_knowledge_status='approved'
+    and v_knowledge_demo=false
   );
   perform set_config('app.estimation_schema_approval','true',true);
   update public.estimation_service_calculator_schemas
@@ -664,7 +693,7 @@ begin
       approval_notes=p_notes,commercial_eligible=v_eligible
   where id=p_schema_id;
 
-  if v_scope='custom_reusable' and v_eligible then
+  if v_scope in ('package_template','custom_reusable') and v_eligible and v_service_id is not null then
     update public.estimation_services
     set is_active=true,updated_at=now()
     where id=v_service_id and company_id=v_company_id;
