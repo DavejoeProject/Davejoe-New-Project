@@ -111,6 +111,9 @@ begin
   if v_definition->>'record_type'='service_schema' and v_definition->>'technicalStatus' is distinct from 'validated' then
     raise exception 'Update the service technical status to validated only after evidence-based service-level review';
   end if;
+  if v_definition->>'record_type'='service_schema' and not exists(
+    select 1 from public.estimation_technical_test_runs where knowledge_version_id=p_version_id and passed=true
+  ) then raise exception 'At least one passing server-side service schema sandbox run is required'; end if;
   if jsonb_typeof(coalesce(v_evidence,'[]'::jsonb))<>'array' or jsonb_array_length(coalesce(v_evidence,'[]'::jsonb))=0 then raise exception 'Source or field evidence is required'; end if;
   if jsonb_typeof(coalesce(v_meta,'{}'::jsonb))<>'object' or v_meta='{}'::jsonb then raise exception 'Source provenance metadata is required'; end if;
   if coalesce(length(trim(p_notes)),0)<12 then raise exception 'Detailed technical validation notes are required'; end if;
@@ -275,6 +278,85 @@ begin
   end if;
   return v_output;
 end; $$;
+ 
+-- Existing formula-based estimate creation is tightened as well. Unvalidated legacy
+-- versions or technical references may still be explored in draft, but the resulting
+-- estimate is demo-only and cannot pass the commercial approval workflow.
+create or replace function public.estimation_create_estimate(
+  p_formula_version_id uuid,p_input_values jsonb,p_client_name text default null,p_project_name text default null
+)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $
+declare
+  v_company_id uuid;v_formula_id uuid;v_formula_code text;v_formula_name text;v_service_id uuid;
+  v_service_name text;v_service_unit text;v_version_number integer;v_definition jsonb;v_input_schema jsonb;
+  v_knowledge_refs jsonb;v_output_unit text;v_formula_status text;v_formula_demo boolean;
+  v_formula_validation text;v_technical_snapshot jsonb:='[]'::jsonb;v_reference_count integer:=0;
+  v_found_count integer:=0;v_demo_only boolean:=true;v_result jsonb;v_quantity numeric;
+  v_estimate_id uuid;v_estimate_ref text;
+begin
+  if auth.uid() is null or not public.auth_has_permission('estimation.create') then raise exception 'You are not authorised to create estimates'; end if;
+  if jsonb_typeof(p_input_values)<>'object' or octet_length(p_input_values::text)>65536 then raise exception 'Estimate inputs must be a JSON object no larger than 64 KB'; end if;
+  select fv.company_id,fv.formula_id,f.formula_code,f.name,f.service_id,s.name,s.unit_of_measure,fv.version_number,
+    fv.formula_definition,fv.input_schema,fv.knowledge_version_refs,fv.output_unit,fv.status,fv.demo_only,fv.validation_status
+  into v_company_id,v_formula_id,v_formula_code,v_formula_name,v_service_id,v_service_name,v_service_unit,
+    v_version_number,v_definition,v_input_schema,v_knowledge_refs,v_output_unit,v_formula_status,v_formula_demo,v_formula_validation
+  from public.estimation_formula_versions fv
+  join public.estimation_formulas f on f.id=fv.formula_id and f.company_id=fv.company_id
+  join public.estimation_services s on s.id=f.service_id and s.company_id=fv.company_id
+  where fv.id=p_formula_version_id and fv.status in ('draft','testing','approved') and f.is_active=true and s.is_active=true;
+  if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then raise exception 'Formula version or its service was not found or is outside your company access'; end if;
+  perform public.estimation_validate_formula_inputs(v_input_schema,p_input_values);
+  v_result:=public.estimation_eval_formula_node(v_definition,p_input_values,0);
+  if jsonb_typeof(v_result)<>'number' then raise exception 'Estimation formula must return a numeric quantity'; end if;
+  v_quantity:=(v_result #>> '{}')::numeric;
+  if jsonb_typeof(v_knowledge_refs)<>'array' then raise exception 'Formula technical reference list must be a JSON array'; end if;
+  v_reference_count:=jsonb_array_length(v_knowledge_refs);
+  select count(*) into v_found_count
+  from public.estimation_knowledge_versions kv
+  join public.estimation_knowledge_items ki on ki.id=kv.knowledge_item_id and ki.company_id=kv.company_id
+  where kv.id in(select value::uuid from jsonb_array_elements_text(v_knowledge_refs))
+    and kv.company_id=v_company_id and ki.is_active=true;
+  if v_found_count<>v_reference_count then raise exception 'One or more linked technical standards are missing, inactive or outside your company'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'knowledge_item_id',ki.id,'knowledge_code',ki.knowledge_code,'name',ki.name,'knowledge_type',ki.knowledge_type,
+    'version_id',kv.id,'version_number',kv.version_number,'definition',kv.definition,'evidence_refs',kv.evidence_refs,
+    'status',kv.status,'demo_only',kv.demo_only,'validation_status',kv.validation_status,
+    'package_code',kv.package_code,'package_revision',kv.package_revision,'source_class',kv.source_class,'source_metadata',kv.source_metadata
+  ) order by ki.knowledge_code),'[]'::jsonb) into v_technical_snapshot
+  from public.estimation_knowledge_versions kv join public.estimation_knowledge_items ki on ki.id=kv.knowledge_item_id
+  where kv.id in(select value::uuid from jsonb_array_elements_text(v_knowledge_refs)) and kv.company_id=v_company_id;
+  v_demo_only:=(
+    v_formula_demo or v_formula_status<>'approved' or v_formula_validation<>'validated'
+    or exists(select 1 from public.estimation_knowledge_versions kv
+      where kv.id in(select value::uuid from jsonb_array_elements_text(v_knowledge_refs))
+        and (kv.status<>'approved' or kv.demo_only=true or kv.validation_status<>'validated'))
+  );
+  v_estimate_ref:='EST-'||to_char(now(),'YYYYMMDD')||'-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,6));
+  insert into public.estimation_estimates(
+    company_id,estimate_ref,revision_number,client_name,project_name,currency,status,line_items_snapshot,
+    input_snapshot,formula_snapshot,technical_snapshot,demo_only,created_by
+  ) values(
+    v_company_id,v_estimate_ref,1,nullif(trim(p_client_name),''),nullif(trim(p_project_name),''),'NGN','draft',
+    jsonb_build_array(jsonb_build_object('service_id',v_service_id,'service_name',v_service_name,'formula_id',v_formula_id,
+      'formula_code',v_formula_code,'formula_name',v_formula_name,'formula_version_id',p_formula_version_id,
+      'formula_version_number',v_version_number,'input_values',p_input_values,'calculated_quantity',v_quantity,
+      'unit_of_measure',coalesce(v_output_unit,v_service_unit))),
+    p_input_values,
+    jsonb_build_array(jsonb_build_object('formula_id',v_formula_id,'formula_code',v_formula_code,'formula_name',v_formula_name,
+      'formula_version_id',p_formula_version_id,'formula_version_number',v_version_number,'definition',v_definition,
+      'input_schema',v_input_schema,'knowledge_version_refs',v_knowledge_refs,'output_unit',v_output_unit,
+      'package_code',(select package_code from public.estimation_formula_versions where id=p_formula_version_id),
+      'package_revision',(select package_revision from public.estimation_formula_versions where id=p_formula_version_id),
+      'source_class',(select source_class from public.estimation_formula_versions where id=p_formula_version_id),
+      'validation_status',v_formula_validation)),
+    v_technical_snapshot,v_demo_only,auth.uid()
+  ) returning id into v_estimate_id;
+  return jsonb_build_object('id',v_estimate_id,'estimate_ref',v_estimate_ref,'calculated_quantity',v_quantity,
+    'unit_of_measure',coalesce(v_output_unit,v_service_unit),'demo_only',v_demo_only,'technical_validation_status',v_formula_validation);
+end; $;
+revoke all on function public.estimation_create_estimate(uuid,jsonb,text,text) from public;
+grant execute on function public.estimation_create_estimate(uuid,jsonb,text,text) to authenticated;
+
 revoke all on function public.estimation_validate_knowledge_version(uuid,text) from public;
 revoke all on function public.estimation_validate_formula_version(uuid,text) from public;
 revoke all on function public.estimation_calculate_service_schema(uuid,jsonb,boolean) from public;
