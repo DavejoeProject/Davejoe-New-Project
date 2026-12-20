@@ -51,7 +51,8 @@ insert into public.estimation_services (
   unit_of_measure, sort_order, is_active
 )
 select
-  c.id, parent.id, v.service_code, v.name, v.description,
+  c.id, parent.id, v.service_code, v.name,
+  'V4 reference template only. Configure exact products, consumption, wastage, labour and tools; do not use operationally until technical evidence and approval are recorded.',
   v.unit_of_measure, v.sort_order, true
 from (values
   ('SVC-WALL-SCREEDING-PUTTY', 'CAT-SURFACE-PREPARATION', 'Wall screeding / putty', 'm²', 10),
