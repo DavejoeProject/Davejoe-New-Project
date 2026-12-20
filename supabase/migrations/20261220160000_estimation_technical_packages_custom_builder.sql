@@ -1015,5 +1015,164 @@ where not exists (
  where s.company_id=d.company_id and s.schema_code=t.schema_code and s.version_number=1
 );
 
+
+-- Seed inactive service identities and draft formula/knowledge versions for calculator templates.
+-- Each service becomes selectable only after its linked technical and formula versions are approved.
+with davejoe as (
+  select id company_id from public.companies where slug='davejoe-interiors' and is_active=true limit 1
+),
+templates as (
+  select s.*,p.package_code,pv.id package_version_id
+  from public.estimation_service_calculator_schemas s
+  join public.estimation_technical_package_versions pv on pv.id=s.package_version_id and pv.company_id=s.company_id
+  join public.estimation_technical_packages p on p.id=pv.package_id and p.company_id=pv.company_id
+  where s.schema_scope='package_template'
+)
+insert into public.estimation_services(company_id,service_code,name,description,unit_of_measure,is_active)
+select t.company_id,t.schema_code,t.schema_name,
+  'Technical package template · '||t.package_code||' · draft / pending validation',
+  t.output_unit,false
+from templates t
+on conflict(company_id,service_code) do nothing;
+
+with davejoe as (
+  select id company_id from public.companies where slug='davejoe-interiors' and is_active=true limit 1
+),
+templates as (
+  select s.*,p.package_code,pv.id package_version_id,sv.id service_id
+  from public.estimation_service_calculator_schemas s
+  join public.estimation_technical_package_versions pv on pv.id=s.package_version_id and pv.company_id=s.company_id
+  join public.estimation_technical_packages p on p.id=pv.package_id and p.company_id=pv.company_id
+  left join public.estimation_services sv on sv.company_id=s.company_id and sv.service_code=s.schema_code
+  where s.schema_scope='package_template'
+)
+insert into public.estimation_knowledge_items(company_id,service_id,knowledge_code,knowledge_type,name,description)
+select t.company_id,t.service_id,'PKG-'||t.schema_code,
+  case
+    when t.schema_code like '%PRODUCTIVITY%' then 'labour_productivity'
+    when t.service_family='surface_preparation_screeding' then 'material_consumption'
+    when t.service_family='painting' then 'material_consumption'
+    when t.service_family='decorative_effects' then 'material_consumption'
+    when t.service_family='ceilings_partitions' then 'technical_specification'
+    else 'installation_method'
+  end,
+  t.schema_name||' technical standard',
+  'Source-linked draft standard from technical package '||t.package_code||'. Not approved for commercial use.'
+from templates t
+on conflict(company_id,knowledge_code) do nothing;
+
+with davejoe as (
+  select id company_id from public.companies where slug='davejoe-interiors' and is_active=true limit 1
+),
+templates as (
+  select s.*,p.package_code,pv.id package_version_id,ki.id knowledge_item_id
+  from public.estimation_service_calculator_schemas s
+  join public.estimation_technical_package_versions pv on pv.id=s.package_version_id and pv.company_id=s.company_id
+  join public.estimation_technical_packages p on p.id=pv.package_id and p.company_id=pv.company_id
+  join public.estimation_knowledge_items ki on ki.company_id=s.company_id and ki.knowledge_code='PKG-'||s.schema_code
+  where s.schema_scope='package_template'
+)
+insert into public.estimation_knowledge_versions(
+  company_id,knowledge_item_id,version_number,definition,input_schema,evidence_refs,
+  technical_notes,demo_only,status
+)
+select t.company_id,t.knowledge_item_id,1,
+  jsonb_build_object(
+    'package_code',t.package_code,'package_version_id',t.package_version_id,
+    'service_code',t.schema_code,'service_name',t.schema_name,
+    'configuration',t.configuration_definition,'method_sequence',t.method_sequence,
+    'decision_rules',t.decision_rules,'qc_rules',t.qc_rules,'safety_holds',t.safety_holds,
+    'validation_status',t.validation_status
+  ),
+  t.input_schema,t.evidence_refs,
+  'Imported from consolidated Davejoe technical prototype. Validate exact SKU, substrate, method, yield and relevant site conditions before approval.',
+  true,'draft'
+from templates t
+where not exists(
+  select 1 from public.estimation_knowledge_versions kv
+  where kv.knowledge_item_id=t.knowledge_item_id and kv.version_number=1
+);
+
+with davejoe as (
+  select id company_id from public.companies where slug='davejoe-interiors' and is_active=true limit 1
+),
+templates as (
+  select s.*,p.package_code,pv.id package_version_id,sv.id service_id,
+         ki.id knowledge_item_id,kv.id knowledge_version_id
+  from public.estimation_service_calculator_schemas s
+  join public.estimation_technical_package_versions pv on pv.id=s.package_version_id and pv.company_id=s.company_id
+  join public.estimation_technical_packages p on p.id=pv.package_id and p.company_id=pv.company_id
+  join public.estimation_services sv on sv.company_id=s.company_id and sv.service_code=s.schema_code
+  join public.estimation_knowledge_items ki on ki.company_id=s.company_id and ki.knowledge_code='PKG-'||s.schema_code
+  join public.estimation_knowledge_versions kv on kv.knowledge_item_id=ki.id and kv.version_number=1
+  where s.schema_scope='package_template' and s.formula_definition is not null
+)
+insert into public.estimation_formulas(company_id,service_id,formula_code,name,purpose,output_unit)
+select t.company_id,t.service_id,t.schema_code,t.schema_name,
+  'Draft calculator formula seeded from source package; validate through sandbox and approval.',
+  t.output_unit
+from templates t
+on conflict(company_id,formula_code) do nothing;
+
+with davejoe as (
+  select id company_id from public.companies where slug='davejoe-interiors' and is_active=true limit 1
+),
+templates as (
+  select s.*,p.package_code,pv.id package_version_id,f.id formula_id,ki.id knowledge_item_id,kv.id knowledge_version_id
+  from public.estimation_service_calculator_schemas s
+  join public.estimation_technical_package_versions pv on pv.id=s.package_version_id and pv.company_id=s.company_id
+  join public.estimation_technical_packages p on p.id=pv.package_id and p.company_id=pv.company_id
+  join public.estimation_formulas f on f.company_id=s.company_id and f.formula_code=s.schema_code
+  join public.estimation_knowledge_items ki on ki.company_id=s.company_id and ki.knowledge_code='PKG-'||s.schema_code
+  join public.estimation_knowledge_versions kv on kv.knowledge_item_id=ki.id and kv.version_number=1
+  where s.schema_scope='package_template' and s.formula_definition is not null
+)
+insert into public.estimation_formula_versions(
+  company_id,formula_id,version_number,formula_definition,input_schema,
+  knowledge_version_refs,output_unit,formula_notes,demo_only,status
+)
+select t.company_id,t.formula_id,1,t.formula_definition,t.input_schema,
+  jsonb_build_array(t.knowledge_version_id),t.output_unit,
+  'Imported source-package calculator. Draft only; use server-side tests and approval gates.',
+  true,'draft'
+from templates t
+where not exists(
+  select 1 from public.estimation_formula_versions fv
+  where fv.formula_id=t.formula_id and fv.version_number=1
+);
+
+update public.estimation_service_calculator_schemas s
+set service_id=sv.id,
+    knowledge_version_id=kv.id,
+    formula_version_id=fv.id
+from public.estimation_services sv
+left join public.estimation_knowledge_items ki
+  on ki.company_id=sv.company_id and ki.knowledge_code='PKG-'||sv.service_code
+left join public.estimation_knowledge_versions kv
+  on kv.knowledge_item_id=ki.id and kv.version_number=1
+left join public.estimation_formulas f
+  on f.company_id=sv.company_id and f.formula_code=sv.service_code
+left join public.estimation_formula_versions fv
+  on fv.formula_id=f.id and fv.version_number=1
+where s.schema_scope='package_template'
+  and s.company_id=sv.company_id
+  and s.schema_code=sv.service_code
+  and (s.service_id is distinct from sv.id
+       or s.knowledge_version_id is distinct from kv.id
+       or s.formula_version_id is distinct from fv.id);
+
+-- Seeded calculator tests use explicit input snapshots, not hidden hard-coded defaults.
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',250,'coats',2,'coverage_m2_per_litre',8,'waste_rate',0.1),'expected_result',68.75) where schema_code='PAINT-EMULSION';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',250,'coats',2,'coverage_m2_per_litre',10,'waste_rate',0.1),'expected_result',55) where schema_code='PAINT-SATIN';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',100,'coverage_m2_per_20l_pack',20),'expected_result',100) where schema_code='SCREED-READY-PUTTY';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',60,'batch_yield_m2',60),'expected_result',1) where schema_code='SCREED-SITE-MIX';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',55,'productivity_m2_per_day',55),'expected_result',1) where schema_code='SCREED-PRODUCTIVITY';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',25,'coverage_m2_per_40l_pack',25),'expected_result',40) where schema_code='FX-LIMEWASH';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',30,'coverage_m2_per_10kg_pack',30),'expected_result',10) where schema_code='FX-STUCCO';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',10,'coverage_m2_per_20l_pack',10),'expected_result',20) where schema_code='FX-TRAVERTINO';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',12,'kg_per_m2',0.25),'expected_result',3) where schema_code='FX-VELVET';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('measured_ceiling_area_m2',30,'developed_fascia_area_m2',4.2,'board_layers',1),'expected_result',34.2) where schema_code='CE-GYPSUM-CEILING';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('wall_length_m',10,'wall_height_m',3,'layers_side_a',1,'layers_side_b',1),'expected_result',60) where schema_code='CE-DRYWALL-PARTITION';
+
 -- This first migration intentionally seeds only the two Davejoe company-scoped packages;
 -- there is no Rehab Global Resources Ltd seed or factory inventory linkage.
