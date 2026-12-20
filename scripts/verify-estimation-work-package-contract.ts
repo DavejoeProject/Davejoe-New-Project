@@ -10,6 +10,11 @@ const scopeAclMigration = readFileSync(
   'utf8',
 );
 
+const serviceCatalogMigration = readFileSync(
+  new URL('../supabase/migrations/20261220190000_estimation_v4_service_catalog_seed.sql', import.meta.url),
+  'utf8',
+);
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -60,5 +65,58 @@ assert(
   scopeAclMigration.toLowerCase().includes('revoke all on function public.estimation_can_edit_scope(uuid,uuid) from public, anon;'),
   'Anonymous execution must be revoked from the internal estimation scope-edit helper.',
 );
+
+
+const requiredV4ServiceCodes = [
+  "SVC-WALL-SCREEDING-PUTTY",
+  "SVC-MARBLE-EFFECT",
+  "SVC-TRAVERTINO",
+  "SVC-SAVANNA",
+  "SVC-ROYAL-PALACE",
+  "SVC-VELVET-VELVETO",
+  "SVC-PATTERN-PAINTING-MURALS",
+  "SVC-DRYWALL-GYPSUM-PARTITIONS",
+  "SVC-SUSPENDED-GRID-TILE-CEILING",
+  "SVC-WALLPAPER-PATTERNED-ROLLS",
+  "SVC-UV-MARBLE-PVC-CLADDING",
+  "SVC-WPC-FLUTED-CLADDING",
+  "SVC-MDF-HDF-CLADDING",
+  "SVC-3D-DECORATIVE-PANELS",
+  "SVC-STONE-PORCELAIN-MARBLE-SLABS",
+  "SVC-ACP-CLADDING",
+  "SVC-EPOXY-FLOORING",
+  "SVC-3D-EPOXY-FLOORING",
+  "SVC-STAMPED-CONCRETE",
+  "SVC-FLOOR-WALL-TILING",
+  "SVC-SPC-CLICK-FLOORING",
+  "SVC-VINYL-PLANK-TILE",
+  "SVC-LAMINATE-FLOORING",
+  "SVC-SHEET-VINYL-FLOORING",
+  "SVC-UPHOLSTERY-PADDED-PANELS",
+  "SVC-DOOR-INSTALLATION",
+  "SVC-EXTERIOR-WEATHER-SHIELD-PAINTING"
+];
+const requiredV4ServiceGroups = [
+  "CAT-PAINTING",
+  "CAT-FURNITURE-WOODWORK",
+  "CAT-POP-CEILINGS",
+  "CAT-SURFACE-PREPARATION",
+  "CAT-SPECIAL-EFFECTS",
+  "CAT-CEILINGS-PARTITIONS",
+  "CAT-WALL-COVERINGS",
+  "CAT-WALL-CLADDING",
+  "CAT-FLOORING",
+  "CAT-FURNITURE-UPHOLSTERY",
+  "CAT-JOINERY"
+];
+for (const code of requiredV4ServiceCodes) {
+  assert(serviceCatalogMigration.includes(code), 'Missing V4 service template: ' + code);
+}
+for (const code of requiredV4ServiceGroups) {
+  assert(serviceCatalogMigration.includes(code), 'Missing V4 service category: ' + code);
+}
+assert(serviceCatalogMigration.includes("c.slug = 'davejoe-interiors'"), 'Service seed must target the canonical Davejoe company record.');
+assert(!/insert\\s+into\\s+public\\.estimation_(formulas|formula_versions|knowledge_versions|catalog_prices)/i.test(serviceCatalogMigration),
+  'The service catalogue seed must not invent formulas, approved technical knowledge, or prices.');
 
 console.log('Estimation work-package and measurement contract verification passed.');
