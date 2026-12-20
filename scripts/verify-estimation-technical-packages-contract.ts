@@ -56,7 +56,7 @@ const contracts:Array<[string,RegExp]>=[
  ['company-scoped package RLS',/alter table public\.estimation_technical_packages enable row level security/i],
  ['calculator schema RLS',/alter table public\.estimation_service_calculator_schemas enable row level security/i],
  ['server-side custom calculator test RPC',/create or replace function public\.estimation_run_custom_calculator_test/i],
- ['exact tested formula and config snapshot',/configuration_snapshot jsonb not null[\s\S]*formula_definition_snapshot jsonb not null/i],
+ ['exact tested formula and config snapshot',/formula_definition_snapshot jsonb not null[\s\S]*configuration_snapshot jsonb not null/i],
  ['one-off estimate calculation history',/create table if not exists public\.estimation_project_custom_calculations/i],
  ['one-off estimate calculation RPC',/create or replace function public\.estimation_add_project_custom_calculation/i],
  ['approved one-off must be appended to exact estimate',/line_items_snapshot=coalesce\(line_items_snapshot[\s\S]*technical_snapshot=coalesce\(technical_snapshot/i],
