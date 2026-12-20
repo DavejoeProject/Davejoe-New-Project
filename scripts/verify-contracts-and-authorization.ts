@@ -39,8 +39,8 @@ function test(name: string, fn: () => void) {
 
 console.log('\n=== DAVEJOE AUTHORIZATION & CONTRACT VERIFICATION ===\n');
 
-// 1. Twelve Canonical Roles Verification
-test('All 12 standard role configurations exist and have unique routes', () => {
+// 1. Thirteen Canonical Roles Verification
+test('All 13 standard role configurations exist and have unique routes', () => {
   const expectedRoles: StandardRoleKey[] = [
     'management',
     'executive_director',
