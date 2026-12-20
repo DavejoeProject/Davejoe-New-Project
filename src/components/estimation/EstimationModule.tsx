@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
-import { evaluateFormula, parseFormulaDefinition, FormulaInputs } from '../../services/estimationFormulaEngine';
+import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
 
 type Row = Record<string, any>;
 type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'approvals';
@@ -431,107 +431,52 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     event.preventDefault();
     if (!company?.id || !user?.id || !selectedTestVersion) return;
     void runMutation(async () => {
-      let inputs: FormulaInputs;
+      let inputs: Record<string, unknown>;
       try { inputs = JSON.parse(testInputs); } catch { throw new Error('Test inputs must be valid JSON.'); }
+      if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new Error('Test inputs must be a JSON object.');
       const expected = testExpected.trim() === '' ? null : Number(testExpected);
       if (expected !== null && !Number.isFinite(expected)) throw new Error('Expected result must be a number.');
-      let actual: number | null = null;
-      let passed: boolean | null = null;
-      let failure: string | null = null;
-      try {
-        const result = evaluateFormula(selectedTestVersion.formula_definition, inputs);
-        if (typeof result.value !== 'number' || !Number.isFinite(result.value)) throw new Error('Test formula must return a finite number.');
-        actual = result.value;
-        passed = expected === null ? null : Math.abs(actual - expected) <= 0.0001;
-        setTestOutput(`Result: ${actual} · ${passed === null ? 'No expected value supplied' : passed ? 'PASS' : 'FAIL'}`);
-      } catch (err) {
-        failure = messageFor(err);
-        setTestOutput(`ERROR: ${failure}`);
-      }
-      const { data: testCase, error: caseError } = await supabase.from('estimation_formula_test_cases').insert({
-        company_id: company.id,
-        formula_version_id: selectedTestVersion.id,
-        name: testCaseName.trim() || `Sandbox test ${new Date().toLocaleString()}`,
-        input_values: inputs,
-        expected_result: expected,
-        tolerance: 0.0001,
-        created_by: user.id,
-      }).select('id').single();
-      if (caseError) throw caseError;
-      const { error: runError } = await supabase.from('estimation_formula_test_runs').insert({
-        company_id: company.id, formula_version_id: selectedTestVersion.id,
-        test_case_id: testCase.id,
-        environment: 'sandbox', input_snapshot: inputs, actual_result: actual,
-        expected_result: expected, passed, error_message: failure, run_by: user.id,
+      const { data, error: rpcError } = await supabase.rpc('estimation_run_formula_test', {
+        p_formula_version_id: selectedTestVersion.id,
+        p_test_name: testCaseName.trim() || 'Sandbox formula test',
+        p_input_values: inputs,
+        p_expected_result: expected,
+        p_tolerance: 0.0001,
       });
-      if (runError) throw runError;
-    }, 'Sandbox test run recorded.');
+      if (rpcError) throw rpcError;
+      const result = data as Row;
+      setTestOutput(
+        result.error_message
+          ? `ERROR: ${result.error_message}`
+          : `Result: ${result.actual_result} · ${expected === null ? 'TRIAL — no expected value supplied' : result.passed ? 'PASS' : 'FAIL'}`,
+      );
+    }, 'Server-side sandbox test recorded.');
   };
 
   const createEstimate = (event: React.FormEvent) => {
     event.preventDefault();
     if (!company?.id || !user?.id || !estimateVersion) return;
     void runMutation(async () => {
-      let inputs: FormulaInputs;
+      let inputs: Record<string, unknown>;
       try { inputs = JSON.parse(estimateInputs); } catch { throw new Error('Estimate inputs must be valid JSON.'); }
-      const result = evaluateFormula(estimateVersion.formula_definition, inputs);
-      if (typeof result.value !== 'number' || !Number.isFinite(result.value)) throw new Error('Selected formula must return a numeric quantity.');
-      const formula = formulas.find((item) => item.id === estimateVersion.formula_id);
-      const service = services.find((item) => item.id === formula?.service_id);
-      const knowledgeRefs = Array.isArray(estimateVersion.knowledge_version_refs) ? estimateVersion.knowledge_version_refs : [];
-      const technicalSnapshot = knowledgeRefs.map((versionId: string) => {
-        const version = knowledgeVersions.find((item) => item.id === versionId);
-        if (!version) throw new Error(`Linked technical standard ${versionId} is missing or not visible.`);
-        const identity = knowledge.find((item) => item.id === version.knowledge_item_id);
-        return {
-          knowledge_item_id: identity?.id,
-          knowledge_code: identity?.knowledge_code,
-          name: identity?.name,
-          knowledge_type: identity?.knowledge_type,
-          version_id: version.id,
-          version_number: version.version_number,
-          definition: version.definition,
-          evidence_refs: version.evidence_refs,
-          status: version.status,
-          demo_only: version.demo_only,
-        };
+      if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new Error('Estimate inputs must be a JSON object.');
+      const { data, error: rpcError } = await supabase.rpc('estimation_create_estimate', {
+        p_formula_version_id: estimateVersion.id,
+        p_input_values: inputs,
+        p_client_name: estimateClient.trim() || null,
+        p_project_name: estimateProject.trim() || null,
       });
-      const demoOnly = Boolean(
-        estimateVersion.demo_only ||
-        estimateVersion.status !== 'approved' ||
-        technicalSnapshot.some((item: Row) => item.demo_only || item.status !== 'approved')
+      if (rpcError) throw rpcError;
+      if (!data || !(data as Row).id) throw new Error('The server did not return a saved estimate reference.');
+      const created = data as Row;
+      setNotice(
+        created.demo_only
+          ? `Estimate ${created.estimate_ref} saved as DEMO ONLY. It cannot be submitted for operational approval.`
+          : `Estimate ${created.estimate_ref} calculated and saved from approved formula and technical versions.`,
       );
-      const reference = `EST-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-      const { error: estimateError } = await supabase.from('estimation_estimates').insert({
-        company_id: company.id,
-        estimate_ref: reference,
-        client_name: estimateClient.trim() || null,
-        project_name: estimateProject.trim() || null,
-        currency: 'NGN',
-        status: 'draft',
-        line_items_snapshot: [{
-          service_id: service?.id || null, service_name: service?.name || 'Unassigned service',
-          formula_id: formula?.id || null, formula_version_id: estimateVersion.id,
-          formula_version_number: estimateVersion.version_number,
-          input_values: inputs, calculated_quantity: result.value,
-          unit_of_measure: estimateVersion.output_unit || service?.unit_of_measure || null,
-        }],
-        input_snapshot: inputs,
-        formula_snapshot: [{
-          formula_id: formula?.id,
-          formula_version_id: estimateVersion.id,
-          formula_version_number: estimateVersion.version_number,
-          definition: estimateVersion.formula_definition,
-          input_schema: estimateVersion.input_schema,
-          knowledge_version_refs: knowledgeRefs,
-        }],
-        technical_snapshot: technicalSnapshot,
-        demo_only: demoOnly,
-        created_by: user.id,
-      });
-      if (estimateError) throw estimateError;
-      setEstimateClient(''); setEstimateProject('');
-    }, 'Estimate draft created with a frozen formula/input snapshot.');
+      setEstimateClient('');
+      setEstimateProject('');
+    }, 'Estimate draft created using the server-side calculation engine.');
   };
 
   const submitEstimate = (estimateId: string) => {
