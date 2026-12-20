@@ -10,7 +10,6 @@ import {
   normalizeRoleKey,
   getRouteForRole,
 } from '../services/authService';
-import { traceAuthDatabaseFetch } from '../hooks/useAuth';
 import { ensureValidSession, isJwtExpiredError } from '../lib/authSession';
 
 export interface AuthContextType {
@@ -47,6 +46,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const authLoadSequence = useRef(0);
+  const authLoginInProgress = useRef(false);
 
   // Authoritatively load user profile, roles, and permissions from the database.
   // A failed or stale refresh must never leave a previous user's permission cache active.
@@ -67,11 +67,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         return;
       }
-
-      // Trigger explicit diagnostic trace on auth resolution
-      traceAuthDatabaseFetch(authUser.id).catch((err) => {
-        console.warn('[AuthContext] Diagnostic trace warning:', err);
-      });
 
       const [userProfile, { assignedSlugs, assignedNames }] = await Promise.all([
         AuthService.getProfile(authUser.id),
@@ -290,10 +285,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     initAuth();
 
-    // Listen to Supabase auth state changes
+    // Keep the Supabase auth callback synchronous. Supabase invokes auth listeners
+    // while holding its internal auth lock; awaiting session/database calls here can
+    // deadlock sign-in/refresh and cause repeated refresh-token requests.
+    const scheduleUserDataLoad = (authUser: User) => {
+      window.setTimeout(() => {
+        if (!mounted) return;
+        void loadUserData(authUser).catch((err) => {
+          console.warn('[AuthContext] Deferred authorization refresh failed:', err);
+        });
+      }, 0);
+    };
+
+    // Listen to Supabase auth state changes without awaiting Supabase work in the callback.
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, newSession) => {
+    } = supabase.auth.onAuthStateChange((event, newSession) => {
       if (!mounted) return;
 
       if (event === 'TOKEN_REFRESHED' && newSession) {
@@ -302,11 +309,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (event === 'SIGNED_IN' && newSession?.user) {
         setSession(newSession);
         setUser(newSession.user);
-        await loadUserData(newSession.user);
+        // The password login path performs one authoritative load after signIn
+        // returns. Do not start a second concurrent load for the same transition.
+        if (!authLoginInProgress.current) {
+          scheduleUserDataLoad(newSession.user);
+        }
       } else if (event === 'USER_UPDATED' && newSession?.user) {
         setSession(newSession);
         setUser(newSession.user);
-        await loadUserData(newSession.user);
+        scheduleUserDataLoad(newSession.user);
       } else if (event === 'SIGNED_OUT') {
         authLoadSequence.current += 1;
         setSession(null);
@@ -376,6 +387,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(
     async (params: { email: string; password: string; selectedRole?: string }) => {
       setIsLoading(true);
+      authLoginInProgress.current = true;
       try {
         const result = await AuthService.signIn(params);
         setUser(result.user);
@@ -388,6 +400,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         return { redirectRoute: result.redirectRoute };
       } finally {
+        authLoginInProgress.current = false;
         setIsLoading(false);
       }
     },
