@@ -66,6 +66,10 @@ create table if not exists public.estimation_service_calculator_schemas (
   input_schema jsonb not null default '[]'::jsonb check (jsonb_typeof(input_schema)='array'),
   formula_definition jsonb,
   configuration_definition jsonb not null default '{}'::jsonb check (jsonb_typeof(configuration_definition)='object'),
+  method_sequence jsonb not null default '[]'::jsonb check (jsonb_typeof(method_sequence)='array'),
+  decision_rules jsonb not null default '[]'::jsonb check (jsonb_typeof(decision_rules)='array'),
+  qc_rules jsonb not null default '[]'::jsonb check (jsonb_typeof(qc_rules)='array'),
+  safety_holds jsonb not null default '[]'::jsonb check (jsonb_typeof(safety_holds)='array'),
   evidence_refs jsonb not null default '[]'::jsonb check (jsonb_typeof(evidence_refs)='array'),
   validation_status text not null default 'pending_validation'
     check (validation_status in ('pending_validation','in_field_trial','validated','rejected')),
@@ -152,6 +156,15 @@ begin
   if tg_op='UPDATE' and old.status='approved' then
     raise exception 'Approved technical package versions are immutable; create a new revision';
   end if;
+  if tg_op='UPDATE' and new.validation_status is distinct from old.validation_status
+     and coalesce(current_setting('app.estimation_package_validation',true),'false') <> 'true' then
+    raise exception 'Package validation status can only change through the technical verification workflow';
+  end if;
+  if tg_op='UPDATE' and new.status is distinct from old.status
+     and coalesce(current_setting('app.estimation_package_workflow',true),'false') <> 'true'
+     and coalesce(current_setting('app.estimation_package_approval',true),'false') <> 'true' then
+    raise exception 'Package workflow status can only change through its authorised workflow';
+  end if;
   if tg_op='DELETE' then return old; end if;
   if new.commercial_eligible and (
     new.status <> 'approved' or new.validation_status <> 'validated' or new.demo_only
@@ -176,6 +189,15 @@ begin
   end if;
   if tg_op='UPDATE' and old.status='approved' then
     raise exception 'Approved calculator schemas are immutable; create a new version';
+  end if;
+  if tg_op='UPDATE' and new.validation_status is distinct from old.validation_status
+     and coalesce(current_setting('app.estimation_schema_validation',true),'false') <> 'true' then
+    raise exception 'Calculator validation status can only change through the technical verification workflow';
+  end if;
+  if tg_op='UPDATE' and new.status is distinct from old.status
+     and coalesce(current_setting('app.estimation_schema_workflow',true),'false') <> 'true'
+     and coalesce(current_setting('app.estimation_schema_approval',true),'false') <> 'true' then
+    raise exception 'Calculator schema status can only change through its authorised workflow';
   end if;
   if tg_op='DELETE' then return old; end if;
 
@@ -308,17 +330,12 @@ for select to authenticated using (
   public.auth_has_company_id_access(company_id)
   and public.auth_has_permission('estimation.view')
 );
-create policy estimation_calculator_schema_tests_insert on public.estimation_calculator_schema_test_runs
-for insert to authenticated with check (
-  public.auth_has_company_id_access(company_id)
-  and public.auth_has_permission('estimation.test')
-  and run_by=auth.uid()
-);
+-- Test rows are inserted only by the SECURITY DEFINER test RPC; clients cannot forge a passing run.
 
 grant select,insert,update on public.estimation_technical_packages to authenticated;
 grant select,insert,update on public.estimation_technical_package_versions to authenticated;
 grant select,insert,update on public.estimation_service_calculator_schemas to authenticated;
-grant select,insert on public.estimation_calculator_schema_test_runs to authenticated;
+grant select on public.estimation_calculator_schema_test_runs to authenticated;
 
 create or replace function public.estimation_run_custom_calculator_test(
   p_schema_id uuid,
@@ -391,6 +408,7 @@ begin
   ) returning id into v_run_id;
 
   if exists (select 1 from public.estimation_service_calculator_schemas where id=p_schema_id and status='draft') then
+    perform set_config('app.estimation_schema_workflow','true',true);
     update public.estimation_service_calculator_schemas set status='testing' where id=p_schema_id;
   end if;
 
@@ -434,6 +452,7 @@ begin
   ) then
     raise exception 'At least one source or validation evidence reference is required';
   end if;
+  perform set_config('app.estimation_schema_validation','true',true);
   update public.estimation_service_calculator_schemas
   set validation_status='validated',validated_by=auth.uid(),validated_at=now(),
       technical_notes=coalesce(p_notes,technical_notes)
@@ -459,6 +478,7 @@ begin
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Only a technically validated calculator schema can be submitted';
   end if;
+  perform set_config('app.estimation_schema_workflow','true',true);
   update public.estimation_service_calculator_schemas
   set status='pending_approval',submitted_by=auth.uid(),submitted_at=now()
   where id=p_schema_id;
@@ -510,6 +530,7 @@ begin
   end if;
 
   v_eligible := (v_scope in ('package_template','custom_reusable') and not v_demo_only);
+  perform set_config('app.estimation_schema_approval','true',true);
   update public.estimation_service_calculator_schemas
   set status='approved',approved_by=auth.uid(),approved_at=now(),
       approval_notes=p_notes,commercial_eligible=v_eligible
@@ -544,6 +565,7 @@ begin
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Technical package revision is not available for verification';
   end if;
+  perform set_config('app.estimation_package_validation','true',true);
   update public.estimation_technical_package_versions
   set validation_status='validated',validated_by=auth.uid(),validated_at=now(),
       validation_notes=coalesce(p_notes,validation_notes)
@@ -568,6 +590,7 @@ begin
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Only a technically validated package revision can be submitted';
   end if;
+  perform set_config('app.estimation_package_workflow','true',true);
   update public.estimation_technical_package_versions
   set status='pending_approval',submitted_by=auth.uid(),submitted_at=now()
   where id=p_version_id;
@@ -595,6 +618,7 @@ begin
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Validated technical package revision was not found or is outside your company access';
   end if;
+  perform set_config('app.estimation_package_approval','true',true);
   update public.estimation_technical_package_versions
   set status='approved',approved_by=auth.uid(),approved_at=now(),
       approval_notes=p_notes,commercial_eligible=false
