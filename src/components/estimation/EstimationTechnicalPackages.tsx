@@ -163,16 +163,18 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
             company_id:company.id,service_id:schemaService,formula_code:schemaCode.trim(),
             name:schemaName.trim(),purpose:'Custom service calculator created through the versioned schema builder.',
             output_unit:schemaUnit.trim(),created_by:user.id,
-          }).select('id').single();
+          }).select('id,service_id').single();
           if(formulaCreateError)throw formulaCreateError;
           formulaRow=data;
         }
+        const formulaId=formulaRow?.id;
+        if(!formulaId) throw new Error('Unable to create or resolve the linked Formula Studio record.');
         const {data:formulaVersions,error:formulaVersionsError}=await supabase.from('estimation_formula_versions')
-          .select('version_number').eq('company_id',company.id).eq('formula_id',formulaRow.id);
+          .select('version_number').eq('company_id',company.id).eq('formula_id',formulaId);
         if(formulaVersionsError)throw formulaVersionsError;
         const nextFormulaVersion=Math.max(0,...(formulaVersions||[]).map((x:Row)=>Number(x.version_number)||0))+1;
         const {data:formulaVersion,error:formulaVersionError}=await supabase.from('estimation_formula_versions').insert({
-          company_id:company.id,formula_id:formulaRow.id,version_number:nextFormulaVersion,
+          company_id:company.id,formula_id:formulaId,version_number:nextFormulaVersion,
           formula_definition:formula,input_schema:inputSchema,knowledge_version_refs:[knowledgeVersionId],
           output_unit:schemaUnit.trim(),demo_only:schemaDemoOnly,status:'draft',created_by:user.id,
           formula_notes:'Created by Custom Service Builder. Test, submit and approve the linked knowledge and formula versions before releasing the schema.',
