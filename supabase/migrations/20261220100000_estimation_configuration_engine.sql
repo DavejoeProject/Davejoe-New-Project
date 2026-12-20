@@ -673,7 +673,7 @@ returns void
 language plpgsql
 security definer
 set search_path = public, pg_temp
-as $
+as $$
 declare
   v_company_id uuid;
 begin
@@ -692,7 +692,7 @@ begin
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,actor_id)
   values(v_company_id,'estimate',p_estimate_id,'submitted',auth.uid());
 end;
-$;
+$$;
 
 create or replace function public.estimation_approve_estimate(p_estimate_id uuid,p_notes text default null)
 returns void
