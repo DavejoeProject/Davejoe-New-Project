@@ -12,6 +12,8 @@ update public.estimation_estimates
 set workflow_stage = case
   when status = 'pending_approval' then 'technical_review'
   when status = 'approved' then 'quotation_approved'
+  when status = 'rejected' then 'rejected'
+  when status = 'void' then 'void'
   else 'draft'
 end,
 workflow_stage_updated_at = now();
