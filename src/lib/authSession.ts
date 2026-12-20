@@ -37,7 +37,7 @@ export function isSessionExpired(session: Session | null, bufferSeconds: number 
  * If the refresh fails (e.g. refresh token expired or revoked), cleans up localStorage
  * and signs out cleanly to avoid infinite error loops.
  */
-export async function ensureValidSession(): Promise<{
+async function ensureValidSessionInternal(): Promise<{
   session: Session | null;
   user: User | null;
   refreshed: boolean;
@@ -129,4 +129,20 @@ export async function ensureValidSession(): Promise<{
     console.error('[authSession] Unexpected error ensuring valid session:', err);
     return { session: null, user: null, refreshed: false, error: err };
   }
+}
+
+
+// Multiple route guards and auth-context listeners can check the session at
+// the same time. Share a single refresh promise so rotating refresh tokens are
+// never redeemed concurrently by this browser tab.
+type ValidSessionResult = Awaited<ReturnType<typeof ensureValidSessionInternal>>;
+let ensureValidSessionInFlight: Promise<ValidSessionResult> | null = null;
+
+export function ensureValidSession(): Promise<ValidSessionResult> {
+  if (!ensureValidSessionInFlight) {
+    ensureValidSessionInFlight = ensureValidSessionInternal().finally(() => {
+      ensureValidSessionInFlight = null;
+    });
+  }
+  return ensureValidSessionInFlight;
 }

@@ -44,10 +44,6 @@ export const LoginForm: React.FC = () => {
       newErrors.email = emailRes.error || 'Please enter a valid email address.';
     }
 
-    if (!roleSlug || !roleSlug.trim()) {
-      newErrors.role = 'Please select your role.';
-    }
-
     const passwordRes = validatePassword(password);
     if (!passwordRes.valid) {
       newErrors.password = passwordRes.error || 'Password must be at least 6 characters.';
@@ -79,7 +75,7 @@ export const LoginForm: React.FC = () => {
       const { redirectRoute } = await login({
         email: sanitizedEmail,
         password,
-        selectedRole: roleSlug,
+        selectedRole: roleSlug || undefined,
       });
 
       rateLimiterRef.current.reset();

@@ -8,7 +8,7 @@
  * represent live integration testing against a remote Supabase production instance.
  */
 
-import { ROLE_CONFIGS, StandardRoleKey, normalizeRoleKey } from '../src/services/authService';
+import { ROLE_CONFIGS, StandardRoleKey, normalizeRoleKey, resolveLoginRoleKey } from '../src/services/authService';
 import { ROLE_DEFINITIONS } from '../src/components/RoleSelect';
 import { readFileSync } from 'node:fs';
 
@@ -75,10 +75,37 @@ test('Every standard database role is available in the login role selector', () 
   const selectable = new Set(ROLE_DEFINITIONS.map((role) => role.slug));
   for (const role of Object.keys(ROLE_CONFIGS)) {
     assert(selectable.has(role), `Login role selector is missing ${role}`);
+    assert(ROLE_DEFINITIONS.some((item) => item.slug === role && item.isActive), `Login role ${role} is disabled`);
   }
 });
 
-// 3. Auth listeners must not await Supabase work while the auth lock is held
+// 3. Login must resolve to an assigned role even when the dropdown is blank or stale.
+test('Login resolves the requested role only when assigned, otherwise falls back to an assigned role', () => {
+  const expectedRoles = Object.keys(ROLE_CONFIGS) as StandardRoleKey[];
+  for (const role of expectedRoles) {
+    assert(resolveLoginRoleKey(role, [role]) === role, `Expected ${role} to resolve when assigned`);
+    assert(resolveLoginRoleKey(undefined, [role]) === role, `Expected ${role} to auto-resolve when no role is selected`);
+  }
+  assert(
+    resolveLoginRoleKey('executive_director', ['management']) === 'management',
+    'A stale/wrong role choice must fall back to the account\'s assigned Management role',
+  );
+  assert(
+    resolveLoginRoleKey('management', ['executive_director']) === 'executive_director',
+    'A stale/wrong Management selection must fall back to the assigned Executive Director role',
+  );
+  assert(resolveLoginRoleKey(undefined, []) === null, 'An account with no assigned role must remain blocked');
+});
+
+// 4. Ensure concurrent session checks share a single refresh promise.
+test('Session refresh is single-flight to prevent refresh-token rotation races', () => {
+  const source = readFileSync(new URL('../src/lib/authSession.ts', import.meta.url), 'utf8');
+  assert(source.includes('let ensureValidSessionInFlight: Promise<ValidSessionResult> | null = null;'), 'Missing in-flight refresh lock');
+  assert(source.includes('if (!ensureValidSessionInFlight) {'), 'Concurrent calls must reuse the in-flight refresh promise');
+  assert(source.includes('return ensureValidSessionInFlight;'), 'All concurrent checks must receive the same promise');
+});
+
+// 5. Auth listeners must not await Supabase work while the auth lock is held
 test('Auth state callback is synchronous and defers profile/permission loading', () => {
   const source = readFileSync(new URL('../src/context/AuthContext.tsx', import.meta.url), 'utf8');
   assert(

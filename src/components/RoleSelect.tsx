@@ -226,7 +226,7 @@ export const RoleSelect: React.FC<RoleSelectProps> = ({
 
   return (
     <div className="w-full relative" ref={dropdownRef}>
-      {/* Label: Sign in as */}
+      {/* Label: Dashboard role (optional) */}
       <label
         id="role-label"
         htmlFor="role-trigger"
@@ -275,7 +275,7 @@ export const RoleSelect: React.FC<RoleSelectProps> = ({
               selectedRole ? 'text-slate-800 font-medium' : 'text-slate-400 font-normal'
             }`}
           >
-            {selectedRole ? selectedRole.name : 'Select your role'}
+            {selectedRole ? selectedRole.name : 'Auto-detect assigned role'}
           </span>
           {selectedRole && !selectedRole.isActive && (
             <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-500 border border-slate-200">
