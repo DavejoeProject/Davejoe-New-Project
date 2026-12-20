@@ -546,6 +546,15 @@ begin
   select company_id into v_company_id
   from public.estimation_formula_versions
   where id = p_version_id and status in ('draft','testing');
+  if exists (
+    select 1 from public.estimation_formula_versions
+    where id=p_version_id and demo_only=false
+  ) and not exists (
+    select 1 from public.estimation_formula_test_runs
+    where formula_version_id=p_version_id and passed=true
+  ) then
+    raise exception 'A production formula version needs at least one passing sandbox test before submission';
+  end if;
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Formula version was not found or is outside your company access';
   end if;
@@ -580,9 +589,14 @@ begin
   update public.estimation_formula_versions
   set status='approved',approved_by=auth.uid(),approved_at=now(),approval_notes=p_notes
   where id=p_version_id;
+  -- Demo-only versions can be approved for controlled demonstration but never become the active operational version.
   update public.estimation_formulas
   set active_version_id=p_version_id,updated_at=now()
-  where id=v_formula_id and company_id=v_company_id;
+  where id=v_formula_id and company_id=v_company_id
+    and exists (
+      select 1 from public.estimation_formula_versions
+      where id=p_version_id and demo_only=false
+    );
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
   values(v_company_id,'formula_version',p_version_id,'approved',p_notes,auth.uid());
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
@@ -639,15 +653,46 @@ begin
   update public.estimation_knowledge_versions
   set status='approved',approved_by=auth.uid(),approved_at=now(),approval_notes=p_notes
   where id=p_version_id;
+  -- Demo-only knowledge may be approved for demonstration but is not the active operational standard.
   update public.estimation_knowledge_items
   set current_approved_version_id=p_version_id,updated_at=now()
-  where id=v_knowledge_item_id and company_id=v_company_id;
+  where id=v_knowledge_item_id and company_id=v_company_id
+    and exists (
+      select 1 from public.estimation_knowledge_versions
+      where id=p_version_id and demo_only=false
+    );
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
   values(v_company_id,'knowledge_version',p_version_id,'approved',p_notes,auth.uid());
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
   values(v_company_id,'knowledge_version',p_version_id,'published','Published as the active operational technical standard.',auth.uid());
 end;
 $$;
+
+create or replace function public.estimation_submit_estimate(p_estimate_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $
+declare
+  v_company_id uuid;
+begin
+  if auth.uid() is null or not public.auth_has_permission('estimation.submit') then
+    raise exception 'You are not authorised to submit estimates';
+  end if;
+  select company_id into v_company_id
+  from public.estimation_estimates
+  where id=p_estimate_id and status in ('draft','rejected');
+  if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
+    raise exception 'Draft estimate was not found or is outside your company access';
+  end if;
+  update public.estimation_estimates
+  set status='pending_approval',submitted_at=now()
+  where id=p_estimate_id;
+  insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,actor_id)
+  values(v_company_id,'estimate',p_estimate_id,'submitted',auth.uid());
+end;
+$;
 
 create or replace function public.estimation_approve_estimate(p_estimate_id uuid,p_notes text default null)
 returns void
@@ -657,15 +702,19 @@ set search_path = public, pg_temp
 as $$
 declare
   v_company_id uuid;
+  v_demo_only boolean;
 begin
   if auth.uid() is null or not public.auth_has_permission('estimation.approve') then
     raise exception 'You are not authorised to approve estimates';
   end if;
-  select company_id into v_company_id
+  select company_id,demo_only into v_company_id,v_demo_only
   from public.estimation_estimates
   where id=p_estimate_id and status='pending_approval';
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Pending estimate was not found or is outside your company access';
+  end if;
+  if v_demo_only then
+    raise exception 'Demo-only estimates cannot be approved for operational use. Replace provisional standards and create a new revision.';
   end if;
   perform set_config('app.estimation_approval','true',true);
   update public.estimation_estimates
@@ -681,11 +730,13 @@ revoke all on function public.estimation_approve_formula_version(uuid,text) from
 revoke all on function public.estimation_submit_knowledge_version(uuid) from public;
 revoke all on function public.estimation_approve_knowledge_version(uuid,text) from public;
 revoke all on function public.estimation_approve_estimate(uuid,text) from public;
+revoke all on function public.estimation_submit_estimate(uuid) from public;
 grant execute on function public.estimation_submit_formula_version(uuid) to authenticated;
 grant execute on function public.estimation_approve_formula_version(uuid,text) to authenticated;
 grant execute on function public.estimation_submit_knowledge_version(uuid) to authenticated;
 grant execute on function public.estimation_approve_knowledge_version(uuid,text) to authenticated;
 grant execute on function public.estimation_approve_estimate(uuid,text) to authenticated;
+grant execute on function public.estimation_submit_estimate(uuid) to authenticated;
 
 comment on table public.estimation_knowledge_items is 'Stable technical knowledge identities; all operational definitions are versioned separately.';
 comment on table public.estimation_knowledge_versions is 'Version-controlled technical standards. Approved rows are immutable.';
@@ -794,3 +845,25 @@ for each row execute function public.estimation_enforce_company_references();
 
 comment on table public.estimation_catalog_prices is 'Commercial item prices; access requires estimation.pricing.view.';
 comment on table public.estimation_estimate_costs is 'Financial estimate totals and price snapshots; access requires estimation.pricing.view.';
+
+
+-- Draft estimate-cost rows may be corrected while the estimate is still a draft.
+-- Once an estimate is approved, no cost update is permitted.
+drop policy if exists estimation_estimate_costs_update on public.estimation_estimate_costs;
+create policy estimation_estimate_costs_update on public.estimation_estimate_costs
+for update to authenticated
+using (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.create')
+  and public.auth_has_permission('estimation.pricing.view')
+  and exists (select 1 from public.estimation_estimates e where e.id=estimate_id and e.status in ('draft','pending_approval','rejected'))
+)
+with check (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.create')
+  and public.auth_has_permission('estimation.pricing.view')
+  and exists (select 1 from public.estimation_estimates e where e.id=estimate_id and e.status in ('draft','pending_approval','rejected'))
+);
+
+revoke all on function public.estimation_submit_estimate(uuid) from public;
+grant execute on function public.estimation_submit_estimate(uuid) to authenticated;
