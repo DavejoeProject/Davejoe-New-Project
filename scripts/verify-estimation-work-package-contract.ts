@@ -126,4 +126,28 @@ assert(
   'The service catalogue seed must not invent formulas, approved technical knowledge, or prices.',
 );
 
+const protectedEstimationTables = [
+  "estimation_approval_events",
+  "estimation_catalog_items",
+  "estimation_catalog_prices",
+  "estimation_drawing_sheets",
+  "estimation_estimate_costs",
+  "estimation_estimates",
+  "estimation_formula_test_cases",
+  "estimation_formula_test_runs",
+  "estimation_formula_versions",
+  "estimation_formulas",
+  "estimation_knowledge_items",
+  "estimation_knowledge_versions",
+  "estimation_measurements",
+  "estimation_services",
+  "estimation_work_packages"
+];
+for (const tableName of protectedEstimationTables) {
+  assert(
+    serviceCatalogMigration.toLowerCase().includes('revoke all on table public.' + tableName + ' from public, anon;'),
+    'Anonymous table privileges must be revoked for ' + tableName,
+  );
+}
+
 console.log('Estimation work-package and measurement contract verification passed.');
