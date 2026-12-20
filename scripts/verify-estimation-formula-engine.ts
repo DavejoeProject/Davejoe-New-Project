@@ -35,7 +35,7 @@ const wastage = evaluateFormula({
     { op: 'add', args: [{ op: 'const', value: 1 }, { op: 'input', key: 'wastage_rate' }] },
   ],
 }, { base_quantity: 50, wastage_rate: 0.1 });
-assert(wastage.value === 55, 'Wastage calculation should return 55.');
+assert(typeof wastage.value === 'number' && Math.abs(wastage.value - 55) < 1e-9, 'Wastage calculation should return 55 within numeric tolerance.');
 
 const siteRule = evaluateFormula({
   op: 'if',
