@@ -97,14 +97,20 @@ where r.slug='technical' and not exists(select 1 from public.role_permissions rp
 
 create or replace function public.estimation_validate_knowledge_version(p_version_id uuid,p_notes text)
 returns void language plpgsql security definer set search_path=public,pg_temp as $$
-declare v_company_id uuid;v_status text;v_demo boolean;v_evidence jsonb;v_meta jsonb;
+declare v_company_id uuid;v_status text;v_demo boolean;v_evidence jsonb;v_meta jsonb;v_definition jsonb;
 begin
   if auth.uid() is null or not public.auth_has_permission('estimation.technical_validate') then raise exception 'Not authorised to technically validate knowledge'; end if;
-  select company_id,status,demo_only,evidence_refs,source_metadata into v_company_id,v_status,v_demo,v_evidence,v_meta
+  select company_id,status,demo_only,evidence_refs,source_metadata,definition into v_company_id,v_status,v_demo,v_evidence,v_meta,v_definition
   from public.estimation_knowledge_versions where id=p_version_id for update;
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then raise exception 'Knowledge version not found or outside company access'; end if;
   if v_status not in ('draft','testing') then raise exception 'Only draft/testing knowledge may be validated'; end if;
   if v_demo then raise exception 'Demonstration-only knowledge cannot be commercially validated'; end if;
+  if v_definition->>'record_type'='service_schema' and v_definition->>'technicalStatus'='future_package_pending' then
+    raise exception 'This service schema is awaiting its future technical knowledge package';
+  end if;
+  if v_definition->>'record_type'='service_schema' and v_definition->>'technicalStatus' is distinct from 'validated' then
+    raise exception 'Update the service technical status to validated only after evidence-based service-level review';
+  end if;
   if jsonb_typeof(coalesce(v_evidence,'[]'::jsonb))<>'array' or jsonb_array_length(coalesce(v_evidence,'[]'::jsonb))=0 then raise exception 'Source or field evidence is required'; end if;
   if jsonb_typeof(coalesce(v_meta,'{}'::jsonb))<>'object' or v_meta='{}'::jsonb then raise exception 'Source provenance metadata is required'; end if;
   if coalesce(length(trim(p_notes)),0)<12 then raise exception 'Detailed technical validation notes are required'; end if;
@@ -235,6 +241,9 @@ begin
   if p_test_mode then
     if v_status not in ('draft','testing','pending_approval','approved') then raise exception 'Version unavailable for sandbox testing'; end if;
   elsif v_status<>'approved' or v_demo or v_validation<>'validated' then raise exception 'Commercial calculation requires an approved, non-demo, technically validated version'; end if;
+  if not p_test_mode and v_definition->>'record_type'='service_schema' and (
+      v_definition->>'technicalStatus' is distinct from 'validated' or v_definition->>'technicalStatus'='future_package_pending'
+    ) then raise exception 'This service schema has not passed service-level technical validation'; end if;
   perform public.estimation_validate_formula_inputs(v_schema,p_input_values);
   v_area:=public.estimation_eval_formula_node(v_definition->'area_ast',p_input_values,0);
   if jsonb_typeof(v_area)<>'number' or (v_area #>> '{}')::numeric<0 then raise exception 'Area formula must return a non-negative number'; end if;
