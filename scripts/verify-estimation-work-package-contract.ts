@@ -30,13 +30,25 @@ const requiredContracts = [
   ['commercial approval requires technical verification', /workflow_stage='technical_verified'/i],
   ['separate quote release', /estimation_release_quotation/i],
   ['released customer stage', /'released_to_client'/i],
-  ['anonymous RPC execution revoked', /revoke all on function public\\.estimation_approve_estimate\\(uuid,text\\) from public, anon/i],
-  ['estimate creation RPC protected', /revoke all on function public\\.estimation_create_estimate\\(uuid,jsonb,text,text\\) from public, anon/i],
-  ['formula test RPC protected', /revoke all on function public\\.estimation_run_formula_test\\(uuid,text,jsonb,numeric,numeric\\) from public, anon/i],
 ];
 
 for (const [label, pattern] of requiredContracts as [string, RegExp][]) {
   assert(pattern.test(migration), 'Missing V4 parity contract: ' + label);
+}
+
+const requiredRpcAclStatements = [
+  'revoke all on function public.estimation_submit_formula_version(uuid) from public, anon;',
+  'revoke all on function public.estimation_approve_formula_version(uuid,text) from public, anon;',
+  'revoke all on function public.estimation_submit_knowledge_version(uuid) from public, anon;',
+  'revoke all on function public.estimation_approve_knowledge_version(uuid,text) from public, anon;',
+  'revoke all on function public.estimation_submit_estimate(uuid) from public, anon;',
+  'revoke all on function public.estimation_approve_estimate(uuid,text) from public, anon;',
+  'revoke all on function public.estimation_run_formula_test(uuid,text,jsonb,numeric,numeric) from public, anon;',
+  'revoke all on function public.estimation_create_estimate(uuid,jsonb,text,text) from public, anon;',
+];
+
+for (const statement of requiredRpcAclStatements) {
+  assert(migration.toLowerCase().includes(statement.toLowerCase()), 'Missing estimation RPC ACL hardening: ' + statement);
 }
 
 console.log('Estimation work-package and measurement contract verification passed.');
