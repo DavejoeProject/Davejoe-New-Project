@@ -233,6 +233,46 @@ export function verifyRoleMatch(selectedRole: string, assignedRoles: string[]): 
 }
 
 /**
+ * Resolves the dashboard role from database-assigned roles.
+ * A login-page selection is only a preference: it can never grant a role.
+ * If the requested role is absent, fall back to another role the account
+ * actually holds so a stale/wrong dropdown choice cannot block authentication.
+ */
+const LOGIN_ROLE_PRIORITY: StandardRoleKey[] = [
+  'management',
+  'executive_director',
+  'admin',
+  'technical',
+  'supervisor',
+  'procurement',
+  'accounts',
+  'rehab_inventory_cs',
+  'rehab_machine_operator',
+  'artisan',
+  'social_media_manager',
+  'crm_sales',
+  'client_partner',
+];
+
+export function resolveLoginRoleKey(
+  requestedRole: string | null | undefined,
+  assignedRoles: string[],
+): StandardRoleKey | null {
+  const authorizedKeys = new Set(
+    assignedRoles
+      .map((role) => normalizeRoleKey(role))
+      .filter((role): role is StandardRoleKey => role !== null),
+  );
+  const requestedKey = normalizeRoleKey(requestedRole);
+
+  if (requestedKey && authorizedKeys.has(requestedKey)) {
+    return requestedKey;
+  }
+
+  return LOGIN_ROLE_PRIORITY.find((role) => authorizedKeys.has(role)) || null;
+}
+
+/**
  * Get route for a given role
  */
 export function getRouteForRole(roleInput: string): string {
@@ -893,73 +933,38 @@ export class AuthService {
       throw new Error('No assigned role found for this account. Please contact an administrator.');
     }
 
-    // 5. Database role is the SOLE source of truth
-    // Selected role slug from the login form
-    const selectedRoleSlug: StandardRoleKey | null = normalizeRoleKey(selectedRole);
+    // 5. Database-assigned roles are the source of truth.
+    // The login dropdown is a preference only; a stale or incorrect choice
+    // must not lock a valid user out of an account they are already assigned.
+    const requestedRoleSlug = normalizeRoleKey(selectedRole);
+    const primaryRoleKey = resolveLoginRoleKey(selectedRole, assignedRoles);
 
-    // Active roles supported in this system:
-    // 'admin'              -> /admin
-    // 'management'         -> /management
-    // 'executive_director' -> /executive
-    // 'supervisor'         -> /supervisor
-    // 'artisan'            -> /artisan
-    
-const activeRoles: StandardRoleKey[] = [
-  'admin',
-  'management',
-  'executive_director',
-  'technical',
-  'supervisor',
-  'procurement',
-  'accounts',
-  'artisan',
-  'social_media_manager',
-  'crm_sales',
-  'client_partner',
-  'rehab_inventory_cs',
-  'rehab_machine_operator',
-];
-
-
-    if (selectedRoleSlug && !activeRoles.includes(selectedRoleSlug)) {
+    if (!primaryRoleKey) {
       await supabase.auth.signOut();
-      const roleName = selectedRole || 'This role';
-      const error = new Error(`${roleName} access is not yet available.`);
-      (error as any).secondaryText = 'Accounts for this role and its dashboard have not been activated yet.';
-      (error as any).isNotYetActive = true;
+      const error = new Error('No supported dashboard role is assigned to this account.');
+      (error as any).secondaryText = 'Ask an administrator to assign one of the configured roles in User Management.';
       throw error;
     }
 
-    // Core Authorization Rule:
-    // The selected role MUST match the user's actual database-assigned role.
-    const matchingSlug = assignedSlugs.find((s) => normalizeRoleKey(s) === selectedRoleSlug);
-    const matchingName = assignedNames.find((n) => normalizeRoleKey(n) === selectedRoleSlug);
-    const isRoleMatch = Boolean(selectedRoleSlug && (matchingSlug || matchingName));
+    const selectedRoleSlug: StandardRoleKey = primaryRoleKey;
 
-    if (!isRoleMatch) {
-      // Immediate sign out so NO session or credentials linger
-      await supabase.auth.signOut();
+    if (requestedRoleSlug && requestedRoleSlug !== primaryRoleKey) {
+      console.warn('[Auth] Requested dashboard role is not assigned; using an assigned role instead.', {
+        requestedRole: requestedRoleSlug,
+        resolvedRole: primaryRoleKey,
+      });
       await AuditLogger.log({
-        action: 'auth.role_mismatch_denied',
+        action: 'auth.role_selection_fallback',
         module: 'authorization',
         recordId: user.id,
         oldValues: {
-          email: sanitizedEmail,
-          selectedRole: selectedRole || null,
-          selectedRoleSlug,
-          assignedSlugs,
-          assignedNames,
+          requestedRole: requestedRoleSlug,
+          resolvedRole: primaryRoleKey,
+          assignedRoles,
         },
       });
-
-      const error = new Error('These login details are not assigned to the selected role.');
-      (error as any).secondaryText = 'Please select the role assigned to this account.';
-      (error as any).selectedRole = selectedRole;
-      (error as any).isRoleMismatch = true;
-      throw error;
     }
 
-    const primaryRoleKey: StandardRoleKey = selectedRoleSlug!;
     const redirectRoute = getRouteForRole(primaryRoleKey);
 
     // Save active selected role preference in session storage for multi-role accounts
