@@ -118,6 +118,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [selectedFormulaId, setSelectedFormulaId] = useState('');
   const [selectedFormulaVersionId, setSelectedFormulaVersionId] = useState('');
   const [testInputs, setTestInputs] = useState('{"area_m2":120,"coats":2,"coverage_m2_per_litre":10}');
+  const [testCaseName, setTestCaseName] = useState('Painting quantity demonstration case');
   const [testExpected, setTestExpected] = useState('24');
   const [testOutput, setTestOutput] = useState('');
   const [estimateFormulaVersionId, setEstimateFormulaVersionId] = useState('');
@@ -153,9 +154,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [formulaName, setFormulaName] = useState('');
   const [formulaServiceId, setFormulaServiceId] = useState('');
   const [formulaDefinition, setFormulaDefinition] = useState(DEMO_PAINT_FORMULA);
+  const [formulaInputSchema, setFormulaInputSchema] = useState('[{"key":"area_m2","type":"number","unit":"m²","required":true},{"key":"coats","type":"number","required":true},{"key":"coverage_m2_per_litre","type":"number","unit":"m²/L","required":true}]');
+  const [formulaKnowledgeRefs, setFormulaKnowledgeRefs] = useState('[]');
   const [formulaDemoOnly, setFormulaDemoOnly] = useState(true);
   const [versioningFormula, setVersioningFormula] = useState<Row | null>(null);
   const [newFormulaDefinition, setNewFormulaDefinition] = useState(DEMO_PAINT_FORMULA);
+  const [newFormulaInputSchema, setNewFormulaInputSchema] = useState('[]');
+  const [newFormulaKnowledgeRefs, setNewFormulaKnowledgeRefs] = useState('[]');
   const [newFormulaDemoOnly, setNewFormulaDemoOnly] = useState(true);
 
   const loadData = useCallback(async (showRefresh = false) => {
@@ -353,6 +358,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     void runMutation(async () => {
       const definition = parseFormulaDefinition(formulaDefinition);
       const service = services.find((item) => item.id === formulaServiceId);
+      let inputSchema: unknown;
+      let knowledgeRefs: unknown;
+      try { inputSchema = JSON.parse(formulaInputSchema || '[]'); } catch { throw new Error('Formula input schema must be valid JSON.'); }
+      try { knowledgeRefs = JSON.parse(formulaKnowledgeRefs || '[]'); } catch { throw new Error('Technical knowledge references must be valid JSON.'); }
+      if (!Array.isArray(inputSchema)) throw new Error('Formula input schema must be a JSON array.');
+      if (!Array.isArray(knowledgeRefs) || knowledgeRefs.some((id) => typeof id !== 'string')) throw new Error('Technical knowledge references must be an array of version IDs.');
+      if (knowledgeRefs.some((id) => !knowledgeVersions.some((version) => version.id === id))) throw new Error('One or more linked technical knowledge versions are not available in this company.');
       const { data, error: formulaError } = await supabase.from('estimation_formulas').insert({
         company_id: company.id,
         service_id: formulaServiceId,
@@ -363,7 +375,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       if (formulaError) throw formulaError;
       const { error: versionError } = await supabase.from('estimation_formula_versions').insert({
         company_id: company.id, formula_id: data.id, version_number: 1,
-        formula_definition: definition, input_schema: [], output_unit: service?.unit_of_measure || 'calculated_quantity',
+        formula_definition: definition, input_schema: inputSchema, knowledge_version_refs: knowledgeRefs,
+        output_unit: service?.unit_of_measure || 'calculated_quantity',
         demo_only: formulaDemoOnly, status: 'draft', created_by: user.id,
         formula_notes: 'Initial demonstration formula. Confirm technical assumptions and validate test cases before approval.',
       });
@@ -378,10 +391,18 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     void runMutation(async () => {
       const definition = parseFormulaDefinition(newFormulaDefinition);
       const formulaService = services.find((item) => item.id === versioningFormula.service_id);
+      let inputSchema: unknown;
+      let knowledgeRefs: unknown;
+      try { inputSchema = JSON.parse(newFormulaInputSchema || '[]'); } catch { throw new Error('Formula input schema must be valid JSON.'); }
+      try { knowledgeRefs = JSON.parse(newFormulaKnowledgeRefs || '[]'); } catch { throw new Error('Technical knowledge references must be valid JSON.'); }
+      if (!Array.isArray(inputSchema)) throw new Error('Formula input schema must be a JSON array.');
+      if (!Array.isArray(knowledgeRefs) || knowledgeRefs.some((id) => typeof id !== 'string')) throw new Error('Technical knowledge references must be an array of version IDs.');
+      if (knowledgeRefs.some((id) => !knowledgeVersions.some((version) => version.id === id))) throw new Error('One or more linked technical knowledge versions are not available in this company.');
       const currentMax = Math.max(0, ...formulaVersions.filter((item) => item.formula_id === versioningFormula.id).map((item) => Number(item.version_number) || 0));
       const { error: versionError } = await supabase.from('estimation_formula_versions').insert({
         company_id: company.id, formula_id: versioningFormula.id, version_number: currentMax + 1,
-        formula_definition: definition, input_schema: [], output_unit: formulaService?.unit_of_measure || 'calculated_quantity',
+        formula_definition: definition, input_schema: inputSchema, knowledge_version_refs: knowledgeRefs,
+        output_unit: formulaService?.unit_of_measure || 'calculated_quantity',
         demo_only: newFormulaDemoOnly, status: 'draft', created_by: user.id,
         formula_notes: 'New draft version. It does not replace the active version until separately approved.',
       });
@@ -427,8 +448,19 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         failure = messageFor(err);
         setTestOutput(`ERROR: ${failure}`);
       }
+      const { data: testCase, error: caseError } = await supabase.from('estimation_formula_test_cases').insert({
+        company_id: company.id,
+        formula_version_id: selectedTestVersion.id,
+        name: testCaseName.trim() || `Sandbox test ${new Date().toLocaleString()}`,
+        input_values: inputs,
+        expected_result: expected,
+        tolerance: 0.0001,
+        created_by: user.id,
+      }).select('id').single();
+      if (caseError) throw caseError;
       const { error: runError } = await supabase.from('estimation_formula_test_runs').insert({
         company_id: company.id, formula_version_id: selectedTestVersion.id,
+        test_case_id: testCase.id,
         environment: 'sandbox', input_snapshot: inputs, actual_result: actual,
         expected_result: expected, passed, error_message: failure, run_by: user.id,
       });
@@ -446,7 +478,29 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       if (typeof result.value !== 'number' || !Number.isFinite(result.value)) throw new Error('Selected formula must return a numeric quantity.');
       const formula = formulas.find((item) => item.id === estimateVersion.formula_id);
       const service = services.find((item) => item.id === formula?.service_id);
-      const demoOnly = Boolean(estimateVersion.demo_only || estimateVersion.status !== 'approved');
+      const knowledgeRefs = Array.isArray(estimateVersion.knowledge_version_refs) ? estimateVersion.knowledge_version_refs : [];
+      const technicalSnapshot = knowledgeRefs.map((versionId: string) => {
+        const version = knowledgeVersions.find((item) => item.id === versionId);
+        if (!version) throw new Error(`Linked technical standard ${versionId} is missing or not visible.`);
+        const identity = knowledge.find((item) => item.id === version.knowledge_item_id);
+        return {
+          knowledge_item_id: identity?.id,
+          knowledge_code: identity?.knowledge_code,
+          name: identity?.name,
+          knowledge_type: identity?.knowledge_type,
+          version_id: version.id,
+          version_number: version.version_number,
+          definition: version.definition,
+          evidence_refs: version.evidence_refs,
+          status: version.status,
+          demo_only: version.demo_only,
+        };
+      });
+      const demoOnly = Boolean(
+        estimateVersion.demo_only ||
+        estimateVersion.status !== 'approved' ||
+        technicalSnapshot.some((item: Row) => item.demo_only || item.status !== 'approved')
+      );
       const reference = `EST-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
       const { error: estimateError } = await supabase.from('estimation_estimates').insert({
         company_id: company.id,
@@ -463,8 +517,15 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
           unit_of_measure: estimateVersion.output_unit || service?.unit_of_measure || null,
         }],
         input_snapshot: inputs,
-        formula_snapshot: [{ formula_id: formula?.id, formula_version_id: estimateVersion.id, definition: estimateVersion.formula_definition }],
-        technical_snapshot: [],
+        formula_snapshot: [{
+          formula_id: formula?.id,
+          formula_version_id: estimateVersion.id,
+          formula_version_number: estimateVersion.version_number,
+          definition: estimateVersion.formula_definition,
+          input_schema: estimateVersion.input_schema,
+          knowledge_version_refs: knowledgeRefs,
+        }],
+        technical_snapshot: technicalSnapshot,
         demo_only: demoOnly,
         created_by: user.id,
       });
@@ -661,10 +722,12 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <Field label="Formula name"><input required value={formulaName} onChange={(e) => setFormulaName(e.target.value)} className={inputClass} placeholder="Paint volume calculator" /></Field>
                 <Field label="Service"><select required value={formulaServiceId} onChange={(e) => setFormulaServiceId(e.target.value)} className={inputClass}><option value="">Choose a service</option>{services.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
                 <Field label="Formula JSON"><textarea rows={12} required value={formulaDefinition} onChange={(e) => setFormulaDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
+                <Field label="Input schema (JSON array)" hint="Define input keys, data types, units and required fields."><textarea rows={4} value={formulaInputSchema} onChange={(e) => setFormulaInputSchema(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
+                <Field label="Linked technical version IDs (JSON array)" hint="Use the exact version IDs from the Technical Library. These definitions are snapshotted into estimates."><textarea rows={3} value={formulaKnowledgeRefs} onChange={(e) => setFormulaKnowledgeRefs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
                 <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" checked={formulaDemoOnly} onChange={(e) => setFormulaDemoOnly(e.target.checked)} className="mt-0.5" /> Keep this formula DEMONSTRATION ONLY until Davejoe standards are validated.</label>
                 <button className={buttonClass} type="submit" disabled={saving || !services.length}><Plus className="h-4 w-4" />Save formula draft</button>
               </form>}
-              {versioningFormula && canConfigure && <div className="xl:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"><form onSubmit={addFormulaVersion} className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-900">New formula version · {versioningFormula.name}</h3><button type="button" onClick={() => setVersioningFormula(null)} className="text-xs text-slate-500">Cancel</button></div><textarea rows={8} value={newFormulaDefinition} onChange={(e) => setNewFormulaDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={newFormulaDemoOnly} onChange={(e) => setNewFormulaDemoOnly(e.target.checked)} /> Demonstration only</label><button type="submit" className={buttonClass} disabled={saving}>Create draft version</button></form></div>}
+              {versioningFormula && canConfigure && <div className="xl:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"><form onSubmit={addFormulaVersion} className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-900">New formula version · {versioningFormula.name}</h3><button type="button" onClick={() => setVersioningFormula(null)} className="text-xs text-slate-500">Cancel</button></div><textarea rows={8} value={newFormulaDefinition} onChange={(e) => setNewFormulaDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /><Field label="Input schema (JSON array)"><textarea rows={3} value={newFormulaInputSchema} onChange={(e) => setNewFormulaInputSchema(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><Field label="Linked technical version IDs (JSON array)"><textarea rows={2} value={newFormulaKnowledgeRefs} onChange={(e) => setNewFormulaKnowledgeRefs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={newFormulaDemoOnly} onChange={(e) => setNewFormulaDemoOnly(e.target.checked)} /> Demonstration only</label><button type="submit" className={buttonClass} disabled={saving}>Create draft version</button></form></div>}
             </div>
           )}
 
@@ -674,6 +737,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <div><div className="flex items-center gap-2 text-slate-900"><Beaker className="h-5 w-5 text-emerald-700" /><h2 className="text-sm font-bold">Sandbox formula test</h2></div><p className="mt-1 text-xs text-slate-500">Test a draft or approved version without changing the published configuration.</p></div>
                 <Field label="Formula"><select value={selectedFormulaId} onChange={(e) => { setSelectedFormulaId(e.target.value); const first = formulaVersions.find((v) => v.formula_id === e.target.value); if (first) setSelectedFormulaVersionId(first.id); }} className={inputClass}><option value="">Choose formula</option>{formulas.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></Field>
                 <Field label="Formula version"><select value={selectedFormulaVersionId} onChange={(e) => setSelectedFormulaVersionId(e.target.value)} className={inputClass}><option value="">Choose version</option>{selectedFormulaVersions.map((v) => <option key={v.id} value={v.id}>v{v.version_number} · {v.status}{v.demo_only ? ' · Demo' : ''}</option>)}</select></Field>
+                <Field label="Test case name"><input value={testCaseName} onChange={(e) => setTestCaseName(e.target.value)} className={inputClass} placeholder="e.g. Standard room calculation" /></Field>
                 <Field label="Test input JSON"><textarea rows={7} value={testInputs} onChange={(e) => setTestInputs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
                 <Field label="Expected numeric result" hint="Leave blank to record a trial run without pass/fail comparison."><input type="number" step="any" value={testExpected} onChange={(e) => setTestExpected(e.target.value)} className={inputClass} /></Field>
                 <button type="submit" disabled={saving || !canTest || !selectedTestVersion} className={buttonClass}><FlaskConical className="h-4 w-4" />Run sandbox test</button>
