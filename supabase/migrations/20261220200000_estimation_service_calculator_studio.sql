@@ -153,7 +153,7 @@ create or replace function public.estimation_guard_calculator_version()
 returns trigger
 language plpgsql
 set search_path = public, pg_temp
-as $
+as $guard$
 begin
   if tg_op = 'DELETE' then
     if old.status = 'approved' then
@@ -185,7 +185,7 @@ begin
   end if;
   return new;
 end;
-$;
+$guard$;
 
 revoke all on function public.estimation_guard_calculator_version() from public, anon, authenticated;
 
