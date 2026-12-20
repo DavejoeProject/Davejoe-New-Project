@@ -91,7 +91,7 @@ create table if not exists public.estimation_drawing_sheets (
     end
   ) stored,
   notes text,
-  uploaded_by uuid references auth.users(id) on delete set null,
+  created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint estimation_drawing_sheets_estimate_fk
@@ -99,7 +99,8 @@ create table if not exists public.estimation_drawing_sheets (
     references public.estimation_estimates(id,company_id) on delete restrict,
   constraint estimation_drawing_sheets_calibration_check check (
     (known_distance_m is null and calibration_pixel_distance is null)
-    or (known_distance_m > 0 and calibration_pixel_distance > 0)
+    or (known_distance_m is not null and calibration_pixel_distance is not null
+      and known_distance_m > 0 and calibration_pixel_distance > 0)
   ),
   constraint estimation_drawing_sheets_id_company_estimate_unique
     unique (id,company_id,estimate_id),
@@ -290,7 +291,7 @@ for select to authenticated using (
 create policy estimation_drawing_sheets_insert on public.estimation_drawing_sheets
 for insert to authenticated with check (
   public.estimation_can_edit_scope(estimate_id,company_id)
-  and uploaded_by = auth.uid()
+  and created_by = auth.uid()
 );
 create policy estimation_drawing_sheets_update on public.estimation_drawing_sheets
 for update to authenticated
@@ -348,6 +349,7 @@ begin
   end if;
 
   if new.status = 'approved'
+     and old.status is distinct from 'approved'
      and current_setting('app.estimation_approval',true) is distinct from 'true' then
     raise exception 'Estimate approval must use the authorised approval workflow';
   end if;
