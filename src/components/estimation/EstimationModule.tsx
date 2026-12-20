@@ -478,7 +478,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     if (!company?.id || !user?.id || !canConfigure) return;
     void runMutation(async () => {
       const manifest = await buildTechnicalKnowledgeImportRecords();
-      const categories = [...new Set(manifest.services.map((item: any) => item.category))];
+      const categories: string[] = [...new Set<string>(manifest.services.map((item: any) => String(item.category)))];
       const categoryRows = categories.map((category: string, index: number) => ({
         company_id: company.id,
         service_code: `TECHCAT_${category.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
