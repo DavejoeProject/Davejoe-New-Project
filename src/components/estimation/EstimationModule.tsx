@@ -12,6 +12,7 @@ import {
   Package,
   Plus,
   RefreshCw,
+  Ruler,
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
@@ -20,7 +21,7 @@ import { supabase } from '../../lib/supabase';
 import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
 
 type Row = Record<string, any>;
-type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'approvals';
+type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'takeoff' | 'approvals';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'overview', label: 'Overview', icon: Calculator },
@@ -30,6 +31,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ clas
   { key: 'formulas', label: 'Formula Studio', icon: Wrench },
   { key: 'test-bench', label: 'Test Bench', icon: FlaskConical },
   { key: 'estimates', label: 'Estimates', icon: FileText },
+  { key: 'takeoff', label: 'Work Breakdown & Take-off', icon: Ruler },
   { key: 'approvals', label: 'Approval Queue', icon: ShieldCheck },
 ];
 
@@ -97,6 +99,9 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const canTest = hasPermission('estimation.test');
   const canSubmit = hasPermission('estimation.submit');
   const canApprove = hasPermission('estimation.approve');
+  const canVerify = hasPermission('estimation.verify');
+  const canPublish = hasPermission('estimation.publish');
+  const canEditScope = canCreate || canConfigure;
   const canPricing = hasPermission('estimation.pricing.view');
 
   const [tab, setTab] = useState<TabKey>('overview');
@@ -115,6 +120,23 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [formulaVersions, setFormulaVersions] = useState<Row[]>([]);
   const [testRuns, setTestRuns] = useState<Row[]>([]);
   const [estimates, setEstimates] = useState<Row[]>([]);
+  const [workPackages, setWorkPackages] = useState<Row[]>([]);
+  const [measurements, setMeasurements] = useState<Row[]>([]);
+  const [takeoffEstimateId, setTakeoffEstimateId] = useState('');
+  const [packageType, setPackageType] = useState('building');
+  const [packageName, setPackageName] = useState('');
+  const [packageCode, setPackageCode] = useState('');
+  const [packageParentId, setPackageParentId] = useState('');
+  const [measurementPackageId, setMeasurementPackageId] = useState('');
+  const [measurementServiceId, setMeasurementServiceId] = useState('');
+  const [measurementCode, setMeasurementCode] = useState('');
+  const [measurementName, setMeasurementName] = useState('');
+  const [measurementType, setMeasurementType] = useState('wall_area');
+  const [measurementUnit, setMeasurementUnit] = useState('m²');
+  const [measurementGross, setMeasurementGross] = useState('0');
+  const [measurementExcluded, setMeasurementExcluded] = useState('0');
+  const [measurementRepeats, setMeasurementRepeats] = useState('1');
+  const [measurementNotes, setMeasurementNotes] = useState('');
   const [selectedFormulaId, setSelectedFormulaId] = useState('');
   const [selectedFormulaVersionId, setSelectedFormulaVersionId] = useState('');
   const [testInputs, setTestInputs] = useState('{"area_m2":120,"coats":2,"coverage_m2_per_litre":10}');
@@ -184,7 +206,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
 
       const [
         serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes,
-        formulaRes, formulaVersionRes, testRunRes, estimateRes, priceRes,
+        formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, priceRes,
       ] = await Promise.all([
         supabase.from('estimation_services').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
         supabase.from('estimation_catalog_items').select('*').eq('company_id', companyRow.id).order('name'),
@@ -194,11 +216,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         supabase.from('estimation_formula_versions').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
         supabase.from('estimation_formula_test_runs').select('*').eq('company_id', companyRow.id).order('run_at', { ascending: false }).limit(12),
         supabase.from('estimation_estimates').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }).limit(30),
+        supabase.from('estimation_work_packages').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
+        supabase.from('estimation_measurements').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
         canPricing
           ? supabase.from('estimation_catalog_prices').select('*').eq('company_id', companyRow.id)
           : Promise.resolve({ data: [], error: null }),
       ]);
-      const failures = [serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, priceRes]
+      const failures = [serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, priceRes]
         .filter((result: any) => result.error);
       if (failures.length) throw failures[0].error;
       setServices(serviceRes.data || []);
@@ -209,7 +233,10 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setFormulaVersions(formulaVersionRes.data || []);
       setTestRuns(testRunRes.data || []);
       setEstimates(estimateRes.data || []);
+      setWorkPackages(workPackageRes.data || []);
+      setMeasurements(measurementRes.data || []);
       setPrices(priceRes.data || []);
+      if (!takeoffEstimateId && estimateRes.data?.[0]) setTakeoffEstimateId(estimateRes.data[0].id);
       if (!selectedFormulaId && formulaRes.data?.[0]) setSelectedFormulaId(formulaRes.data[0].id);
       if (!selectedFormulaVersionId && formulaVersionRes.data?.[0]) setSelectedFormulaVersionId(formulaVersionRes.data[0].id);
       if (!estimateFormulaVersionId && formulaVersionRes.data?.[0]) setEstimateFormulaVersionId(formulaVersionRes.data[0].id);
@@ -219,7 +246,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [canView, canPricing, selectedFormulaId, selectedFormulaVersionId, estimateFormulaVersionId]);
+  }, [canView, canPricing, selectedFormulaId, selectedFormulaVersionId, estimateFormulaVersionId, takeoffEstimateId]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
@@ -232,6 +259,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const pendingFormulas = formulaVersions.filter((item) => item.status === 'pending_approval');
   const pendingKnowledge = knowledgeVersions.filter((item) => item.status === 'pending_approval');
   const pendingEstimates = estimates.filter((item) => item.status === 'pending_approval');
+  const selectedWorkPackages = workPackages.filter((item) => item.estimate_id === takeoffEstimateId);
+  const selectedMeasurements = measurements.filter((item) => item.estimate_id === takeoffEstimateId);
 
   const runMutation = async (action: () => Promise<void>, success: string) => {
     setSaving(true);
@@ -486,6 +515,79 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     }, 'Estimate submitted for approval.');
   };
 
+  const verifyEstimate = (estimateId: string) => {
+    void runMutation(async () => {
+      const { error: rpcError } = await supabase.rpc('estimation_mark_technical_verified', {
+        p_estimate_id: estimateId,
+        p_notes: 'Technical scope, work locations and measurements reviewed in the Estimation workspace.',
+      });
+      if (rpcError) throw rpcError;
+    }, 'Technical scope verified. The measured take-off is now locked.');
+  };
+
+  const releaseQuotation = (estimateId: string) => {
+    void runMutation(async () => {
+      const { error: rpcError } = await supabase.rpc('estimation_release_quotation', { p_estimate_id: estimateId });
+      if (rpcError) throw rpcError;
+    }, 'Approved quotation released to the customer workflow.');
+  };
+
+  const createWorkPackage = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!company?.id || !user?.id || !takeoffEstimateId) return;
+    void runMutation(async () => {
+      const { error: insertError } = await supabase.from('estimation_work_packages').insert({
+        company_id: company.id,
+        estimate_id: takeoffEstimateId,
+        parent_work_package_id: packageParentId || null,
+        package_type: packageType,
+        package_code: packageCode.trim() || null,
+        name: packageName.trim(),
+        created_by: user.id,
+      });
+      if (insertError) throw insertError;
+      setPackageName('');
+      setPackageCode('');
+      setPackageParentId('');
+    }, 'Work location added to the estimate.');
+  };
+
+  const createMeasurement = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!company?.id || !user?.id || !takeoffEstimateId || !measurementPackageId) return;
+    void runMutation(async () => {
+      const gross = Number(measurementGross);
+      const excluded = Number(measurementExcluded);
+      const repeats = Number(measurementRepeats);
+      if (!Number.isFinite(gross) || gross < 0) throw new Error('Gross quantity must be a non-negative number.');
+      if (!Number.isFinite(excluded) || excluded < 0 || excluded > gross) throw new Error('Excluded quantity must be between zero and the gross quantity.');
+      if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10000) throw new Error('Repeat count must be a whole number between 1 and 10,000.');
+      const { error: insertError } = await supabase.from('estimation_measurements').insert({
+        company_id: company.id,
+        estimate_id: takeoffEstimateId,
+        work_package_id: measurementPackageId,
+        service_id: measurementServiceId || null,
+        measurement_code: measurementCode.trim() || null,
+        name: measurementName.trim(),
+        measurement_type: measurementType,
+        unit_of_measure: measurementUnit.trim(),
+        gross_quantity: gross,
+        excluded_quantity: excluded,
+        repeat_count: repeats,
+        source_kind: 'manual',
+        notes: measurementNotes.trim() || null,
+        created_by: user.id,
+      });
+      if (insertError) throw insertError;
+      setMeasurementCode('');
+      setMeasurementName('');
+      setMeasurementGross('0');
+      setMeasurementExcluded('0');
+      setMeasurementRepeats('1');
+      setMeasurementNotes('');
+    }, 'Manual measurement saved with gross, exclusions and repeat count.');
+  };
+
   const approveEstimate = (estimateId: string) => {
     void runMutation(async () => {
       const { error: rpcError } = await supabase.rpc('estimation_approve_estimate', {
@@ -712,9 +814,117 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
               </form>}
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-5">
                 <h2 className="mb-3 text-sm font-bold text-slate-900">Estimates & revisions</h2>
-                <table className="w-full min-w-[720px] text-left text-xs"><thead><tr className="border-b border-slate-100 text-[10px] uppercase tracking-wide text-slate-400"><th className="pb-2">Reference</th><th className="pb-2">Client / project</th><th className="pb-2">Revision</th><th className="pb-2">Created</th><th className="pb-2">Status</th><th className="pb-2">Type</th><th className="pb-2">Action</th></tr></thead><tbody>{estimates.map((item) => <tr key={item.id} className="border-b border-slate-50"><td className="py-3 font-mono font-semibold text-slate-800">{item.estimate_ref}</td><td className="py-3 text-slate-600">{item.client_name || '—'}<div className="text-[10px] text-slate-400">{item.project_name || ''}</div></td><td className="py-3">R{item.revision_number}</td><td className="py-3 text-slate-500">{formatDate(item.created_at)}</td><td className="py-3"><StatusPill status={item.status} /></td><td className="py-3">{item.demo_only ? <span className="font-semibold text-amber-700">Demo only</span> : <span className="text-emerald-700">Technical version approved</span>}</td><td className="py-3">{canSubmit && item.status === 'draft' && <button onClick={() => submitEstimate(item.id)} className="font-semibold text-emerald-800 hover:underline">Submit</button>}{canApprove && item.status === 'pending_approval' && <button onClick={() => approveEstimate(item.id)} className="font-semibold text-emerald-800 hover:underline">Approve</button>}</td></tr>)}</tbody></table>
+                <table className="w-full min-w-[720px] text-left text-xs"><thead><tr className="border-b border-slate-100 text-[10px] uppercase tracking-wide text-slate-400"><th className="pb-2">Reference</th><th className="pb-2">Client / project</th><th className="pb-2">Revision</th><th className="pb-2">Created</th><th className="pb-2">Status</th><th className="pb-2">Type</th><th className="pb-2">Action</th></tr></thead><tbody>{estimates.map((item) => <tr key={item.id} className="border-b border-slate-50"><td className="py-3 font-mono font-semibold text-slate-800">{item.estimate_ref}</td><td className="py-3 text-slate-600">{item.client_name || '—'}<div className="text-[10px] text-slate-400">{item.project_name || ''}</div></td><td className="py-3">R{item.revision_number}</td><td className="py-3 text-slate-500">{formatDate(item.created_at)}</td><td className="py-3"><StatusPill status={item.status}>{(item.workflow_stage || item.status || 'draft').replaceAll('_', ' ')}</StatusPill></td><td className="py-3">{item.demo_only ? <span className="font-semibold text-amber-700">Demo only</span> : <span className="text-emerald-700">Technical version approved</span>}</td><td className="py-3">{canSubmit && item.status === 'draft' && <button onClick={() => submitEstimate(item.id)} className="font-semibold text-emerald-800 hover:underline">Submit</button>}{canVerify && item.workflow_stage === 'technical_review' && <button onClick={() => verifyEstimate(item.id)} className="ml-2 font-semibold text-sky-800 hover:underline">Verify scope</button>}{canApprove && item.workflow_stage === 'technical_verified' && <button onClick={() => approveEstimate(item.id)} className="ml-2 font-semibold text-emerald-800 hover:underline">Approve quote</button>}{canPublish && item.workflow_stage === 'quotation_approved' && <button onClick={() => releaseQuotation(item.id)} className="ml-2 font-semibold text-indigo-800 hover:underline">Release</button>}</td></tr>)}</tbody></table>
                 {estimates.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No estimates created yet.</p>}
               </div>
+            </div>
+          )}
+
+
+          {tab === 'takeoff' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Project work breakdown & measured take-off</h2>
+                    <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">Break an estimate into buildings, floors, rooms, phases and sections. Each measurement preserves gross quantity, exclusions, repeats and its source.</p>
+                  </div>
+                  <div className="min-w-[240px]">
+                    <Field label="Estimate revision">
+                      <select value={takeoffEstimateId} onChange={(e) => { setTakeoffEstimateId(e.target.value); setPackageParentId(''); setMeasurementPackageId(''); }} className={inputClass}>
+                        <option value="">Choose estimate</option>
+                        {estimates.map((item) => <option key={item.id} value={item.id}>{item.estimate_ref} · {item.project_name || item.client_name || 'Project'} · {item.workflow_stage || item.status}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                </div>
+                {!takeoffEstimateId && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Create an estimate draft first, then return here to add locations and measurements.</p>}
+              </div>
+
+              <div className="grid gap-4 xl:grid-cols-2">
+                {canEditScope && <form onSubmit={createWorkPackage} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                  <div><h3 className="text-sm font-bold text-slate-900">Add work location</h3><p className="mt-1 text-xs text-slate-500">Locations are specific to this estimate revision and cannot be moved to another estimate.</p></div>
+                  <Field label="Location level">
+                    <select value={packageType} onChange={(e) => setPackageType(e.target.value)} className={inputClass}>
+                      <option value="building">Building</option><option value="floor">Floor</option><option value="room">Room</option><option value="phase">Phase</option><option value="section">Section</option><option value="zone">Zone</option><option value="other">Other</option>
+                    </select>
+                  </Field>
+                  <Field label="Parent location" hint="Optional. Choose a parent to build the hierarchy.">
+                    <select value={packageParentId} onChange={(e) => setPackageParentId(e.target.value)} className={inputClass}>
+                      <option value="">No parent / top level</option>
+                      {selectedWorkPackages.map((item) => <option key={item.id} value={item.id}>{item.package_type} · {item.name}</option>)}
+                    </select>
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Location name"><input required maxLength={160} value={packageName} onChange={(e) => setPackageName(e.target.value)} className={inputClass} placeholder="e.g. Main Building" /></Field>
+                    <Field label="Location code"><input maxLength={80} value={packageCode} onChange={(e) => setPackageCode(e.target.value)} className={inputClass} placeholder="e.g. BLD-A" /></Field>
+                  </div>
+                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId}><Plus className="h-4 w-4" />Add location</button>
+                </form>}
+
+                {canEditScope && <form onSubmit={createMeasurement} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                  <div><h3 className="text-sm font-bold text-slate-900">Record a measurement</h3><p className="mt-1 text-xs text-slate-500">Net quantity is calculated by the database. Repeat count multiplies the net quantity to produce the total.</p></div>
+                  <Field label="Work location">
+                    <select required value={measurementPackageId} onChange={(e) => setMeasurementPackageId(e.target.value)} className={inputClass}>
+                      <option value="">Choose building / floor / room / phase</option>
+                      {selectedWorkPackages.map((item) => <option key={item.id} value={item.id}>{item.package_type} · {item.name}</option>)}
+                    </select>
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Service / sub-service">
+                      <select value={measurementServiceId} onChange={(e) => setMeasurementServiceId(e.target.value)} className={inputClass}>
+                        <option value="">Not assigned yet</option>
+                        {services.filter((item) => item.is_active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Measurement method">
+                      <select value={measurementType} onChange={(e) => setMeasurementType(e.target.value)} className={inputClass}>
+                        <option value="wall_area">Wall area</option><option value="floor_area">Floor area</option><option value="ceiling_area">Ceiling area</option><option value="length">Length</option><option value="volume">Volume</option><option value="count">Count</option><option value="direct_quantity">Direct quantity</option><option value="custom">Custom</option>
+                      </select>
+                    </Field>
+                  </div>
+                  <Field label="Measurement name"><input required maxLength={180} value={measurementName} onChange={(e) => setMeasurementName(e.target.value)} className={inputClass} placeholder="e.g. Living room wall finish" /></Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Measurement code"><input value={measurementCode} onChange={(e) => setMeasurementCode(e.target.value)} className={inputClass} placeholder="e.g. LR-WALL-01" /></Field>
+                    <Field label="Unit"><input required maxLength={24} value={measurementUnit} onChange={(e) => setMeasurementUnit(e.target.value)} className={inputClass} placeholder="m², m, m³, pcs" /></Field>
+                    <Field label="Gross quantity"><input required type="number" min="0" step="0.0001" value={measurementGross} onChange={(e) => setMeasurementGross(e.target.value)} className={inputClass} /></Field>
+                    <Field label="Excluded quantity"><input required type="number" min="0" step="0.0001" value={measurementExcluded} onChange={(e) => setMeasurementExcluded(e.target.value)} className={inputClass} /></Field>
+                    <Field label="Repeat count"><input required type="number" min="1" max="10000" step="1" value={measurementRepeats} onChange={(e) => setMeasurementRepeats(e.target.value)} className={inputClass} /></Field>
+                  </div>
+                  <Field label="Measurement notes"><textarea rows={2} value={measurementNotes} onChange={(e) => setMeasurementNotes(e.target.value)} className={inputClass} placeholder="Include measurement source, inclusions or site notes." /></Field>
+                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId}><Plus className="h-4 w-4" />Save measured quantity</button>
+                </form>}
+              </div>
+
+              <div className="grid gap-4 xl:grid-cols-2">
+                <section className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 className="text-sm font-bold text-slate-900">Work locations <span className="font-normal text-slate-400">({selectedWorkPackages.length})</span></h3>
+                  <div className="mt-3 space-y-2">
+                    {selectedWorkPackages.map((item) => {
+                      const parent = selectedWorkPackages.find((candidate) => candidate.id === item.parent_work_package_id);
+                      return <div key={item.id} className="rounded-lg border border-slate-100 p-3">
+                        <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-slate-800">{item.name}</span><span className="rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase text-slate-500">{item.package_type}</span></div>
+                        <p className="mt-1 text-[10px] text-slate-500">{parent ? 'Under ' + parent.name : 'Top-level location'}{item.package_code ? ' · ' + item.package_code : ''}</p>
+                      </div>;
+                    })}
+                    {selectedWorkPackages.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No work locations have been added to this estimate.</p>}
+                  </div>
+                </section>
+                <section className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 className="text-sm font-bold text-slate-900">Measured quantities <span className="font-normal text-slate-400">({selectedMeasurements.length})</span></h3>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full min-w-[560px] text-left text-xs">
+                      <thead><tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400"><th className="py-2">Measurement</th><th className="py-2">Gross</th><th className="py-2">Excluded</th><th className="py-2">Net</th><th className="py-2">Repeats</th><th className="py-2">Total</th></tr></thead>
+                      <tbody>{selectedMeasurements.map((item) => <tr key={item.id} className="border-b border-slate-50">
+                        <td className="py-3"><span className="font-semibold text-slate-800">{item.name}</span><p className="mt-1 text-[10px] text-slate-400">{selectedWorkPackages.find((pkg) => pkg.id === item.work_package_id)?.name || 'Location'} · {item.measurement_type}</p></td>
+                        <td className="py-3 tabular-nums">{item.gross_quantity} {item.unit_of_measure}</td><td className="py-3 tabular-nums">{item.excluded_quantity}</td><td className="py-3 tabular-nums">{item.net_quantity}</td><td className="py-3 tabular-nums">{item.repeat_count}</td><td className="py-3 font-semibold tabular-nums">{item.total_quantity} {item.unit_of_measure}</td>
+                      </tr>)}</tbody>
+                    </table>
+                    {selectedMeasurements.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No measurements recorded for this estimate.</p>}
+                  </div>
+                </section>
+              </div>
+              <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-[11px] leading-5 text-sky-800">Drawing-page upload, PDF rendering, calibration controls and polygon / line tracing are the next drawing take-off layer. The database already keeps private page references, per-page scale calibration and geometry snapshots; this screen currently records manual measurements only.</p>
             </div>
           )}
 
@@ -725,7 +935,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 {pendingFormulas.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-100 p-3"><div><p className="text-xs font-bold text-slate-800">Formula · {formulas.find((f) => f.id === item.formula_id)?.name || 'Formula'} · v{item.version_number}</p><p className="mt-1 text-[11px] text-slate-500">Submitted {formatDate(item.submitted_at)}{item.demo_only ? ' · Demo-only draft' : ''}</p></div><div className="flex items-center gap-2"><StatusPill status={item.status} />{canApprove && <button className={buttonClass} onClick={() => approveVersion('formula',item.id)} disabled={saving}>Approve</button>}</div></div>)}
                 {pendingKnowledge.length + pendingFormulas.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No configuration versions awaiting approval.</p>}</div>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="text-sm font-bold text-slate-900">Estimate approvals</h2><div className="mt-3 space-y-2">{pendingEstimates.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3"><div><p className="text-xs font-bold text-slate-800">{item.estimate_ref}</p><p className="mt-1 text-[11px] text-slate-500">{item.client_name || item.project_name || 'Estimate'} · Revision {item.revision_number}{item.demo_only ? ' · DEMO ONLY' : ''}</p></div>{canApprove && <button className={buttonClass} onClick={() => approveEstimate(item.id)} disabled={saving}>Approve estimate</button>}</div>)}{pendingEstimates.length === 0 && <p className="py-6 text-center text-xs text-slate-400">No estimates awaiting approval.</p>}</div></div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="text-sm font-bold text-slate-900">Estimate approvals</h2><div className="mt-3 space-y-2">{pendingEstimates.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3"><div><p className="text-xs font-bold text-slate-800">{item.estimate_ref}</p><p className="mt-1 text-[11px] text-slate-500">{item.client_name || item.project_name || 'Estimate'} · Revision {item.revision_number}{item.demo_only ? ' · DEMO ONLY' : ''}</p></div>{canVerify && item.workflow_stage === 'technical_review' && <button className={secondaryButtonClass} onClick={() => verifyEstimate(item.id)} disabled={saving}>Verify scope</button>}{canApprove && item.workflow_stage === 'technical_verified' && <button className={buttonClass} onClick={() => approveEstimate(item.id)} disabled={saving}>Approve quotation</button>}{canPublish && item.workflow_stage === 'quotation_approved' && <button className={buttonClass} onClick={() => releaseQuotation(item.id)} disabled={saving}>Release to client</button>}</div>)}{pendingEstimates.length === 0 && <p className="py-6 text-center text-xs text-slate-400">No estimates awaiting approval.</p>}</div></div>
             </div>
           )}
         </>
