@@ -586,3 +586,23 @@ grant execute on function public.estimation_submit_estimate(uuid) to authenticat
 grant execute on function public.estimation_mark_technical_verified(uuid,text) to authenticated;
 grant execute on function public.estimation_approve_estimate(uuid,text) to authenticated;
 grant execute on function public.estimation_release_quotation(uuid) to authenticated;
+
+-- RPC ACL hardening: SECURITY DEFINER estimation workflows are authenticated-only.
+-- Earlier migration revokes removed PUBLIC grants but left explicit anon grants in place.
+revoke all on function public.estimation_submit_formula_version(uuid) from public, anon;
+revoke all on function public.estimation_approve_formula_version(uuid,text) from public, anon;
+revoke all on function public.estimation_submit_knowledge_version(uuid) from public, anon;
+revoke all on function public.estimation_approve_knowledge_version(uuid,text) from public, anon;
+revoke all on function public.estimation_submit_estimate(uuid) from public, anon;
+revoke all on function public.estimation_approve_estimate(uuid,text) from public, anon;
+revoke all on function public.estimation_run_formula_test(uuid,text,jsonb,numeric,numeric) from public, anon;
+revoke all on function public.estimation_create_estimate(uuid,jsonb,text,text) from public, anon;
+
+grant execute on function public.estimation_submit_formula_version(uuid) to authenticated;
+grant execute on function public.estimation_approve_formula_version(uuid,text) to authenticated;
+grant execute on function public.estimation_submit_knowledge_version(uuid) to authenticated;
+grant execute on function public.estimation_approve_knowledge_version(uuid,text) to authenticated;
+grant execute on function public.estimation_submit_estimate(uuid) to authenticated;
+grant execute on function public.estimation_approve_estimate(uuid,text) to authenticated;
+grant execute on function public.estimation_run_formula_test(uuid,text,jsonb,numeric,numeric) to authenticated;
+grant execute on function public.estimation_create_estimate(uuid,jsonb,text,text) to authenticated;
