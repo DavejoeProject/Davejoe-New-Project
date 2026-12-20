@@ -224,6 +224,8 @@ as $$
 declare
   v_estimate_id uuid;
   v_company_id uuid;
+  v_drawing_scale numeric;
+  v_drawing_page integer;
 begin
   if tg_op = 'DELETE' then
     v_estimate_id := old.estimate_id;
@@ -235,6 +237,21 @@ begin
 
   if not public.estimation_can_edit_scope(v_estimate_id,v_company_id) then
     raise exception 'Estimate scope is locked or you are not authorised to edit it';
+  end if;
+
+  if tg_op <> 'DELETE' and tg_table_name = 'estimation_measurements'
+     and new.source_kind = 'drawing_trace' then
+    select scale_m_per_px,page_number
+      into v_drawing_scale,v_drawing_page
+    from public.estimation_drawing_sheets
+    where id=new.drawing_sheet_id
+      and company_id=new.company_id
+      and estimate_id=new.estimate_id;
+    if v_drawing_scale is null
+       or v_drawing_scale is distinct from new.scale_m_per_px
+       or v_drawing_page is distinct from new.drawing_page_number then
+      raise exception 'Drawing trace must use the current calibration recorded for its exact drawing page';
+    end if;
   end if;
 
   if tg_op = 'UPDATE' and (
@@ -327,7 +344,7 @@ language plpgsql
 set search_path = public, pg_temp
 as $$
 declare
-  v_workflow_action boolean := current_setting('app.estimation_workflow',true) = 'true';
+  v_workflow_action boolean := coalesce(current_setting('app.estimation_workflow',true),'false') = 'true';
   v_workflow_only boolean;
 begin
   if tg_op = 'DELETE' then
