@@ -97,18 +97,9 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
       ]);
       const failure = [calculatorRes, versionRes, runRes].find((result) => result.error);
       if (failure?.error) throw failure.error;
-      const nextCalculators = calculatorRes.data || [];
-      const nextVersions = versionRes.data || [];
-      setCalculators(nextCalculators);
-      setVersions(nextVersions);
+      setCalculators(calculatorRes.data || []);
+      setVersions(versionRes.data || []);
       setTestRuns(runRes.data || []);
-      if (!nextCalculators.some((item) => item.id === selectedCalculatorId)) {
-        setSelectedCalculatorId(nextCalculators[0]?.id || '');
-      }
-      const availableVersions = nextVersions.filter((item) => item.calculator_id === (selectedCalculatorId || nextCalculators[0]?.id));
-      if (!availableVersions.some((item) => item.id === selectedVersionId)) {
-        setSelectedVersionId(availableVersions[0]?.id || '');
-      }
     } catch (loadError) {
       setError(loadError && typeof loadError === 'object' && 'message' in loadError
         ? String((loadError as { message: unknown }).message)
