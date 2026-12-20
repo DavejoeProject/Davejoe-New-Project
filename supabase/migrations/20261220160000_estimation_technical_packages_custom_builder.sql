@@ -538,6 +538,17 @@ begin
      and tr.input_schema_snapshot=s.input_schema
      and tr.configuration_snapshot=s.configuration_definition
      and tr.passed=true
+      and not exists (
+        select 1 from public.estimation_calculator_schema_test_runs newer
+        where newer.schema_id=tr.schema_id
+          and newer.company_id=tr.company_id
+          and newer.schema_version_number=tr.schema_version_number
+          and newer.test_name=tr.test_name
+          and newer.formula_definition_snapshot=tr.formula_definition_snapshot
+          and newer.input_schema_snapshot=tr.input_schema_snapshot
+          and newer.configuration_snapshot=tr.configuration_snapshot
+          and newer.run_at>tr.run_at
+      )
     where s.id=p_schema_id and s.company_id=v_company_id
   ) then
     raise exception 'A passing server-side test of the exact current calculator version is required before technical verification';
@@ -816,7 +827,10 @@ declare
   v_technical_snapshot jsonb;
   v_calculation_id uuid;
 begin
-  if auth.uid() is null or not public.auth_has_permission('estimation.create') then
+  if auth.uid() is null or not (
+    public.auth_has_permission('estimation.create')
+    or public.auth_has_permission('estimation.configure')
+  ) then
     raise exception 'You are not authorised to add project custom calculations';
   end if;
   if jsonb_typeof(p_input_values) is distinct from 'object'
@@ -852,7 +866,8 @@ begin
   where id=v_estimate_id and company_id=v_company_id
   for update;
 
-  if v_estimate_status not in ('draft','pending_approval','rejected')
+  if v_estimate_status is null or v_estimate_stage is null
+     or v_estimate_status not in ('draft','pending_approval','rejected')
      or v_estimate_stage not in ('draft','technical_review') then
     raise exception 'The target estimate is no longer editable';
   end if;
@@ -872,8 +887,19 @@ begin
       and input_schema_snapshot=v_input_schema
       and configuration_snapshot=v_configuration
       and passed=true
+      and not exists (
+        select 1 from public.estimation_calculator_schema_test_runs newer
+        where newer.schema_id=p_schema_id
+          and newer.company_id=v_company_id
+          and newer.schema_version_number=v_schema_version
+          and newer.test_name=estimation_calculator_schema_test_runs.test_name
+          and newer.formula_definition_snapshot=v_definition
+          and newer.input_schema_snapshot=v_input_schema
+          and newer.configuration_snapshot=v_configuration
+          and newer.run_at>estimation_calculator_schema_test_runs.run_at
+      )
   ) then
-    raise exception 'The current calculator version has no passing server-side test against its exact formula and configuration snapshot';
+    raise exception 'The current calculator version has no latest passing server-side test against its exact formula and configuration snapshot';
   end if;
 
   perform public.estimation_validate_formula_inputs(v_input_schema,p_input_values);
