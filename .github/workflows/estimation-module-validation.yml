@@ -12,11 +12,12 @@ on:
       - "src/App.tsx"
       - "supabase/migrations/*estimation*.sql"
       - "scripts/verify-estimation-formula-engine.ts"
+      - "scripts/verify-estimation-work-package-contract.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [feat/configuration-driven-estimation]
+    branches: [feat/configuration-driven-estimation, feat/estimation-work-packages-measurements]
     paths:
       - "src/components/estimation/**"
       - "src/services/estimationFormulaEngine.ts"
@@ -51,5 +52,7 @@ jobs:
         run: npm run lint
       - name: Estimation formula engine tests
         run: npx tsx scripts/verify-estimation-formula-engine.ts
+      - name: Estimation work-package and measurement contract tests
+        run: npx tsx scripts/verify-estimation-work-package-contract.ts
       - name: Production build
         run: npm run build
