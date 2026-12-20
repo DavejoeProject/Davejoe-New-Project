@@ -31,9 +31,6 @@ create table if not exists public.estimation_catalog_items (
   product_model text,
   specification jsonb not null default '{}'::jsonb,
   unit_of_measure text,
-  current_unit_cost numeric(18,4),
-  currency text not null default 'NGN',
-  cost_last_verified_at timestamptz,
   is_active boolean not null default true,
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -44,6 +41,20 @@ create table if not exists public.estimation_catalog_items (
 
 -- A knowledge item is the stable identity of a technical standard.
 -- Each change to its definition is a new version; approved versions are immutable.
+-- Financial prices are isolated from technical catalogue data and protected by a separate permission.
+create table if not exists public.estimation_catalog_prices (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  catalog_item_id uuid not null references public.estimation_catalog_items(id) on delete restrict,
+  unit_cost numeric(18,4) not null check (unit_cost >= 0),
+  currency text not null default 'NGN',
+  source_note text,
+  effective_from timestamptz not null default now(),
+  created_by uuid references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  unique(company_id,catalog_item_id)
+);
+
 create table if not exists public.estimation_knowledge_items (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references public.companies(id) on delete restrict,
@@ -186,10 +197,6 @@ create table if not exists public.estimation_estimates (
   input_snapshot jsonb not null default '{}'::jsonb,
   formula_snapshot jsonb not null default '[]'::jsonb,
   technical_snapshot jsonb not null default '[]'::jsonb,
-  cost_summary jsonb not null default '{}'::jsonb,
-  subtotal numeric(18,2) not null default 0 check (subtotal >= 0),
-  tax_amount numeric(18,2) not null default 0 check (tax_amount >= 0),
-  total_amount numeric(18,2) not null default 0 check (total_amount >= 0),
   demo_only boolean not null default true,
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -198,6 +205,20 @@ create table if not exists public.estimation_estimates (
   approved_at timestamptz,
   approval_notes text,
   unique(company_id, estimate_ref, revision_number)
+);
+
+-- Cost totals and pricing snapshots are not exposed through the general estimate table.
+create table if not exists public.estimation_estimate_costs (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  estimate_id uuid not null unique references public.estimation_estimates(id) on delete restrict,
+  currency text not null default 'NGN',
+  cost_snapshot jsonb not null default '{}'::jsonb,
+  subtotal numeric(18,2) not null default 0 check (subtotal >= 0),
+  tax_amount numeric(18,2) not null default 0 check (tax_amount >= 0),
+  total_amount numeric(18,2) not null default 0 check (total_amount >= 0),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
 );
 
 create table if not exists public.estimation_approval_events (
@@ -214,6 +235,8 @@ create table if not exists public.estimation_approval_events (
 
 create index if not exists estimation_services_company_parent_idx on public.estimation_services(company_id,parent_service_id);
 create index if not exists estimation_catalog_company_type_idx on public.estimation_catalog_items(company_id,item_type);
+create index if not exists estimation_catalog_prices_company_item_idx on public.estimation_catalog_prices(company_id,catalog_item_id);
+
 create index if not exists estimation_knowledge_company_type_idx on public.estimation_knowledge_items(company_id,knowledge_type);
 create index if not exists estimation_knowledge_versions_item_idx on public.estimation_knowledge_versions(knowledge_item_id,version_number desc);
 create index if not exists estimation_formula_company_service_idx on public.estimation_formulas(company_id,service_id);
@@ -221,6 +244,7 @@ create index if not exists estimation_formula_versions_formula_idx on public.est
 create index if not exists estimation_test_runs_version_idx on public.estimation_formula_test_runs(formula_version_id,run_at desc);
 create index if not exists estimation_estimates_company_created_idx on public.estimation_estimates(company_id,created_at desc);
 create index if not exists estimation_estimates_project_idx on public.estimation_estimates(project_id);
+create index if not exists estimation_estimate_costs_estimate_idx on public.estimation_estimate_costs(estimate_id);
 create index if not exists estimation_approval_events_entity_idx on public.estimation_approval_events(entity_type,entity_id,created_at desc);
 
 create or replace function public.estimation_guard_approved_version()
@@ -252,11 +276,11 @@ language plpgsql
 set search_path = public, pg_temp
 as $$
 begin
-  if old.status = 'approved' then
-    raise exception 'Approved estimates are immutable; create a new revision';
-  end if;
   if tg_op = 'DELETE' then
     raise exception 'Estimates cannot be deleted; use a void workflow';
+  end if;
+  if old.status = 'approved' then
+    raise exception 'Approved estimates are immutable; create a new revision';
   end if;
   if new.status = 'approved'
      and current_setting('app.estimation_approval', true) is distinct from 'true' then
@@ -357,6 +381,7 @@ and not exists (
 -- Tenant-aware RLS. Company access and granular permissions are both required.
 alter table public.estimation_services enable row level security;
 alter table public.estimation_catalog_items enable row level security;
+alter table public.estimation_catalog_prices enable row level security;
 alter table public.estimation_knowledge_items enable row level security;
 alter table public.estimation_knowledge_versions enable row level security;
 alter table public.estimation_formulas enable row level security;
@@ -364,6 +389,7 @@ alter table public.estimation_formula_versions enable row level security;
 alter table public.estimation_formula_test_cases enable row level security;
 alter table public.estimation_formula_test_runs enable row level security;
 alter table public.estimation_estimates enable row level security;
+alter table public.estimation_estimate_costs enable row level security;
 alter table public.estimation_approval_events enable row level security;
 
 do $$
@@ -390,6 +416,46 @@ create policy estimation_services_manage on public.estimation_services
 for all to authenticated
 using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'))
 with check (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'));
+
+drop policy if exists estimation_catalog_prices_select on public.estimation_catalog_prices;
+create policy estimation_catalog_prices_select on public.estimation_catalog_prices
+for select to authenticated
+using (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.pricing.view')
+);
+
+drop policy if exists estimation_catalog_prices_manage on public.estimation_catalog_prices;
+create policy estimation_catalog_prices_manage on public.estimation_catalog_prices
+for all to authenticated
+using (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.configure')
+  and public.auth_has_permission('estimation.pricing.view')
+)
+with check (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.configure')
+  and public.auth_has_permission('estimation.pricing.view')
+);
+
+drop policy if exists estimation_estimate_costs_select on public.estimation_estimate_costs;
+create policy estimation_estimate_costs_select on public.estimation_estimate_costs
+for select to authenticated
+using (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.pricing.view')
+);
+
+drop policy if exists estimation_estimate_costs_insert on public.estimation_estimate_costs;
+create policy estimation_estimate_costs_insert on public.estimation_estimate_costs
+for insert to authenticated
+with check (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.create')
+  and public.auth_has_permission('estimation.pricing.view')
+  and created_by = auth.uid()
+);
 
 drop policy if exists estimation_catalog_items_manage on public.estimation_catalog_items;
 create policy estimation_catalog_items_manage on public.estimation_catalog_items
@@ -627,3 +693,104 @@ comment on table public.estimation_formula_versions is 'Version-controlled decla
 comment on table public.estimation_formula_test_runs is 'Sandbox-only immutable test execution history.';
 comment on table public.estimation_estimates is 'Commercial estimate snapshots. Approved estimates are immutable; revisions create a new record.';
 comment on table public.estimation_approval_events is 'Append-only approval and publication history for estimation configurations and estimates.';
+
+
+-- Prevent cross-company references even when a caller has access to multiple companies.
+create or replace function public.estimation_enforce_company_references()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_company_id uuid;
+begin
+  if tg_table_name = 'estimation_services' then
+    if new.parent_service_id is not null then
+      select company_id into v_company_id from public.estimation_services where id=new.parent_service_id;
+      if v_company_id is distinct from new.company_id then
+        raise exception 'Parent service must belong to the same company';
+      end if;
+    end if;
+  elsif tg_table_name = 'estimation_catalog_prices' then
+    select company_id into v_company_id from public.estimation_catalog_items where id=new.catalog_item_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Catalogue price must reference an item in the same company';
+    end if;
+  elsif tg_table_name = 'estimation_knowledge_items' then
+    if new.service_id is not null then
+      select company_id into v_company_id from public.estimation_services where id=new.service_id;
+      if v_company_id is distinct from new.company_id then
+        raise exception 'Technical knowledge service must belong to the same company';
+      end if;
+    end if;
+    if new.catalog_item_id is not null then
+      select company_id into v_company_id from public.estimation_catalog_items where id=new.catalog_item_id;
+      if v_company_id is distinct from new.company_id then
+        raise exception 'Technical knowledge catalogue item must belong to the same company';
+      end if;
+    end if;
+  elsif tg_table_name = 'estimation_knowledge_versions' then
+    select company_id into v_company_id from public.estimation_knowledge_items where id=new.knowledge_item_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Technical knowledge version must belong to the same company';
+    end if;
+  elsif tg_table_name = 'estimation_formulas' then
+    select company_id into v_company_id from public.estimation_services where id=new.service_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Formula service must belong to the same company';
+    end if;
+  elsif tg_table_name = 'estimation_formula_versions' then
+    select company_id into v_company_id from public.estimation_formulas where id=new.formula_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Formula version must belong to the same company';
+    end if;
+  elsif tg_table_name = 'estimation_formula_test_cases' then
+    select company_id into v_company_id from public.estimation_formula_versions where id=new.formula_version_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Formula test case must belong to the same company';
+    end if;
+  elsif tg_table_name = 'estimation_formula_test_runs' then
+    select company_id into v_company_id from public.estimation_formula_versions where id=new.formula_version_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Formula test run must belong to the same company';
+    end if;
+  elsif tg_table_name = 'estimation_estimate_costs' then
+    select company_id into v_company_id from public.estimation_estimates where id=new.estimate_id;
+    if v_company_id is distinct from new.company_id then
+      raise exception 'Estimate cost snapshot must belong to the same company';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists estimation_services_company_refs on public.estimation_services;
+create trigger estimation_services_company_refs before insert or update on public.estimation_services
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_catalog_prices_company_refs on public.estimation_catalog_prices;
+create trigger estimation_catalog_prices_company_refs before insert or update on public.estimation_catalog_prices
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_knowledge_items_company_refs on public.estimation_knowledge_items;
+create trigger estimation_knowledge_items_company_refs before insert or update on public.estimation_knowledge_items
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_knowledge_versions_company_refs on public.estimation_knowledge_versions;
+create trigger estimation_knowledge_versions_company_refs before insert or update on public.estimation_knowledge_versions
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_formulas_company_refs on public.estimation_formulas;
+create trigger estimation_formulas_company_refs before insert or update on public.estimation_formulas
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_formula_versions_company_refs on public.estimation_formula_versions;
+create trigger estimation_formula_versions_company_refs before insert or update on public.estimation_formula_versions
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_formula_test_cases_company_refs on public.estimation_formula_test_cases;
+create trigger estimation_formula_test_cases_company_refs before insert or update on public.estimation_formula_test_cases
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_formula_test_runs_company_refs on public.estimation_formula_test_runs;
+create trigger estimation_formula_test_runs_company_refs before insert on public.estimation_formula_test_runs
+for each row execute function public.estimation_enforce_company_references();
+drop trigger if exists estimation_estimate_costs_company_refs on public.estimation_estimate_costs;
+create trigger estimation_estimate_costs_company_refs before insert on public.estimation_estimate_costs
+for each row execute function public.estimation_enforce_company_references();
+
+comment on table public.estimation_catalog_prices is 'Commercial item prices; access requires estimation.pricing.view.';
+comment on table public.estimation_estimate_costs is 'Financial estimate totals and price snapshots; access requires estimation.pricing.view.';
