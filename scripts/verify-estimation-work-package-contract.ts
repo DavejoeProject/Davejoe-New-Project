@@ -116,7 +116,14 @@ for (const code of requiredV4ServiceGroups) {
   assert(serviceCatalogMigration.includes(code), 'Missing V4 service category: ' + code);
 }
 assert(serviceCatalogMigration.includes("c.slug = 'davejoe-interiors'"), 'Service seed must target the canonical Davejoe company record.');
-assert(!/insert\\s+into\\s+public\\.estimation_(formulas|formula_versions|knowledge_versions|catalog_prices)/i.test(serviceCatalogMigration),
-  'The service catalogue seed must not invent formulas, approved technical knowledge, or prices.');
+assert(
+  ![
+    'insert into public.estimation_formulas',
+    'insert into public.estimation_formula_versions',
+    'insert into public.estimation_knowledge_versions',
+    'insert into public.estimation_catalog_prices',
+  ].some((statement) => serviceCatalogMigration.toLowerCase().includes(statement)),
+  'The service catalogue seed must not invent formulas, approved technical knowledge, or prices.',
+);
 
 console.log('Estimation work-package and measurement contract verification passed.');
