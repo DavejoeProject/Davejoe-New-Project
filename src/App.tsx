@@ -706,6 +706,14 @@ export default function App() {
             }
           />
           <Route
+            path="/executive/estimation"
+            element={
+              <ExecutiveRouteGuard>
+                <CeoDashboard initialModule="estimation" />
+              </ExecutiveRouteGuard>
+            }
+          />
+          <Route
             path="/executive/service-requests"
             element={
               <ExecutiveRouteGuard>
@@ -1216,6 +1224,14 @@ export default function App() {
             element={
               <ManagementRouteGuard>
                 <CeoDashboard initialModule="material-reports" />
+              </ManagementRouteGuard>
+            }
+          />
+          <Route
+            path="/management/estimation"
+            element={
+              <ManagementRouteGuard>
+                <CeoDashboard initialModule="estimation" />
               </ManagementRouteGuard>
             }
           />
