@@ -136,6 +136,77 @@ $$;
 revoke all on function public.estimation_eval_formula_node(jsonb,jsonb,integer) from public;
 grant execute on function public.estimation_eval_formula_node(jsonb,jsonb,integer) to service_role;
 
+create or replace function public.estimation_validate_formula_inputs(
+  p_schema jsonb,
+  p_inputs jsonb
+)
+returns void
+language plpgsql
+immutable
+security definer
+set search_path = public, pg_temp
+as $
+declare
+  v_spec jsonb;
+  v_key text;
+  v_type text;
+  v_value jsonb;
+  v_min numeric;
+  v_max numeric;
+begin
+  if jsonb_typeof(p_schema) is distinct from 'array' then
+    raise exception 'Formula input schema must be a JSON array';
+  end if;
+  if jsonb_typeof(p_inputs) is distinct from 'object' then
+    raise exception 'Formula inputs must be a JSON object';
+  end if;
+
+  for v_spec in select value from jsonb_array_elements(p_schema) loop
+    if jsonb_typeof(v_spec) <> 'object' then
+      raise exception 'Each formula input schema entry must be an object';
+    end if;
+    v_key := v_spec->>'key';
+    v_type := v_spec->>'type';
+    if coalesce(v_key,'') = '' then
+      raise exception 'Every formula input schema entry requires a key';
+    end if;
+    if v_type not in ('number','string','boolean') then
+      raise exception 'Unsupported input type for %', v_key;
+    end if;
+
+    if not (p_inputs ? v_key) then
+      if coalesce((v_spec->>'required')::boolean,false) then
+        raise exception 'Required formula input is missing: %', v_key;
+      end if;
+      continue;
+    end if;
+
+    v_value := p_inputs->v_key;
+    if jsonb_typeof(v_value) is distinct from v_type then
+      raise exception 'Formula input % must have type %',v_key,v_type;
+    end if;
+
+    if v_type = 'number' then
+      if v_spec ? 'min' then
+        v_min := (v_spec->>'min')::numeric;
+        if (v_value #>> '{}')::numeric < v_min then
+          raise exception 'Formula input % is below its permitted minimum',v_key;
+        end if;
+      end if;
+      if v_spec ? 'max' then
+        v_max := (v_spec->>'max')::numeric;
+        if (v_value #>> '{}')::numeric > v_max then
+          raise exception 'Formula input % exceeds its permitted maximum',v_key;
+        end if;
+      end if;
+    end if;
+  end loop;
+end;
+$;
+
+revoke all on function public.estimation_validate_formula_inputs(jsonb,jsonb) from public;
+grant execute on function public.estimation_validate_formula_inputs(jsonb,jsonb) to service_role;
+
 create or replace function public.estimation_run_formula_test(
   p_formula_version_id uuid,
   p_test_name text,
@@ -151,6 +222,7 @@ as $$
 declare
   v_company_id uuid;
   v_definition jsonb;
+  v_input_schema jsonb;
   v_actual numeric;
   v_passed boolean := false;
   v_error text;
@@ -161,15 +233,15 @@ begin
   if auth.uid() is null or not public.auth_has_permission('estimation.test') then
     raise exception 'You are not authorised to run estimation tests';
   end if;
-  if jsonb_typeof(p_input_values) <> 'object' or octet_length(p_input_values::text) > 65536 then
+  if jsonb_typeof(p_input_values) is distinct from 'object' or octet_length(p_input_values::text) > 65536 then
     raise exception 'Test inputs must be a JSON object no larger than 64 KB';
   end if;
   if p_tolerance is null or p_tolerance < 0 then
     raise exception 'Test tolerance must be zero or greater';
   end if;
 
-  select company_id,formula_definition
-    into v_company_id,v_definition
+  select company_id,formula_definition,input_schema
+    into v_company_id,v_definition,v_input_schema
   from public.estimation_formula_versions
   where id=p_formula_version_id
     and status in ('draft','testing','pending_approval','approved');
@@ -179,7 +251,9 @@ begin
   end if;
 
   begin
-    v_result := public.estimation_eval_formula_node(v_definition,p_input_values,0);
+    perform public.estimation_validate_formula_inputs(v_input_schema,p_input_values);
+    perform public.estimation_validate_formula_inputs(v_input_schema,p_input_values);
+  v_result := public.estimation_eval_formula_node(v_definition,p_input_values,0);
     if jsonb_typeof(v_result) <> 'number' then
       raise exception 'Formula must return a numeric quantity to be used in a test';
     end if;
