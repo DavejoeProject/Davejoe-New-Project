@@ -23,13 +23,13 @@ revoke all on table public.estimation_measurements from public, anon;
 revoke all on table public.estimation_services from public, anon;
 revoke all on table public.estimation_work_packages from public, anon;
 
-do $
+do $seed$
 begin
   if (select count(*) from public.companies where slug = 'davejoe-interiors') <> 1 then
     raise exception 'Expected exactly one canonical Davejoe company record with slug davejoe-interiors';
   end if;
 end;
-$$;
+$seed$;
 
 insert into public.estimation_services (
   company_id, parent_service_id, service_code, name, description,
