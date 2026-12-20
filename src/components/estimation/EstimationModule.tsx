@@ -19,9 +19,10 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
+import EstimationTechnicalPackages from './EstimationTechnicalPackages';
 
 type Row = Record<string, any>;
-type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'takeoff' | 'approvals';
+type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'takeoff' | 'technical-packages' | 'approvals';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'overview', label: 'Overview', icon: Calculator },
@@ -32,6 +33,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ clas
   { key: 'test-bench', label: 'Test Bench', icon: FlaskConical },
   { key: 'estimates', label: 'Estimates', icon: FileText },
   { key: 'takeoff', label: 'Work Breakdown & Take-off', icon: Ruler },
+  { key: 'technical-packages', label: 'Technical Packages & Custom Builder', icon: BookOpen },
   { key: 'approvals', label: 'Approval Queue', icon: ShieldCheck },
 ];
 
@@ -926,6 +928,22 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
               </div>
               <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-[11px] leading-5 text-sky-800">Drawing-page upload, PDF rendering, calibration controls and polygon / line tracing are the next drawing take-off layer. The database already keeps private page references, per-page scale calibration and geometry snapshots; this screen currently records manual measurements only.</p>
             </div>
+          )}
+
+          {tab === 'technical-packages' && (
+            <EstimationTechnicalPackages
+              company={company}
+              user={user}
+              services={services}
+              estimates={estimates}
+              workPackages={workPackages}
+              canConfigure={canConfigure}
+              canSubmit={canSubmit}
+              canApprove={canApprove}
+              canVerify={canVerify}
+              canTest={canTest}
+              onRefresh={() => loadData(true)}
+            />
           )}
 
           {tab === 'approvals' && (
