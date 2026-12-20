@@ -645,9 +645,20 @@ begin
      and tr.input_schema_snapshot=s.input_schema
      and tr.configuration_snapshot=s.configuration_definition
      and tr.passed=true
+     and not exists (
+       select 1 from public.estimation_calculator_schema_test_runs newer
+       where newer.schema_id=tr.schema_id
+         and newer.company_id=tr.company_id
+         and newer.schema_version_number=tr.schema_version_number
+         and newer.test_name=tr.test_name
+         and newer.formula_definition_snapshot=tr.formula_definition_snapshot
+         and newer.input_schema_snapshot=tr.input_schema_snapshot
+         and newer.configuration_snapshot=tr.configuration_snapshot
+         and newer.run_at>tr.run_at
+     )
     where s.id=p_schema_id and s.company_id=v_company_id
   ) then
-    raise exception 'A passing server-side test of the exact current calculator version is required before approval';
+    raise exception 'A latest passing server-side test of the exact current calculator version is required before approval';
   end if;
   if v_scope='package_template' and v_package_status<>'approved' then
     raise exception 'The parent technical package revision must be approved first';
@@ -662,6 +673,7 @@ begin
     if v_knowledge_version_id is null or v_knowledge_status <> 'approved' then
       raise exception 'The linked technical knowledge version must be approved before releasing this reusable calculator';
     end if;
+  end if;
   if v_scope in ('package_template','custom_reusable') and v_formula_version_id is not null then
     if v_formula_status <> 'approved' or not exists (
       select 1 from public.estimation_formula_versions fv
