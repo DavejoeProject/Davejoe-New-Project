@@ -4,7 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { evaluateFormula, parseFormulaDefinition } from '../../services/estimationFormulaEngine';
 
 type Row = Record<string, any>;
-type Props = { company: Row | null; user: Row | null; services: Row[]; estimates: Row[]; canConfigure: boolean; canSubmit: boolean; canApprove: boolean; canVerify: boolean; canTest: boolean };
+type Props = { company: Row | null; user: Row | null; services: Row[]; estimates: Row[]; canConfigure: boolean; canSubmit: boolean; canApprove: boolean; canVerify: boolean; canTest: boolean; onRefresh: () => Promise<void> };
 const inputClass = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100';
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#22372a] px-3.5 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50';
 const secondaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50';
@@ -14,7 +14,7 @@ const messageFor = (error: unknown) => error && typeof error === 'object' && 'me
 const PAINT_SEED_PREVIEW = '{"area_m2":250,"coats":2,"coverage_m2_per_litre":8,"waste_rate":0.1}';
 const PAINT_SEED_AST = pretty({op:'divide',args:[{op:'multiply',args:[{op:'input',key:'area_m2'},{op:'input',key:'coats'},{op:'add',args:[{op:'const',value:1},{op:'input',key:'waste_rate'}]}]},{op:'input',key:'coverage_m2_per_litre'}]});
 
-const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,estimates,canConfigure,canSubmit,canApprove,canVerify,canTest }) => {
+const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,estimates,canConfigure,canSubmit,canApprove,canVerify,canTest,onRefresh }) => {
   const [packages,setPackages]=useState<Row[]>([]);
   const [versions,setVersions]=useState<Row[]>([]);
   const [schemas,setSchemas]=useState<Row[]>([]);
@@ -35,6 +35,7 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
   const [schemaName,setSchemaName]=useState('');
   const [schemaFamily,setSchemaFamily]=useState('');
   const [schemaUnit,setSchemaUnit]=useState('m²');
+  const [schemaDemoOnly,setSchemaDemoOnly]=useState(true);
   const [schemaService,setSchemaService]=useState('');
   const [schemaEstimate,setSchemaEstimate]=useState('');
   const [schemaInputs,setSchemaInputs]=useState('[{"key":"area_m2","type":"number","unit":"m²","required":true}]');
@@ -121,19 +122,77 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
       if(schemaScope==='custom_reusable'&&!schemaService)throw new Error('Choose an existing service catalogue record for a reusable calculator.');
       if(schemaScope==='custom_project_only'&&!schemaEstimate)throw new Error('Choose the estimate that will own this one-off service.');
       const versionNumber=schemas.filter(s=>s.schema_code.toLowerCase()===schemaCode.trim().toLowerCase()).reduce((n,s)=>Math.max(n,Number(s.version_number)||0),0)+1;
+      let formulaVersionId:string|null=null;
+      let knowledgeVersionId:string|null=null;
+      if(schemaScope==='custom_reusable'){
+        const knowledgeCode=('CUSTOM-SCHEMA-'+schemaCode.trim()).toUpperCase();
+        let {data:knowledgeItem,error:knowledgeLookupError}=await supabase.from('estimation_knowledge_items')
+          .select('id').eq('company_id',company.id).eq('knowledge_code',knowledgeCode).maybeSingle();
+        if(knowledgeLookupError)throw knowledgeLookupError;
+        if(!knowledgeItem){
+          const {data,error:knowledgeCreateError}=await supabase.from('estimation_knowledge_items').insert({
+            company_id:company.id,service_id:schemaService,knowledge_code:knowledgeCode,
+            knowledge_type:'technical_specification',name:schemaName.trim()+' — technical schema',
+            description:'Versioned technical source and calculation assumptions for '+schemaCode.trim(),
+            created_by:user.id,
+          }).select('id').single();
+          if(knowledgeCreateError)throw knowledgeCreateError;
+          knowledgeItem=data;
+        }
+        const {data:knownVersions,error:knowledgeVersionsError}=await supabase.from('estimation_knowledge_versions')
+          .select('version_number').eq('company_id',company.id).eq('knowledge_item_id',knowledgeItem.id);
+        if(knowledgeVersionsError)throw knowledgeVersionsError;
+        const nextKnowledgeVersion=Math.max(0,...(knownVersions||[]).map((x:Row)=>Number(x.version_number)||0))+1;
+        const {data:knowledgeVersion,error:knowledgeVersionError}=await supabase.from('estimation_knowledge_versions').insert({
+          company_id:company.id,knowledge_item_id:knowledgeItem.id,version_number:nextKnowledgeVersion,
+          definition,input_schema:evidence&&Array.isArray(inputSchema)?inputSchema:[],evidence_refs:evidence,
+          technical_notes:'Custom calculator source/configuration. Must be independently reviewed and approved before production use.',
+          demo_only:schemaDemoOnly,status:'draft',created_by:user.id,
+        }).select('id').single();
+        if(knowledgeVersionError)throw knowledgeVersionError;
+        knowledgeVersionId=knowledgeVersion.id;
+
+        let {data:formulaRow,error:formulaLookupError}=await supabase.from('estimation_formulas')
+          .select('id,service_id').eq('company_id',company.id).eq('formula_code',schemaCode.trim()).maybeSingle();
+        if(formulaLookupError)throw formulaLookupError;
+        if(formulaRow&&formulaRow.service_id!==schemaService)throw new Error('This formula code is already bound to another service. Choose a unique code.');
+        if(!formulaRow){
+          const {data,error:formulaCreateError}=await supabase.from('estimation_formulas').insert({
+            company_id:company.id,service_id:schemaService,formula_code:schemaCode.trim(),
+            name:schemaName.trim(),purpose:'Custom service calculator created through the versioned schema builder.',
+            output_unit:schemaUnit.trim(),created_by:user.id,
+          }).select('id').single();
+          if(formulaCreateError)throw formulaCreateError;
+          formulaRow=data;
+        }
+        const {data:formulaVersions,error:formulaVersionsError}=await supabase.from('estimation_formula_versions')
+          .select('version_number').eq('company_id',company.id).eq('formula_id',formulaRow.id);
+        if(formulaVersionsError)throw formulaVersionsError;
+        const nextFormulaVersion=Math.max(0,...(formulaVersions||[]).map((x:Row)=>Number(x.version_number)||0))+1;
+        const {data:formulaVersion,error:formulaVersionError}=await supabase.from('estimation_formula_versions').insert({
+          company_id:company.id,formula_id:formulaRow.id,version_number:nextFormulaVersion,
+          formula_definition:formula,input_schema:inputSchema,knowledge_version_refs:[knowledgeVersionId],
+          output_unit:schemaUnit.trim(),demo_only:schemaDemoOnly,status:'draft',created_by:user.id,
+          formula_notes:'Created by Custom Service Builder. Test, submit and approve the linked knowledge and formula versions before releasing the schema.',
+        }).select('id').single();
+        if(formulaVersionError)throw formulaVersionError;
+        formulaVersionId=formulaVersion.id;
+      }
       const {error:insertError}=await supabase.from('estimation_service_calculator_schemas').insert({
         company_id:company.id,schema_code:schemaCode.trim(),schema_name:schemaName.trim(),
         service_family:schemaFamily.trim()||null,schema_scope:schemaScope,
         service_id:schemaScope==='custom_reusable'?schemaService:null,
         estimate_id:schemaScope==='custom_project_only'?schemaEstimate:null,
+        formula_version_id:formulaVersionId,knowledge_version_id:knowledgeVersionId,
         version_number:versionNumber,output_unit:schemaUnit.trim(),input_schema:inputSchema,
         formula_definition:formula,configuration_definition:definition,evidence_refs:evidence,
         validation_status:'pending_validation',status:'draft',
         technical_notes:'User-authored schema. Test with representative inputs, then obtain technical validation and management approval.',
-        demo_only:true,commercial_eligible:false,created_by:user.id,
+        demo_only:schemaDemoOnly,commercial_eligible:false,created_by:user.id,
       });
       if(insertError)throw insertError;
-      setSchemaCode('');setSchemaName('');setSchemaFamily('');setSchemaFormula(PAINT_SEED_AST);setActiveSchema('');setTestResult(null);
+      setSchemaCode('');setSchemaName('');setSchemaFamily('');setSchemaFormula(PAINT_SEED_AST);
+      setSchemaDemoOnly(true);setActiveSchema('');setTestResult(null);
     },'Custom calculator schema saved as a draft. It is not yet eligible for commercial estimation.');
   };
 
@@ -149,7 +208,18 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
         p_schema_id:selectedSchema.id,p_test_name:testName.trim()||'Calculator schema test',
         p_input_values:inputs,p_expected_result:expected,p_tolerance:0.0001,
       });
-      if(rpcError)throw rpcError;setTestResult(data as Row);setActiveSchema(selectedSchema.id);
+      if(rpcError)throw rpcError;
+      let formulaRun:Row|null=null;
+      if(selectedSchema.formula_version_id){
+        const {data:formulaData,error:formulaTestError}=await supabase.rpc('estimation_run_formula_test',{
+          p_formula_version_id:selectedSchema.formula_version_id,p_test_name:testName.trim()||'Custom service formula test',
+          p_input_values:inputs,p_expected_result:expected,p_tolerance:0.0001,
+        });
+        if(formulaTestError)throw formulaTestError;
+        formulaRun=formulaData as Row;
+      }
+      setTestResult({...data as Row,linked_formula_test:formulaRun});setActiveSchema(selectedSchema.id);
+      await onRefresh();
     },'Server-side calculator test completed and saved.');
   };
   const verifySchema=(schema:Row)=>void runMutation(async()=>{
@@ -290,8 +360,9 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
           <label className="block text-xs font-semibold text-slate-600">Safe formula AST (JSON)<textarea required rows={7} value={schemaFormula} onChange={e=>setSchemaFormula(e.target.value)} className={inputClass+' font-mono text-[11px]'}/></label>
           <label className="block text-xs font-semibold text-slate-600">Materials, labour, tools, methods, QC and safety (JSON object)<textarea required rows={8} value={schemaDefinition} onChange={e=>setSchemaDefinition(e.target.value)} className={inputClass+' font-mono text-[11px]'}/></label>
           <label className="block text-xs font-semibold text-slate-600">Source and validation evidence (JSON array)<textarea required rows={3} value={schemaEvidence} onChange={e=>setSchemaEvidence(e.target.value)} className={inputClass+' font-mono text-[11px]'}/></label>
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={schemaDemoOnly} onChange={e=>setSchemaDemoOnly(e.target.checked)}/> Demonstration only — keep enabled until evidence and rates are validated</label>
           <button type="submit" className={buttonClass} disabled={saving||!canConfigure}>Save calculator draft</button>
-          <p className="text-[10px] leading-4 text-slate-500">New records start as demonstration-only drafts, with no commercial eligibility. Reusable schemas are linked to an existing service and remain unavailable for activation until approved. One-off schemas are tied to the chosen estimate and cannot become catalogue items.</p>
+          <p className="text-[10px] leading-4 text-slate-500">New records start as demonstration-only drafts, with no commercial eligibility. Reusable schemas create linked draft knowledge and formula versions; complete their separate review queues before schema approval. One-off schemas are tied to the chosen estimate and cannot become catalogue items.</p>
         </form>
       </details>}
     </section>
