@@ -159,11 +159,23 @@ language plpgsql
 set search_path = public, pg_temp
 as $$
 begin
+  if tg_op='INSERT' and (new.status<>'draft' or new.validation_status<>'pending_validation'
+     or new.commercial_eligible or new.approved_by is not null or new.approved_at is not null) then
+    raise exception 'New technical package revisions must start as unvalidated drafts';
+  end if;
   if tg_op='DELETE' and old.status='approved' then
     raise exception 'Approved technical package versions are immutable; create a new revision';
   end if;
   if tg_op='UPDATE' and old.status='approved' then
     raise exception 'Approved technical package versions are immutable; create a new revision';
+  end if;
+  if tg_op='UPDATE' and (
+    new.company_id is distinct from old.company_id
+    or new.package_id is distinct from old.package_id
+    or new.version_number is distinct from old.version_number
+    or new.revision_code is distinct from old.revision_code
+  ) then
+    raise exception 'Package revision identity is immutable; create a new revision';
   end if;
   if tg_op='UPDATE' and new.validation_status is distinct from old.validation_status
      and coalesce(current_setting('app.estimation_package_validation',true),'false') <> 'true' then
@@ -193,6 +205,10 @@ as $$
 declare
   v_estimate_stage text;
 begin
+  if tg_op='INSERT' and (new.status<>'draft' or new.validation_status<>'pending_validation'
+     or new.commercial_eligible or new.approved_by is not null or new.approved_at is not null) then
+    raise exception 'New calculator schemas must start as unvalidated drafts';
+  end if;
   if tg_op='DELETE' and old.status='approved' then
     raise exception 'Approved calculator schemas are immutable; create a new version';
   end if;
@@ -247,8 +263,12 @@ begin
     or new.schema_code is distinct from old.schema_code
     or new.version_number is distinct from old.version_number
     or new.schema_scope is distinct from old.schema_scope
+    or new.package_id is distinct from old.package_id
     or new.package_version_id is distinct from old.package_version_id
     or new.estimate_id is distinct from old.estimate_id
+    or new.service_id is distinct from old.service_id
+    or new.formula_version_id is distinct from old.formula_version_id
+    or new.knowledge_version_id is distinct from old.knowledge_version_id
   ) then
     raise exception 'Calculator schema identity and scope are immutable; create a new version';
   end if;
@@ -259,7 +279,7 @@ $$;
 
 drop trigger if exists estimation_technical_package_version_guard on public.estimation_technical_package_versions;
 create trigger estimation_technical_package_version_guard
-before update or delete on public.estimation_technical_package_versions
+before insert or update or delete on public.estimation_technical_package_versions
 for each row execute function public.estimation_guard_technical_package_version();
 
 drop trigger if exists estimation_calculator_schema_guard on public.estimation_service_calculator_schemas;
@@ -555,6 +575,19 @@ begin
     end if;
     if v_knowledge_version_id is null or v_knowledge_status <> 'approved' then
       raise exception 'The linked technical knowledge version must be approved before releasing this reusable calculator';
+    end if;
+    if not exists (
+      select 1 from public.estimation_formula_versions fv
+      join public.estimation_formulas f on f.id=fv.formula_id and f.company_id=fv.company_id
+      where fv.id=v_formula_version_id and fv.company_id=v_company_id
+        and f.service_id=v_service_id
+    ) or not exists (
+      select 1 from public.estimation_knowledge_versions kv
+      join public.estimation_knowledge_items ki on ki.id=kv.knowledge_item_id and ki.company_id=kv.company_id
+      where kv.id=v_knowledge_version_id and kv.company_id=v_company_id
+        and ki.service_id=v_service_id
+    ) then
+      raise exception 'Linked Formula Studio and Technical Library versions must belong to the selected service';
     end if;
   end if;
 
