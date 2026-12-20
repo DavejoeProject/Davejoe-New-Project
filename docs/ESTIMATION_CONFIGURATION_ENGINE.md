@@ -22,7 +22,9 @@ Formula definitions are declarative JSON trees. The evaluator does not execute J
 - Numeric: const, input, add, subtract, multiply, divide, min, max, ceil, floor, abs, round.
 - Decisions: if, gt, gte, lt, lte, eq, neq.
 
-Every test run records its formula version, inputs, actual/expected result, pass/fail result and runner. Limits on nesting and node count prevent unbounded expressions. Division by zero, missing inputs, unsupported operators and non-finite results fail closed.
+The same declarative formula language is implemented in both TypeScript (for previews and deterministic unit tests) and a server-side PostgreSQL evaluator (the source of truth for saved tests and estimates). Saved test runs are created through an authenticated RPC that validates the configured input schema, evaluates the formula, and records actual/expected results and the runner. Estimate creation is also server-side: the RPC calculates the quantity, resolves linked technical versions, and snapshots the exact formula, input schema, input values, and technical definitions. Direct authenticated inserts into estimate and test-run tables are revoked.
+
+Limits on nesting and argument count constrain expressions. Division by zero, missing inputs, input-schema mismatches, unsupported operators and non-finite results fail closed.
 
 Example only (not an approved Davejoe production standard):
 
@@ -55,13 +57,15 @@ The example demonstrates how a future painting formula can be represented. Its i
 - Commercial catalogue prices and estimate totals reside in separate tables guarded by `estimation.pricing.view`.
 - Approval events are append-only.
 - Approved formula/knowledge versions and estimates cannot be edited or deleted.
+- Estimate creation and formula test execution are server-authoritative RPCs; clients cannot directly write estimate or test-run records.
+- Internal formula evaluation and input validation helpers are not executable by authenticated end users.
 - Cross-company relationships are rejected by database triggers.
 
 Additional roles can be granted the granular permissions through the existing Roles & Permissions workspace.
 
 ## Existing-system integrations
 
-The database model references existing Davejoe projects and service requests, and is designed to feed approved material requirements, procurement, project costing and quotation/contract workflows. The new estimation subsystem does not replace existing projects, service requests, materials, workforce or client quotation/contract tables.
+The database model references existing Davejoe projects and service requests, and is designed to feed approved material requirements, procurement, project costing and quotation/contract workflows. The new estimation subsystem does not replace existing projects, service requests, materials, workforce or client quotation/contract tables. It provides the safe quantity-calculation and frozen technical snapshot foundation; commercial line-item costing, labour/material procurement breakdowns, furniture cut-list optimization and final quotation publishing remain follow-on integrations requiring the V4 workflow reference and approved Davejoe technical inputs.
 
 ## Technical knowledge onboarding checklist
 
