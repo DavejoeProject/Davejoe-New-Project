@@ -46,6 +46,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const authLoadSequence = useRef(0);
+  const authLoginInProgress = useRef(false);
 
   // Authoritatively load user profile, roles, and permissions from the database.
   // A failed or stale refresh must never leave a previous user's permission cache active.
@@ -308,7 +309,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (event === 'SIGNED_IN' && newSession?.user) {
         setSession(newSession);
         setUser(newSession.user);
-        scheduleUserDataLoad(newSession.user);
+        // The password login path performs one authoritative load after signIn
+        // returns. Do not start a second concurrent load for the same transition.
+        if (!authLoginInProgress.current) {
+          scheduleUserDataLoad(newSession.user);
+        }
       } else if (event === 'USER_UPDATED' && newSession?.user) {
         setSession(newSession);
         setUser(newSession.user);
@@ -382,6 +387,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(
     async (params: { email: string; password: string; selectedRole?: string }) => {
       setIsLoading(true);
+      authLoginInProgress.current = true;
       try {
         const result = await AuthService.signIn(params);
         setUser(result.user);
@@ -390,12 +396,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAssignedRoles(result.assignedRoles);
         setPermissions(result.permissions);
         setCurrentRoleKey(result.primaryRoleKey);
+        await loadUserData(result.user);
 
-        // SIGNED_IN schedules the authoritative profile/permission refresh after
-        // the auth callback has released Supabase's internal lock. Avoid a second
-        // concurrent load here; the sign-in response already populated this state.
         return { redirectRoute: result.redirectRoute };
       } finally {
+        authLoginInProgress.current = false;
         setIsLoading(false);
       }
     },
