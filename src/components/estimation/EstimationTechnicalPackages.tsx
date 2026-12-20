@@ -4,7 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { evaluateFormula, parseFormulaDefinition } from '../../services/estimationFormulaEngine';
 
 type Row = Record<string, any>;
-type Props = { company: Row | null; user: Row | null; services: Row[]; estimates: Row[]; canConfigure: boolean; canSubmit: boolean; canApprove: boolean; canVerify: boolean; canTest: boolean; onRefresh: () => Promise<void> };
+type Props = { company: Row | null; user: Row | null; services: Row[]; estimates: Row[]; workPackages: Row[]; canConfigure: boolean; canSubmit: boolean; canApprove: boolean; canVerify: boolean; canTest: boolean; onRefresh: () => Promise<void> };
 const inputClass = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100';
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#22372a] px-3.5 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50';
 const secondaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50';
@@ -14,7 +14,7 @@ const messageFor = (error: unknown) => error && typeof error === 'object' && 'me
 const PAINT_SEED_PREVIEW = '{"area_m2":250,"coats":2,"coverage_m2_per_litre":8,"waste_rate":0.1}';
 const PAINT_SEED_AST = pretty({op:'divide',args:[{op:'multiply',args:[{op:'input',key:'area_m2'},{op:'input',key:'coats'},{op:'add',args:[{op:'const',value:1},{op:'input',key:'waste_rate'}]}]},{op:'input',key:'coverage_m2_per_litre'}]});
 
-const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,estimates,canConfigure,canSubmit,canApprove,canVerify,canTest,onRefresh }) => {
+const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,estimates,workPackages,canConfigure,canSubmit,canApprove,canVerify,canTest,onRefresh }) => {
   const [packages,setPackages]=useState<Row[]>([]);
   const [versions,setVersions]=useState<Row[]>([]);
   const [schemas,setSchemas]=useState<Row[]>([]);
@@ -43,6 +43,7 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
   const [schemaDefinition,setSchemaDefinition]=useState('{"material_lines":[],"labour_activities":[],"tools":[],"method_steps":[],"decision_rules":[],"quality_checks":[],"safety_holds":[]}');
   const [schemaEvidence,setSchemaEvidence]=useState('[{"type":"technical_source","reference":"Add source document, TDS, site trial or CEO instruction"}]');
   const [activeSchema,setActiveSchema]=useState('');
+  const [projectWorkPackageId,setProjectWorkPackageId]=useState('');
   const [testInputs,setTestInputs]=useState(PAINT_SEED_PREVIEW);
   const [testExpected,setTestExpected]=useState('68.75');
   const [testName,setTestName]=useState('250m² emulsion, two coats, 10% planning waste');
@@ -68,6 +69,7 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
 
   const selectedSchema=useMemo(()=>schemas.find(s=>s.id===activeSchema)||null,[schemas,activeSchema]);
   const selectedRuns=useMemo(()=>runs.filter(r=>r.schema_id===activeSchema),[runs,activeSchema]);
+  const selectedWorkPackages=useMemo(()=>selectedSchema?.schema_scope==='custom_project_only'?workPackages.filter(p=>p.estimate_id===selectedSchema.estimate_id):[],[workPackages,selectedSchema]);
   const runMutation=async(action:()=>Promise<void>,success:string)=>{
     setSaving(true);setError('');setNotice('');
     try{await action();setNotice(success);await reload();}
@@ -222,6 +224,21 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
       await onRefresh();
     },'Server-side calculator test completed and saved.');
   };
+  const addProjectCalculation=()=>{
+    if(!selectedSchema || selectedSchema.schema_scope!=='custom_project_only') return;
+    void runMutation(async()=>{
+      let inputs:Record<string,unknown>;
+      try{inputs=JSON.parse(testInputs);}catch{throw new Error('Calculation inputs must be valid JSON.');}
+      if(!inputs || typeof inputs!=='object' || Array.isArray(inputs)) throw new Error('Calculation inputs must be a JSON object.');
+      const {data,error:rpcError}=await supabase.rpc('estimation_add_project_custom_calculation',{
+        p_schema_id:selectedSchema.id,p_input_values:inputs,p_work_package_id:projectWorkPackageId||null,
+      });
+      if(rpcError)throw rpcError;
+      setTestResult({actual_result:(data as Row)?.quantity,expected_result:null,passed:true,line_saved:true,calculation_id:(data as Row)?.calculation_id});
+      await onRefresh();
+    },'Approved one-off calculation recorded in the draft estimate snapshot.');
+  };
+
   const verifySchema=(schema:Row)=>void runMutation(async()=>{
     const {error:rpcError}=await supabase.rpc('estimation_verify_custom_calculator',{p_schema_id:schema.id,p_notes:'Technical Officer verified package source, calculation basis, units, applicability and recorded passing test.'});
     if(rpcError)throw rpcError;
@@ -246,7 +263,12 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
   },'Package reference revision approved. Individual calculator templates are not automatically commercially eligible.');
 
   const preview=()=>{
-    try{const formula=parseFormulaDefinition(schemaFormula);const inputs=JSON.parse(testInputs);const result=evaluateFormula(formula,inputs);
+    try{
+      const formula=selectedSchema?.formula_definition
+        ? parseFormulaDefinition(pretty(selectedSchema.formula_definition))
+        : parseFormulaDefinition(schemaFormula);
+      const inputs=JSON.parse(testInputs);
+      const result=evaluateFormula(formula,inputs);
       setTestResult({actual_result:result.value,passed:null,error_message:null,trace:result.trace,local_preview:true});
       setError('');setNotice('Local formula preview only. Use the server-side test runner to create an auditable test record.');
     }catch(err){setTestResult({error_message:messageFor(err)});setError(messageFor(err));}
@@ -317,7 +339,7 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
           <p className="mt-2 text-[11px] text-slate-500">Output: {schema.output_unit} · {schema.service_family||'Unclassified'} · {schema.formula_definition?'Calculator available':'No numeric calculator — retain hold'}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {canTest&&schema.formula_definition&&<button className={secondaryClass} onClick={()=>{setActiveSchema(schema.id);setTestInputs(schema.configuration_definition?.test_inputs?pretty(schema.configuration_definition.test_inputs):'{}');setTestExpected(schema.configuration_definition?.expected_result!=null?String(schema.configuration_definition.expected_result):'');setTestResult(null);}}>Open test bench</button>}
-            {canVerify&&['draft','testing'].includes(schema.status)&&schema.validation_status!=='validated'&&<button className={secondaryClass} onClick={()=>verifySchema(schema)} disabled={saving}>Technical verify</button>}
+            {canVerify&&schema.formula_definition&&['draft','testing'].includes(schema.status)&&schema.validation_status!=='validated'&&<button className={secondaryClass} onClick={()=>verifySchema(schema)} disabled={saving}>Technical verify</button>}
             {canSubmit&&schema.validation_status==='validated'&&['draft','testing'].includes(schema.status)&&<button className={secondaryClass} onClick={()=>submitSchema(schema)} disabled={saving}>Submit for approval</button>}
             {canApprove&&schema.status==='pending_approval'&&schema.validation_status==='validated'&&<button className={buttonClass} onClick={()=>approveSchema(schema)} disabled={saving}>Approve schema</button>}
           </div>
@@ -342,6 +364,12 @@ const EstimationTechnicalPackages: React.FC<Props> = ({ company,user,services,es
         <div className="mt-4 border-t border-emerald-100 pt-3">
           <p className="mb-2 flex items-center gap-2 text-[11px] font-bold text-emerald-950"><ShieldCheck className="h-3.5 w-3.5"/>Approval route: sandbox test → Technical verification → Management approval.</p>
           <div className="space-y-1">{selectedRuns.slice(0,5).map(run=><p key={run.id} className="text-[10px] text-slate-600">{run.passed?'PASS':'FAIL'} · {run.test_name} · actual {run.actual_result??'—'} · {new Date(run.run_at).toLocaleString()}</p>)}</div>
+          {selectedSchema.schema_scope==='custom_project_only'&&selectedSchema.status==='approved'&&selectedSchema.validation_status==='validated'&&!selectedSchema.demo_only&&<div className="mt-3 rounded-md border border-emerald-200 bg-white p-3">
+            <p className="text-[11px] font-bold text-slate-800">Add this approved one-off service to its estimate</p>
+            <p className="mt-1 text-[10px] text-slate-500">The calculation is appended to the selected estimate revision with its exact formula, input and evidence snapshot. It remains project-specific and is not published to the shared service catalogue.</p>
+            {selectedWorkPackages.length>0&&<label className="mt-2 block text-[10px] font-semibold text-slate-600">Work package / room (optional)<select value={projectWorkPackageId} onChange={e=>setProjectWorkPackageId(e.target.value)} className={inputClass}><option value="">No work package link</option>{selectedWorkPackages.map(p=><option key={p.id} value={p.id}>{p.name} · {p.package_type}</option>)}</select></label>}
+            <button type="button" className={buttonClass+' mt-3'} onClick={addProjectCalculation} disabled={!canConfigure||saving}>Add calculation to estimate</button>
+          </div>}
           <p className="mt-2 text-[10px] text-slate-500">A passing formula test alone does not validate a building method, product, substrate, productivity rate or safety requirement. The Technical Officer must verify evidence and actual applicability separately.</p>
         </div>
       </div>}
