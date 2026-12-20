@@ -30,7 +30,7 @@ const requiredContracts = [
   ['released customer stage', /'released_to_client'/i],
 ];
 
-for (const [label, pattern] of requiredContracts) {
+for (const [label, pattern] of requiredContracts as [string, RegExp][]) {
   assert(pattern.test(migration), 'Missing V4 parity contract: ' + label);
 }
 
