@@ -173,6 +173,9 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [newKnowledgeDefinition, setNewKnowledgeDefinition] = useState('{}');
   const [newKnowledgeEvidenceRefs, setNewKnowledgeEvidenceRefs] = useState('[]');
   const [newKnowledgeDemoOnly, setNewKnowledgeDemoOnly] = useState(true);
+  const [selectedTechnicalVersionId, setSelectedTechnicalVersionId] = useState('');
+  const [technicalSchemaInputs, setTechnicalSchemaInputs] = useState('{}');
+  const [technicalSchemaOutput, setTechnicalSchemaOutput] = useState('');
 
   const [formulaCode, setFormulaCode] = useState('');
   const [formulaName, setFormulaName] = useState('');
@@ -357,6 +360,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         company_id: company.id, knowledge_item_id: data.id, version_number: 1,
         definition, evidence_refs: evidenceRefs, demo_only: knowledgeDemoOnly, status: 'draft', created_by: user.id,
         technical_notes: 'Initial draft. Confirm and attach Davejoe technical evidence before approval.',
+        package_code: 'MANUAL-ENTRY', package_revision: '1', source_class: 'assumption',
+        source_metadata: { entry_method: 'manual', declared_provisional: true }, validation_status: 'pending_validation',
       });
       if (versionError) throw versionError;
       setKnowledgeCode(''); setKnowledgeName('');
@@ -374,9 +379,15 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       if (!Array.isArray(evidenceRefs)) throw new Error('Evidence references must be a JSON array.');
       if (!newKnowledgeDemoOnly && evidenceRefs.length === 0) throw new Error('A production technical standard requires at least one evidence reference.');
       const currentMax = Math.max(0, ...knowledgeVersions.filter((item) => item.knowledge_item_id === versioningKnowledge.id).map((item) => Number(item.version_number) || 0));
-      const { error: versionError } = await supabase.from('estimation_knowledge_versions').insert({
+      const priorVersion = knowledgeVersions.filter((item) => item.knowledge_item_id === versioningKnowledge.id).sort((a,b) => Number(b.version_number)-Number(a.version_number))[0];
+      const { error: versionError } = await (supabase as any).from('estimation_knowledge_versions').insert({
         company_id: company.id, knowledge_item_id: versioningKnowledge.id, version_number: currentMax + 1,
-        definition, evidence_refs: evidenceRefs, demo_only: newKnowledgeDemoOnly, status: 'draft', created_by: user.id,
+        definition, input_schema: priorVersion?.input_schema || [], evidence_refs: evidenceRefs,
+        demo_only: newKnowledgeDemoOnly, status: 'draft', created_by: user.id,
+        package_code: priorVersion?.package_code || 'MANUAL-ENTRY', package_revision: priorVersion?.package_revision || '1',
+        source_class: priorVersion?.source_class || 'assumption', source_metadata: priorVersion?.source_metadata || { entry_method: 'manual', declared_provisional: true },
+        validation_status: 'pending_validation',
+        technical_notes: priorVersion?.technical_notes || 'New draft version; technical evidence and applicability must be reviewed.',
       });
       if (versionError) throw versionError;
       setVersioningKnowledge(null);
@@ -410,6 +421,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         output_unit: service?.unit_of_measure || 'calculated_quantity',
         demo_only: formulaDemoOnly, status: 'draft', created_by: user.id,
         formula_notes: 'Initial demonstration formula. Confirm technical assumptions and validate test cases before approval.',
+        package_code: 'MANUAL-ENTRY', package_revision: '1', source_class: 'assumption',
+        source_metadata: { entry_method: 'manual', declared_provisional: true }, validation_status: 'pending_validation',
       });
       if (versionError) throw versionError;
       setFormulaCode(''); setFormulaName('');
@@ -436,10 +449,29 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         output_unit: formulaService?.unit_of_measure || 'calculated_quantity',
         demo_only: newFormulaDemoOnly, status: 'draft', created_by: user.id,
         formula_notes: 'New draft version. It does not replace the active version until separately approved.',
+        package_code: 'MANUAL-ENTRY', package_revision: '1', source_class: 'assumption',
+        source_metadata: { entry_method: 'manual', declared_provisional: true }, validation_status: 'pending_validation',
       });
       if (versionError) throw versionError;
       setVersioningFormula(null);
     }, 'New formula version created. The currently approved version is unchanged.');
+  };
+
+  const runTechnicalSchemaTest = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedTechnicalVersionId) return;
+    void runMutation(async () => {
+      let inputValues: Row;
+      try { inputValues = JSON.parse(technicalSchemaInputs || '{}'); } catch { throw new Error('Technical calculator inputs must be valid JSON.'); }
+      if (!inputValues || Array.isArray(inputValues) || typeof inputValues !== 'object') throw new Error('Technical calculator inputs must be a JSON object.');
+      const { data, error: rpcError } = await supabase.rpc('estimation_calculate_service_schema' as never, {
+        p_knowledge_version_id: selectedTechnicalVersionId,
+        p_input_values: inputValues,
+        p_test_mode: true,
+      } as never);
+      if (rpcError) throw rpcError;
+      setTechnicalSchemaOutput(JSON.stringify(data, null, 2));
+    }, 'Technical service schema sandbox test completed. Output remains non-commercial.');
   };
 
   const importConsolidatedTechnicalR1 = () => {
@@ -895,7 +927,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <div className="mt-4 space-y-3">{knowledge.map((item) => {
                   const versions = knowledgeVersions.filter((v) => v.knowledge_item_id === item.id);
                   return <div key={item.id} className="rounded-lg border border-slate-100 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-slate-800">{item.name}</div><p className="mt-1 text-[11px] text-slate-500">{item.knowledge_type.replaceAll('_',' ')} · {item.knowledge_code}</p></div>{canConfigure && <button className={secondaryButtonClass} onClick={() => { setVersioningKnowledge(item); setNewKnowledgeDefinition('{}'); }}>New version</button>}</div>
+                    <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-slate-800">{item.name}</div><p className="mt-1 text-[11px] text-slate-500">{item.knowledge_type.replaceAll('_',' ')} · {item.knowledge_code}</p></div>{canConfigure && <button className={secondaryButtonClass} onClick={() => { const latest = [...versions].sort((a,b) => Number(b.version_number)-Number(a.version_number))[0]; setVersioningKnowledge(item); setNewKnowledgeDefinition(JSON.stringify(latest?.definition || {}, null, 2)); setNewKnowledgeEvidenceRefs(JSON.stringify(latest?.evidence_refs || [], null, 2)); setNewKnowledgeDemoOnly(true); }}>New version</button>}</div>
                     <div className="mt-3 space-y-2">{versions.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-[10px] text-slate-500">v{version.version_number}</span><StatusPill status={version.status} /><StatusPill status={version.validation_status || 'pending_validation'} />{version.package_code && <span className="text-[10px] text-slate-500">{version.package_code} {version.package_revision}</span>}{version.demo_only && <span className="text-[10px] font-semibold text-amber-700">Demo only</span>}</div><div className="flex items-center gap-2">{canValidateTechnical && !version.demo_only && ['draft','testing'].includes(version.status) && version.validation_status !== 'validated' && <button onClick={() => validateVersion('knowledge',version.id)} className="text-[10px] font-semibold text-sky-800 hover:underline">Technical validate</button>}{canSubmit && ['draft','testing'].includes(version.status) && <button onClick={() => submitVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Submit</button>}{canApprove && version.status === 'pending_approval' && <button onClick={() => approveVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Approve & publish</button>}</div></div>)}</div>
                   </div>;
                 })}{knowledge.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No technical standards yet.</p>}</div>
@@ -911,7 +943,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" checked={knowledgeDemoOnly} onChange={(e) => setKnowledgeDemoOnly(e.target.checked)} className="mt-0.5" /> Keep this standard marked DEMONSTRATION ONLY until validated.</label>
                 <button className={buttonClass} type="submit" disabled={saving}><Plus className="h-4 w-4" />Save draft standard</button>
               </form>}
-              {versioningKnowledge && canConfigure && <div className="xl:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"><form onSubmit={addKnowledgeVersion} className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-900">New version · {versioningKnowledge.name}</h3><button type="button" onClick={() => setVersioningKnowledge(null)} className="text-xs text-slate-500">Cancel</button></div><textarea rows={4} value={newKnowledgeDefinition} onChange={(e) => setNewKnowledgeDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /><Field label="Evidence references (JSON array)"><textarea rows={2} value={newKnowledgeEvidenceRefs} onChange={(e) => setNewKnowledgeEvidenceRefs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={newKnowledgeDemoOnly} onChange={(e) => setNewKnowledgeDemoOnly(e.target.checked)} /> Demonstration only</label><button type="submit" className={buttonClass} disabled={saving}>Create draft version</button></form></div>}
+              {versioningKnowledge && canConfigure && <div className="xl:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"><form onSubmit={addKnowledgeVersion} className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-900">New version · {versioningKnowledge.name}</h3><button type="button" onClick={() => setVersioningKnowledge(null)} className="text-xs text-slate-500">Cancel</button></div><p className="text-[11px] text-amber-800">A copy of the previous definition and evidence is preloaded. Update the method/formulas and source details; for service schemas set technicalStatus to "validated" only after validation. Uncheck Demonstration only only when the record is ready for Technical Officer review.</p><textarea rows={4} value={newKnowledgeDefinition} onChange={(e) => setNewKnowledgeDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /><Field label="Evidence references (JSON array)"><textarea rows={2} value={newKnowledgeEvidenceRefs} onChange={(e) => setNewKnowledgeEvidenceRefs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={newKnowledgeDemoOnly} onChange={(e) => setNewKnowledgeDemoOnly(e.target.checked)} /> Demonstration only</label><button type="submit" className={buttonClass} disabled={saving}>Create draft version</button></form></div>}{canTest && <form onSubmit={runTechnicalSchemaTest} className="xl:col-span-2 space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div><h2 className="text-sm font-bold text-slate-900">Service calculator sandbox</h2><p className="mt-1 text-xs text-slate-500">Run a versioned R1 service schema against the server-side safe expression engine. This is a test-only calculation and cannot generate a customer quotation.</p></div>
+                <Field label="Service schema version"><select value={selectedTechnicalVersionId} onChange={(e) => { const id=e.target.value; setSelectedTechnicalVersionId(id); const version=knowledgeVersions.find((v) => v.id===id); const defaults=Array.isArray(version?.input_schema)?(version.input_schema as Row[]).reduce((out:Row,field:Row)=>{out[String(field.key)]=field.default_value ?? 0;return out;},{} as Row):{}; setTechnicalSchemaInputs(JSON.stringify(defaults,null,2)); setTechnicalSchemaOutput(''); }} className={inputClass}><option value="">Choose a service schema</option>{knowledgeVersions.filter((v) => (v.definition as any)?.record_type === 'service_schema').map((v) => <option key={v.id} value={v.id}>{(v.definition as any)?.name || 'Service'} · {v.package_code || 'Package'} · v{v.version_number} · {v.status}</option>)}</select></Field>
+                <Field label="Input values (JSON object)" hint="Defaults are loaded from the selected schema. Edit only measured, verified inputs for this sandbox test."><textarea rows={7} value={technicalSchemaInputs} onChange={(e) => setTechnicalSchemaInputs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
+                <button type="submit" className={buttonClass} disabled={saving || !selectedTechnicalVersionId}><FlaskConical className="h-4 w-4" />Run service schema test</button>
+                {technicalSchemaOutput && <pre className="max-h-96 overflow-auto rounded-lg bg-slate-950 p-4 text-[11px] leading-5 text-emerald-100">{technicalSchemaOutput}</pre>}
+              </form>}
             </div>
           )}
 
