@@ -1,0 +1,35 @@
+import { readFileSync } from 'node:fs';
+
+const migration = readFileSync(
+  new URL('../supabase/migrations/20261220150000_estimation_work_packages_measurements.sql', import.meta.url),
+  'utf8',
+);
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const requiredContracts = [
+  ['work package hierarchy', /create table if not exists public\.estimation_work_packages/i],
+  ['drawing page records', /create table if not exists public\.estimation_drawing_sheets/i],
+  ['measurement records', /create table if not exists public\.estimation_measurements/i],
+  ['same-estimate parent constraint', /foreign key \(parent_work_package_id,company_id,estimate_id\)/i],
+  ['same-estimate drawing constraint', /foreign key \(drawing_sheet_id,company_id,estimate_id\)/i],
+  ['gross and excluded quantities', /gross_quantity numeric[\s\S]*excluded_quantity numeric/i],
+  ['generated net quantity', /net_quantity numeric[\s\S]*generated always as \(gross_quantity - excluded_quantity\)/i],
+  ['repeat-aware total quantity', /total_quantity numeric[\s\S]*generated always as \(\(gross_quantity - excluded_quantity\) \* repeat_count\)/i],
+  ['per-page drawing calibration', /scale_m_per_px numeric[\s\S]*generated always as/i],
+  ['drawing trace provenance', /source_kind = 'drawing_trace'[\s\S]*drawing_sheet_id is not null[\s\S]*measurement_geometry/i],
+  ['company-scoped RLS', /alter table public\.estimation_measurements enable row level security/i],
+  ['scope edit lock', /estimation_can_edit_scope[\s\S]*workflow_stage in \('draft','technical_review'\)/i],
+  ['technical verification gate', /estimation_mark_technical_verified/i],
+  ['commercial approval requires technical verification', /workflow_stage='technical_verified'/i],
+  ['separate quote release', /estimation_release_quotation/i],
+  ['released customer stage', /'released_to_client'/i],
+];
+
+for (const [label, pattern] of requiredContracts) {
+  assert(pattern.test(migration), 'Missing V4 parity contract: ' + label);
+}
+
+console.log('Estimation work-package and measurement contract verification passed.');
