@@ -14,6 +14,7 @@ import { AdminRouteGuard } from './components/AdminRouteGuard';
 import { ExecutiveRouteGuard } from './components/ExecutiveRouteGuard';
 import { AccessDenied } from './components/AccessDenied';
 import { CeoDashboard } from './components/dashboard/CeoDashboard';
+import { EstimationStandaloneRoute } from './components/estimation/EstimationStandaloneRoute';
 import { SupervisorDashboard } from './components/supervisor/SupervisorDashboard';
 import { ArtisanDashboard } from './components/artisan/ArtisanDashboard';
 import { AdminDashboard } from './components/admin/AdminDashboard';
@@ -202,6 +203,14 @@ export default function App() {
           <Route path="/chat" element={<ChatDeepLinkRedirect />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/access-denied" element={<AccessDenied />} />
+          <Route
+            path="/estimation"
+            element={
+              <ProtectedRoute requiredCompany="davejoe_interiors" requiredPermission="estimation.view">
+                <EstimationStandaloneRoute />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Company-scoped CRM workspace; guarded by granular CRM permission */}
           <Route path="/crm" element={<CrmRouteGuard><CrmWorkspace /></CrmRouteGuard>} />
