@@ -941,6 +941,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
               canApprove={canApprove}
               canVerify={canVerify}
               canTest={canTest}
+              onRefresh={() => loadData(true)}
             />
           )}
 
