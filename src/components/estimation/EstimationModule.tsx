@@ -936,6 +936,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
               user={user}
               services={services}
               estimates={estimates}
+              workPackages={workPackages}
               canConfigure={canConfigure}
               canSubmit={canSubmit}
               canApprove={canApprove}
