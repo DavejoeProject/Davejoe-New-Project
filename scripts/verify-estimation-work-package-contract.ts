@@ -30,6 +30,9 @@ const requiredContracts = [
   ['commercial approval requires technical verification', /workflow_stage='technical_verified'/i],
   ['separate quote release', /estimation_release_quotation/i],
   ['released customer stage', /'released_to_client'/i],
+  ['anonymous RPC execution revoked', /revoke all on function public\\.estimation_approve_estimate\\(uuid,text\\) from public, anon/i],
+  ['estimate creation RPC protected', /revoke all on function public\\.estimation_create_estimate\\(uuid,jsonb,text,text\\) from public, anon/i],
+  ['formula test RPC protected', /revoke all on function public\\.estimation_run_formula_test\\(uuid,text,jsonb,numeric,numeric\\) from public, anon/i],
 ];
 
 for (const [label, pattern] of requiredContracts as [string, RegExp][]) {
