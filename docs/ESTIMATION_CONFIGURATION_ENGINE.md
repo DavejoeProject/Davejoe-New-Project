@@ -1,0 +1,84 @@
+# Davejoe Estimation & Technical Standards Engine
+
+## Architecture boundary
+
+This module deliberately separates two independent change streams:
+
+1. **Software capability** — service catalogue UI, safe formula evaluation, test execution, estimate workflow, versioning, approvals, access control and integrations.
+2. **Davejoe technical knowledge** — approved consumption rates, brands/specifications, installation methods, wastage, labour/productivity benchmarks, furniture templates, cutting parameters, tools and site-condition rules.
+
+Technical personnel can create and test new knowledge/formula versions through the application. A developer is not required to change the formula engine when these operational standards are updated.
+
+## Configuration lifecycle
+
+Draft → Testing → Pending approval → Approved → Published/current.
+
+Approved formula and technical-knowledge versions are immutable. A change creates another version. An estimate stores the selected formula and knowledge version references, inputs, line-item/quantity snapshot and revision. Approval freezes the estimate; changes require a new estimate revision. The historical version chain remains attached to the earlier estimate.
+
+## Formula language
+
+Formula definitions are declarative JSON trees. The evaluator does not execute JavaScript, SQL, eval, Function constructors, or database expressions. Supported operators include:
+
+- Numeric: const, input, add, subtract, multiply, divide, min, max, ceil, floor, abs, round.
+- Decisions: if, gt, gte, lt, lte, eq, neq.
+
+Every test run records its formula version, inputs, actual/expected result, pass/fail result and runner. Limits on nesting and node count prevent unbounded expressions. Division by zero, missing inputs, unsupported operators and non-finite results fail closed.
+
+Example only (not an approved Davejoe production standard):
+
+```json
+{
+  "op": "divide",
+  "args": [
+    {
+      "op": "multiply",
+      "args": [
+        { "op": "input", "key": "area_m2" },
+        { "op": "input", "key": "coats" }
+      ]
+    },
+    { "op": "input", "key": "coverage_m2_per_litre" }
+  ]
+}
+```
+
+The example demonstrates how a future painting formula can be represented. Its input values and results must remain DEMONSTRATION ONLY until Davejoe supplies and approves product-specific coverage and site/process standards.
+
+## Security model
+
+- Rows are company-scoped and protected by PostgreSQL RLS.
+- A caller needs Davejoe company access and the relevant `estimation.*` permission.
+- Management and Executive Director receive all estimation permissions initially.
+- Technical receives view/configure/test/submit, but not approval or pricing.
+- Admin and CRM Sales receive view/create.
+- Procurement and Accounts receive view/pricing.
+- Commercial catalogue prices and estimate totals reside in separate tables guarded by `estimation.pricing.view`.
+- Approval events are append-only.
+- Approved formula/knowledge versions and estimates cannot be edited or deleted.
+- Cross-company relationships are rejected by database triggers.
+
+Additional roles can be granted the granular permissions through the existing Roles & Permissions workspace.
+
+## Existing-system integrations
+
+The database model references existing Davejoe projects and service requests, and is designed to feed approved material requirements, procurement, project costing and quotation/contract workflows. The new estimation subsystem does not replace existing projects, service requests, materials, workforce or client quotation/contract tables.
+
+## Technical knowledge onboarding checklist
+
+For each service/sub-service, capture and approve:
+
+- Measurement rules, units, inclusions and exclusions.
+- Brand/product and technical specification, including source evidence and date checked.
+- Preparation and installation method/sequence.
+- Material consumption and pack/coverage assumptions.
+- Wastage allowance and when it applies.
+- Artisan/team composition, productivity unit and labour rate.
+- Tools, equipment, accessories and consumables.
+- Site conditions that change the method, rate or quantity.
+- Minimum/maximum values, tolerances, test cases and QC criteria.
+
+Do not publish a standard until a technical owner submits it, the required test suite passes, and an authorised approver records approval.
+
+## Prototype reference status
+
+The requested Version 4 estimation prototype was not present in the connected repository or available project files during this implementation pass. The uploaded file in this conversation is a Rehab Factory Inventory & Customer Service Dashboard specification, not the Davejoe estimation prototype. Therefore this implementation retains the integrations visible in the existing Davejoe app, but cannot claim exact Version 4 screen/field parity until that prototype is available. The estimation engine has been structured so the Version 4 workflows can be added without hard-coding technical standards or discarding this foundation.
