@@ -524,7 +524,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
           service_ids: item.serviceIds,
           technical_hold: true,
         },
-        definition: { record_type: 'technical_package', ...item, commercial_use_allowed: false },
+        definition: { record_type: 'technical_package', ...item, source_documents: manifest.documents?.[item.code] || null, commercial_use_allowed: false },
         input_schema: [],
         evidence_refs: [
           { type: 'internal_source', reference: `Consolidated Technical Prototype R1 / ${item.displayVersion}` },
@@ -541,7 +541,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         package_revision: 'R1',
         source_class: 'prototype',
         source_metadata: { source_file: 'Davejoe_Consolidated_Technical_Packages_01_03_Custom_R1.html', imported_as: 'draft_only', technical_hold: true },
-        definition: { record_type: 'custom_service_builder_contract', ...manifest.customService, commercial_use_allowed: false },
+        definition: { record_type: 'custom_service_builder_contract', ...manifest.customService, source_documents: manifest.documents?.['Custom Service & Calculator Builder'] || null, commercial_use_allowed: false },
         input_schema: [],
         evidence_refs: [{ type: 'internal_source', reference: 'Consolidated Technical Prototype R1 / Custom Service & Calculator Builder' }],
         technical_notes: 'One-off work remains a held project-specific estimate line. Reusable calculators require tests, Technical Officer validation and independent Management approval/publication.',
