@@ -1264,6 +1264,16 @@ templates as (
   '["Apply PPE and dust controls"]'::jsonb,
   '["CEO benchmark, field validation still required"]'::jsonb,
   'pending_validation'),
+ ('PAINT-01','PAINT-ACTIVITY-PRODUCTIVITY','Painting activity labour productivity','labour_productivity','worker-days',
+  '[{"key":"area_m2","type":"number","unit":"m²","required":true},{"key":"activity_count","type":"number","required":true},{"key":"productivity_m2_per_worker_day","type":"number","required":true}]'::jsonb,
+  '{"op":"divide","args":[{"op":"multiply","args":[{"op":"input","key":"area_m2"},{"op":"input","key":"activity_count"}]},{"op":"input","key":"productivity_m2_per_worker_day"}]}'::jsonb,
+  '{"provisional_activity_rates_m2_per_worker_day":{"general_preparation":80,"manual_sanding":80,"primer_application":80,"first_internal_topcoat":100,"subsequent_internal_topcoat":120,"ceiling_paint_per_coat":80,"exterior_paint_per_coat":80},"manual_sanding_status":"unverified_trial_assumption","no_labour_cost_rate_supplied":true,"all_rates_require_field_validation":true,"activity_count":"Use 1 for one operation or actual number of repeated coats/passes; do not merge different activities."}'::jsonb,
+  '["Record each activity as a separate task","Record task quantity and actual person-hours","Separate drying/recoat time from productive hours"]'::jsonb,
+  '["Planning formula only; choose the activity-specific provisional rate explicitly","No labour cost rate is implied by a productivity rate"]'::jsonb,
+  '["Compare output and hours separately for preparation, sanding, primer and each topcoat"]'::jsonb,
+  '["Use dust control, appropriate PPE and safe access for sanding/ceiling/exterior work"]'::jsonb,
+  '["PAINT-01 source activity rates; three comparable accepted trials per method pending"]'::jsonb,
+  'pending_validation'),
  ('FX-02','FX-LIMEWASH','Limewash decorative finish','decorative_effects','L',
   '[{"key":"area_m2","type":"number","unit":"m²","required":true},{"key":"coverage_m2_per_40l_pack","type":"number","required":true}]'::jsonb,
   '{"op":"divide","args":[{"op":"multiply","args":[{"op":"input","key":"area_m2"},{"op":"const","value":40}]},{"op":"input","key":"coverage_m2_per_40l_pack"}]}'::jsonb,
@@ -1303,6 +1313,16 @@ templates as (
   '["Confirm appearance, sheen, touch and sample match"]'::jsonb,
   '["No kg-to-L conversion without product density"]'::jsonb,
   '["CEO reported range; unit and product validation pending"]'::jsonb,
+  'pending_validation'),
+ ('FX-02','FX-VELVET-VOLUME','Velvet / Velveto decorative finish — litre scenario','decorative_effects','L',
+  '[{"key":"area_m2","type":"number","unit":"m²","required":true},{"key":"litres_per_m2","type":"number","required":true}]'::jsonb,
+  '{"op":"multiply","args":[{"op":"input","key":"area_m2"},{"op":"input","key":"litres_per_m2"}]}'::jsonb,
+  '{"volume_scenario":{"pack_quantity":3,"unit":"L","coverage_m2":12},"default_litres_per_m2":0.25,"provisional":true,"separate_from_mass_schema":"FX-VELVET","mass_volume_conversion_prohibited":true,"sku_and_pass_basis_pending":true}'::jsonb,
+  '["Prepare substrate","Apply selected base coats","Apply specified velvet finish passes","Inspect"]'::jsonb,
+  '["Keep the reported 3L/12–15m² case separate from the reported 3kg/12–15m² case","No conversion between litre and kilogram without exact density"]'::jsonb,
+  '["Confirm appearance, sheen, touch and sample match"]'::jsonb,
+  '["No kg-to-L conversion without product density"]'::jsonb,
+  '["CEO unit scenario; exact product, rate and field validation pending"]'::jsonb,
   'pending_validation'),
  ('FX-02','FX-SAVANNA','Savanna texture plus decorative top finish','decorative_effects','pending',
   '[{"key":"area_m2","type":"number","unit":"m²","required":true}]'::jsonb,
@@ -1344,12 +1364,12 @@ templates as (
   '["Load-bearing work excluded; competent technical review, fire/acoustic, services and safe handling"]'::jsonb,
   '["Research example only; local assembly and product validation pending"]'::jsonb,
   'pending_validation'),
- ('CE-03','CE-TGRID-600','600 × 600 exposed suspended T-grid ceiling','ceilings_partitions','tile_positions',
-  '[{"key":"room_length_m","type":"number","required":true},{"key":"room_width_m","type":"number","required":true}]'::jsonb,
-  null,
-  '{"layout_adapter_required":true,"example":{"length_m":6,"width_m":5,"balanced_tile_positions":90,"area_rounded_positions":84,"border_logic":"two 400mm borders and seven 600mm bays across 5m"},"main_runners_teees_hangers":"calculate from balanced grid layout and approved manufacturer schedule; no generic rate","tile_waste_rate":0.1,"waste_rate_is_provisional":true}'::jsonb,
+ ('CE-03','CE-TGRID-600','600 × 600 exposed suspended T-grid ceiling — tile position count','ceilings_partitions','tile_positions',
+  '[{"key":"room_length_m","type":"number","unit":"m","required":true},{"key":"room_width_m","type":"number","unit":"m","required":true},{"key":"tile_module_m","type":"number","unit":"m","required":true}]'::jsonb,
+  '{"op":"multiply","args":[{"op":"ceil","arg":{"op":"divide","args":[{"op":"input","key":"room_length_m"},{"op":"input","key":"tile_module_m"}]}},{"op":"ceil","arg":{"op":"divide","args":[{"op":"input","key":"room_width_m"},{"op":"input","key":"tile_module_m"}]}}]}'::jsonb,
+  '{"layout_adapter_required_for_full_grid":true,"tile_position_formula":"ceil(room length / tile module) × ceil(room width / tile module)","example":{"length_m":6,"width_m":5,"tile_module_m":0.6,"balanced_tile_positions":90,"area_rounded_positions":84,"border_logic":"two 400mm borders and seven 600mm bays across 5m"},"default_tile_waste_rate":0.1,"waste_rate_is_provisional":true,"main_runner_teees_hangers":"calculate from balanced grid layout and approved manufacturer schedule; no generic quantity is emitted by this tile-count schema"}'::jsonb,
   '["Balance tile borders","Install wall angle and hangers","Align runners and tees","Support fixtures independently","Install compatible tiles","Inspect level and square"]'::jsonb,
-  '["The 6×5m example has 90 positions, not area-rounded 84","Requires layout adapter; do not produce final quantity from area alone"]'::jsonb,
+  '["The 6×5m example has 90 positions, not area-rounded 84","This calculator returns tile positions only; runner, tee, hanger, anchor, perimeter and cutting layout quantities remain held pending approved geometry and exact system"]'::jsonb,
   '["Check grid geometry, level, tile compatibility and independent fixture support"]'::jsonb,
   '["Substrate/anchor, loads, services and work-at-height safety checks"]'::jsonb,
   '["Manufacturer examples only; exact T15/T24 and local system validation pending"]'::jsonb,
@@ -1530,6 +1550,9 @@ update public.estimation_service_calculator_schemas set configuration_definition
 update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',30,'coverage_m2_per_10kg_pack',30),'expected_result',10) where schema_code='FX-STUCCO';
 update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',10,'coverage_m2_per_20l_pack',10),'expected_result',20) where schema_code='FX-TRAVERTINO';
 update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',12,'kg_per_m2',0.25),'expected_result',3) where schema_code='FX-VELVET';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',12,'litres_per_m2',0.25),'expected_result',3) where schema_code='FX-VELVET-VOLUME';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('area_m2',250,'activity_count',2,'productivity_m2_per_worker_day',100),'expected_result',5) where schema_code='PAINT-ACTIVITY-PRODUCTIVITY';
+update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('room_length_m',6,'room_width_m',5,'tile_module_m',0.6),'expected_result',90) where schema_code='CE-TGRID-600';
 update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('measured_ceiling_area_m2',30,'developed_fascia_area_m2',4.2,'board_layers',1),'expected_result',34.2) where schema_code='CE-GYPSUM-CEILING';
 update public.estimation_service_calculator_schemas set configuration_definition=configuration_definition||jsonb_build_object('test_inputs',jsonb_build_object('wall_length_m',10,'wall_height_m',3,'layers_side_a',1,'layers_side_b',1),'expected_result',60) where schema_code='CE-DRYWALL-PARTITION';
 
