@@ -9,6 +9,8 @@
  */
 
 import { ROLE_CONFIGS, StandardRoleKey, normalizeRoleKey } from '../src/services/authService';
+import { ROLE_DEFINITIONS } from '../src/components/RoleSelect';
+import { readFileSync } from 'node:fs';
 
 interface TestResult {
   name: string;
@@ -49,13 +51,14 @@ test('All 12 standard role configurations exist and have unique routes', () => {
     'accounts',
     'artisan',
     'social_media_manager',
+    'crm_sales',
     'client_partner',
     'rehab_inventory_cs',
     'rehab_machine_operator',
   ];
 
   const actualKeys = Object.keys(ROLE_CONFIGS) as StandardRoleKey[];
-  assert(actualKeys.length === 12, `Expected 12 roles, found ${actualKeys.length}`);
+  assert(actualKeys.length === 13, `Expected 13 roles, found ${actualKeys.length}`);
 
   const seenRoutes = new Set<string>();
   for (const role of expectedRoles) {
@@ -67,7 +70,36 @@ test('All 12 standard role configurations exist and have unique routes', () => {
   }
 });
 
-// 2. Leadership Parity Logic
+// 2. Every configured role can be selected at login
+test('Every standard database role is available in the login role selector', () => {
+  const selectable = new Set(ROLE_DEFINITIONS.map((role) => role.slug));
+  for (const role of Object.keys(ROLE_CONFIGS)) {
+    assert(selectable.has(role), `Login role selector is missing ${role}`);
+  }
+});
+
+// 3. Auth listeners must not await Supabase work while the auth lock is held
+test('Auth state callback is synchronous and defers profile/permission loading', () => {
+  const source = readFileSync(new URL('../src/context/AuthContext.tsx', import.meta.url), 'utf8');
+  assert(
+    source.includes('supabase.auth.onAuthStateChange((event, newSession) =>'),
+    'Auth listener must use a synchronous callback',
+  );
+  assert(
+    source.includes('window.setTimeout(() => {') && source.includes('scheduleUserDataLoad(newSession.user)'),
+    'Auth callback must defer database-backed authorization loading until after it returns',
+  );
+  assert(
+    !source.includes('onAuthStateChange(async (event, newSession) =>'),
+    'Auth listener must not be declared async',
+  );
+  assert(
+    !source.includes('await loadUserData(newSession.user)'),
+    'Auth listener must not await a Supabase-backed load',
+  );
+});
+
+// 4. Leadership Parity Logic
 test('Leadership parity: Management / CEO and Executive Director have equal administrative flags', () => {
   const leadershipRoles: StandardRoleKey[] = ['management', 'executive_director'];
   const ordinaryStaffRoles: StandardRoleKey[] = [
@@ -78,6 +110,7 @@ test('Leadership parity: Management / CEO and Executive Director have equal admi
     'accounts',
     'artisan',
     'social_media_manager',
+    'crm_sales',
     'client_partner',
     'rehab_inventory_cs',
     'rehab_machine_operator',
@@ -95,7 +128,7 @@ test('Leadership parity: Management / CEO and Executive Director have equal admi
   }
 });
 
-// 3. canAccessRoute for Social Media
+// 5. canAccessRoute for Social Media
 test('Social Media route access: Allows social_media_manager, management, and executive_director', () => {
   const canAccessRoute = (roleKey: StandardRoleKey, pathname: string): boolean => {
     if (pathname.startsWith('/social-media') || pathname.startsWith('/social')) {
@@ -125,7 +158,7 @@ test('Social Media route access: Allows social_media_manager, management, and ex
   }
 });
 
-// 4. Parameter Validation for User Creation Contract
+// 6. Parameter Validation for User Creation Contract
 test('Account creation input contract rejects missing or invalid fields', () => {
   const validateInput = (input: {
     email?: string;
@@ -186,7 +219,7 @@ test('Account creation input contract rejects missing or invalid fields', () => 
   assert(caught, 'Should reject empty roleSlugs');
 });
 
-// 5. Response Contract Shape
+// 7. Response Contract Shape
 test('Account creation response contract conforms to expected shape', () => {
   interface CreateUserResponse {
     success: boolean;
