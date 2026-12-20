@@ -356,7 +356,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         created_by: user.id,
       }).select('id').single();
       if (itemError) throw itemError;
-      const { error: versionError } = await supabase.from('estimation_knowledge_versions').insert({
+      const { error: versionError } = await (supabase as any).from('estimation_knowledge_versions').insert({
         company_id: company.id, knowledge_item_id: data.id, version_number: 1,
         definition, evidence_refs: evidenceRefs, demo_only: knowledgeDemoOnly, status: 'draft', created_by: user.id,
         technical_notes: 'Initial draft. Confirm and attach Davejoe technical evidence before approval.',
@@ -415,7 +415,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         created_by: user.id,
       }).select('id').single();
       if (formulaError) throw formulaError;
-      const { error: versionError } = await supabase.from('estimation_formula_versions').insert({
+      const { error: versionError } = await (supabase as any).from('estimation_formula_versions').insert({
         company_id: company.id, formula_id: data.id, version_number: 1,
         formula_definition: definition, input_schema: inputSchema, knowledge_version_refs: knowledgeRefs,
         output_unit: service?.unit_of_measure || 'calculated_quantity',
@@ -443,7 +443,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       if (!Array.isArray(knowledgeRefs) || knowledgeRefs.some((id) => typeof id !== 'string')) throw new Error('Technical knowledge references must be an array of version IDs.');
       if (knowledgeRefs.some((id) => !knowledgeVersions.some((version) => version.id === id))) throw new Error('One or more linked technical knowledge versions are not available in this company.');
       const currentMax = Math.max(0, ...formulaVersions.filter((item) => item.formula_id === versioningFormula.id).map((item) => Number(item.version_number) || 0));
-      const { error: versionError } = await supabase.from('estimation_formula_versions').insert({
+      const { error: versionError } = await (supabase as any).from('estimation_formula_versions').insert({
         company_id: company.id, formula_id: versioningFormula.id, version_number: currentMax + 1,
         formula_definition: definition, input_schema: inputSchema, knowledge_version_refs: knowledgeRefs,
         output_unit: formulaService?.unit_of_measure || 'calculated_quantity',
@@ -578,7 +578,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
             commercial_use_allowed: false,
             package_revision: pkg?.revision || 'V4-SCHEMA-PENDING',
           },
-          definition: { ...schema, area_ast: schema.areaAst, imported_as: 'draft_only', commercial_use_allowed: false },
+          definition: { ...schema, record_type: 'service_schema', area_ast: schema.areaAst, imported_as: 'draft_only', commercial_use_allowed: false },
           input_schema: schema.fields.map((field: any) => ({
             key: field.key, label: field.label, type: 'number', unit: field.label.match(/\(([^)]+)\)/)?.[1] || 'dimensionless',
             required: true, min: 0, default_value: field.value,
@@ -629,7 +629,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     void runMutation(async () => {
       const notes = window.prompt('Document the exact technical method, product/SKU/system, evidence, site applicability, test results and limitations validated.');
       if (!notes || notes.trim().length < 12) throw new Error('Detailed technical validation notes are required.');
-      const { error: rpcError } = await supabase.rpc(functionName, { p_version_id: id, p_notes: notes.trim() });
+      const { error: rpcError } = await (supabase as any).rpc(functionName, { p_version_id: id, p_notes: notes.trim() });
       if (rpcError) throw rpcError;
     }, 'Technical validation recorded. Management approval remains a separate required step.');
   };
