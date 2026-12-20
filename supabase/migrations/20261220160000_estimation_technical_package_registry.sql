@@ -40,12 +40,13 @@ create index if not exists estimation_formula_versions_validation_idx on public.
 create or replace function public.estimation_guard_technical_validation()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
 begin
-  if tg_op='INSERT' and new.validation_status='validated' and current_setting('app.estimation_validation',true) is distinct from 'true' then
+  if tg_op='INSERT' and new.validation_status='validated'
+     and current_user <> pg_get_userbyid((select proowner from pg_proc where oid='public.estimation_validate_knowledge_version(uuid,text)'::regprocedure)) then
     raise exception 'Technical validation must use the authorised workflow';
   end if;
   if tg_op='UPDATE' then
     if new.validation_status='validated' and old.validation_status is distinct from 'validated'
-       and current_setting('app.estimation_validation',true) is distinct from 'true' then
+       and current_user <> pg_get_userbyid((select proowner from pg_proc where oid='public.estimation_validate_knowledge_version(uuid,text)'::regprocedure)) then
       raise exception 'Technical validation must use the authorised workflow';
     end if;
     if old.validation_status='validated' and (
@@ -63,12 +64,13 @@ end; $$;
 create or replace function public.estimation_guard_formula_validation()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
 begin
-  if tg_op='INSERT' and new.validation_status='validated' and current_setting('app.estimation_validation',true) is distinct from 'true' then
+  if tg_op='INSERT' and new.validation_status='validated'
+     and current_user <> pg_get_userbyid((select proowner from pg_proc where oid='public.estimation_validate_formula_version(uuid,text)'::regprocedure)) then
     raise exception 'Technical validation must use the authorised workflow';
   end if;
   if tg_op='UPDATE' then
     if new.validation_status='validated' and old.validation_status is distinct from 'validated'
-       and current_setting('app.estimation_validation',true) is distinct from 'true' then
+       and current_user <> pg_get_userbyid((select proowner from pg_proc where oid='public.estimation_validate_formula_version(uuid,text)'::regprocedure)) then
       raise exception 'Technical validation must use the authorised workflow';
     end if;
     if old.validation_status='validated' and (
@@ -117,7 +119,6 @@ begin
   if jsonb_typeof(coalesce(v_evidence,'[]'::jsonb))<>'array' or jsonb_array_length(coalesce(v_evidence,'[]'::jsonb))=0 then raise exception 'Source or field evidence is required'; end if;
   if jsonb_typeof(coalesce(v_meta,'{}'::jsonb))<>'object' or v_meta='{}'::jsonb then raise exception 'Source provenance metadata is required'; end if;
   if coalesce(length(trim(p_notes)),0)<12 then raise exception 'Detailed technical validation notes are required'; end if;
-  perform set_config('app.estimation_validation','true',true);
   update public.estimation_knowledge_versions set validation_status='validated',validated_by=auth.uid(),validated_at=now(),validation_notes=trim(p_notes) where id=p_version_id;
 end; $$;
 
