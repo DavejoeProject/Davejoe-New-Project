@@ -35,8 +35,7 @@ create table if not exists public.estimation_catalog_items (
   created_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique(company_id, item_code),
-  check (current_unit_cost is null or current_unit_cost >= 0)
+  unique(company_id, item_code)
 );
 
 -- A knowledge item is the stable identity of a technical standard.
