@@ -115,6 +115,10 @@ create table if not exists public.estimation_calculator_schema_test_runs (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references public.companies(id) on delete restrict,
   schema_id uuid not null,
+  schema_version_number integer not null check (schema_version_number > 0),
+  formula_definition_snapshot jsonb not null check (jsonb_typeof(formula_definition_snapshot)='object'),
+  input_schema_snapshot jsonb not null check (jsonb_typeof(input_schema_snapshot)='array'),
+  configuration_snapshot jsonb not null check (jsonb_typeof(configuration_snapshot)='object'),
   test_name text not null,
   input_snapshot jsonb not null check (jsonb_typeof(input_snapshot)='object'),
   expected_result numeric(24,8),
@@ -141,6 +145,35 @@ create index if not exists estimation_calculator_schemas_package_idx
   on public.estimation_service_calculator_schemas(package_version_id,schema_code);
 create index if not exists estimation_calculator_schema_tests_idx
   on public.estimation_calculator_schema_test_runs(company_id,schema_id,run_at desc);
+
+create table if not exists public.estimation_project_custom_calculations (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  estimate_id uuid not null,
+  work_package_id uuid,
+  schema_id uuid not null,
+  schema_version_number integer not null check (schema_version_number > 0),
+  calculator_snapshot jsonb not null check (jsonb_typeof(calculator_snapshot)='object'),
+  input_snapshot jsonb not null check (jsonb_typeof(input_snapshot)='object'),
+  output_quantity numeric(24,8) not null check (output_quantity >= 0),
+  output_unit text not null check (length(trim(output_unit)) between 1 and 32),
+  line_snapshot jsonb not null check (jsonb_typeof(line_snapshot)='object'),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  foreign key(estimate_id,company_id)
+    references public.estimation_estimates(id,company_id) on delete restrict,
+  foreign key(work_package_id,company_id,estimate_id)
+    references public.estimation_work_packages(id,company_id,estimate_id) on delete restrict,
+  foreign key(schema_id,company_id)
+    references public.estimation_service_calculator_schemas(id,company_id) on delete restrict
+);
+create index if not exists estimation_project_custom_calculations_estimate_idx
+  on public.estimation_project_custom_calculations(company_id,estimate_id,created_at);
+create index if not exists estimation_project_custom_calculations_schema_idx
+  on public.estimation_project_custom_calculations(company_id,schema_id,created_at);
+
+comment on table public.estimation_project_custom_calculations is
+  'Immutable, estimate-held results from approved one-off custom calculators. Full calculation and technical snapshots are appended to the estimate revision.';
 
 comment on table public.estimation_technical_packages is
   'Stable identities for technical packages. New information is added as package versions, not core code changes.';
@@ -287,6 +320,16 @@ create trigger estimation_calculator_schema_guard
 before insert or update or delete on public.estimation_service_calculator_schemas
 for each row execute function public.estimation_guard_calculator_schema();
 
+
+create or replace function public.estimation_guard_project_custom_calculation()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $
+begin
+  raise exception 'Project custom calculation history is append-only; add a new calculation to the draft estimate';
+end;
+$;
 create or replace function public.estimation_guard_calculator_test_run()
 returns trigger
 language plpgsql
@@ -302,10 +345,16 @@ create trigger estimation_calculator_test_run_immutable
 before update or delete on public.estimation_calculator_schema_test_runs
 for each row execute function public.estimation_guard_calculator_test_run();
 
+drop trigger if exists estimation_project_custom_calculation_immutable on public.estimation_project_custom_calculations;
+create trigger estimation_project_custom_calculation_immutable
+before update or delete on public.estimation_project_custom_calculations
+for each row execute function public.estimation_guard_project_custom_calculation();
+
 alter table public.estimation_technical_packages enable row level security;
 alter table public.estimation_technical_package_versions enable row level security;
 alter table public.estimation_service_calculator_schemas enable row level security;
 alter table public.estimation_calculator_schema_test_runs enable row level security;
+alter table public.estimation_project_custom_calculations enable row level security;
 
 create policy estimation_technical_packages_select on public.estimation_technical_packages
 for select to authenticated using (
@@ -354,6 +403,11 @@ for update to authenticated
 using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'))
 with check (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'));
 
+create policy estimation_project_custom_calculations_select on public.estimation_project_custom_calculations
+for select to authenticated using (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.view')
+);
 create policy estimation_calculator_schema_tests_select on public.estimation_calculator_schema_test_runs
 for select to authenticated using (
   public.auth_has_company_id_access(company_id)
@@ -365,6 +419,7 @@ grant select,insert,update on public.estimation_technical_packages to authentica
 grant select,insert,update on public.estimation_technical_package_versions to authenticated;
 grant select,insert,update on public.estimation_service_calculator_schemas to authenticated;
 grant select on public.estimation_calculator_schema_test_runs to authenticated;
+grant select on public.estimation_project_custom_calculations to authenticated;
 
 create or replace function public.estimation_run_custom_calculator_test(
   p_schema_id uuid,
@@ -382,6 +437,8 @@ declare
   v_company_id uuid;
   v_definition jsonb;
   v_input_schema jsonb;
+  v_configuration jsonb;
+  v_version_number integer;
   v_actual numeric;
   v_passed boolean := false;
   v_error text;
@@ -399,8 +456,8 @@ begin
     raise exception 'Test tolerance must be zero or greater';
   end if;
 
-  select company_id,formula_definition,input_schema
-    into v_company_id,v_definition,v_input_schema
+  select company_id,formula_definition,input_schema,configuration_definition,version_number
+    into v_company_id,v_definition,v_input_schema,v_configuration,v_version_number
   from public.estimation_service_calculator_schemas
   where id=p_schema_id
     and status in ('draft','testing','pending_approval','approved')
@@ -429,10 +486,12 @@ begin
   end;
 
   insert into public.estimation_calculator_schema_test_runs(
-    company_id,schema_id,test_name,input_snapshot,expected_result,actual_result,
+    company_id,schema_id,schema_version_number,formula_definition_snapshot,input_schema_snapshot,
+    configuration_snapshot,test_name,input_snapshot,expected_result,actual_result,
     tolerance,passed,error_message,run_by
   ) values (
-    v_company_id,p_schema_id,coalesce(nullif(trim(p_test_name),''),'Calculator schema sandbox test'),
+    v_company_id,p_schema_id,v_version_number,v_definition,v_input_schema,
+    v_configuration,coalesce(nullif(trim(p_test_name),''),'Calculator schema sandbox test'),
     p_input_values,p_expected_result,v_actual,p_tolerance,v_passed,v_error,auth.uid()
   ) returning id into v_run_id;
 
@@ -694,6 +753,169 @@ begin
   where id=p_version_id;
 end;
 $$;
+
+
+create or replace function public.estimation_add_project_custom_calculation(
+  p_schema_id uuid,
+  p_input_values jsonb,
+  p_work_package_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $
+declare
+  v_company_id uuid;
+  v_estimate_id uuid;
+  v_schema_code text;
+  v_schema_name text;
+  v_schema_version integer;
+  v_output_unit text;
+  v_definition jsonb;
+  v_input_schema jsonb;
+  v_configuration jsonb;
+  v_evidence jsonb;
+  v_validation_status text;
+  v_schema_status text;
+  v_demo_only boolean;
+  v_estimate_stage text;
+  v_estimate_status text;
+  v_result jsonb;
+  v_quantity numeric;
+  v_line_snapshot jsonb;
+  v_technical_snapshot jsonb;
+  v_calculation_id uuid;
+begin
+  if auth.uid() is null or not public.auth_has_permission('estimation.create') then
+    raise exception 'You are not authorised to add project custom calculations';
+  end if;
+  if jsonb_typeof(p_input_values) is distinct from 'object'
+     or octet_length(p_input_values::text)>65536 then
+    raise exception 'Calculation inputs must be a JSON object no larger than 64 KB';
+  end if;
+
+  select company_id,estimate_id,schema_code,schema_name,version_number,output_unit,
+         formula_definition,input_schema,configuration_definition,evidence_refs,
+         validation_status,status,demo_only
+    into v_company_id,v_estimate_id,v_schema_code,v_schema_name,v_schema_version,v_output_unit,
+         v_definition,v_input_schema,v_configuration,v_evidence,
+         v_validation_status,v_schema_status,v_demo_only
+  from public.estimation_service_calculator_schemas
+  where id=p_schema_id and schema_scope='custom_project_only'
+  for update;
+
+  if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
+    raise exception 'Project-held custom calculator was not found or is outside your company access';
+  end if;
+  if v_schema_status<>'approved' or v_validation_status<>'validated' or v_demo_only then
+    raise exception 'A one-off custom calculator must be tested, technically validated and management-approved before it can be added to the estimate';
+  end if;
+  if v_definition is null then
+    raise exception 'The project custom calculator does not contain a numeric formula';
+  end if;
+  if jsonb_typeof(v_evidence)<>'array' or jsonb_array_length(v_evidence)=0 then
+    raise exception 'The approved custom calculator must retain source or validation evidence';
+  end if;
+
+  select status,workflow_stage into v_estimate_status,v_estimate_stage
+  from public.estimation_estimates
+  where id=v_estimate_id and company_id=v_company_id
+  for update;
+
+  if v_estimate_status not in ('draft','pending_approval','rejected')
+     or v_estimate_stage not in ('draft','technical_review') then
+    raise exception 'The target estimate is no longer editable';
+  end if;
+
+  if p_work_package_id is not null and not exists (
+    select 1 from public.estimation_work_packages
+    where id=p_work_package_id and company_id=v_company_id and estimate_id=v_estimate_id
+  ) then
+    raise exception 'Selected work package does not belong to the target estimate';
+  end if;
+
+  if not exists (
+    select 1 from public.estimation_calculator_schema_test_runs
+    where schema_id=p_schema_id and company_id=v_company_id
+      and schema_version_number=v_schema_version
+      and formula_definition_snapshot=v_definition
+      and input_schema_snapshot=v_input_schema
+      and configuration_snapshot=v_configuration
+      and passed=true
+  ) then
+    raise exception 'The current calculator version has no passing server-side test against its exact formula and configuration snapshot';
+  end if;
+
+  perform public.estimation_validate_formula_inputs(v_input_schema,p_input_values);
+  v_result:=public.estimation_eval_formula_node(v_definition,p_input_values,0);
+  if jsonb_typeof(v_result)<>'number' then
+    raise exception 'Custom service formula must return a numeric result';
+  end if;
+  v_quantity:=(v_result #>> '{}')::numeric;
+  if v_quantity<0 then
+    raise exception 'Custom service quantity cannot be negative';
+  end if;
+
+  v_line_snapshot:=jsonb_build_object(
+    'line_type','project_custom_service',
+    'schema_id',p_schema_id,
+    'schema_code',v_schema_code,
+    'schema_name',v_schema_name,
+    'schema_version',v_schema_version,
+    'quantity',v_quantity,
+    'unit',v_output_unit,
+    'work_package_id',p_work_package_id,
+    'inputs',p_input_values,
+    'formula_definition',v_definition,
+    'input_schema',v_input_schema,
+    'configuration',v_configuration,
+    'evidence_refs',v_evidence,
+    'validation_status',v_validation_status,
+    'schema_status',v_schema_status
+  );
+  v_technical_snapshot:=jsonb_build_object(
+    'source','project_custom_calculator',
+    'schema_id',p_schema_id,
+    'schema_version',v_schema_version,
+    'definition',v_definition,
+    'configuration',v_configuration,
+    'evidence_refs',v_evidence
+  );
+
+  insert into public.estimation_project_custom_calculations(
+    company_id,estimate_id,work_package_id,schema_id,schema_version_number,
+    calculator_snapshot,input_snapshot,output_quantity,output_unit,line_snapshot,created_by
+  ) values (
+    v_company_id,v_estimate_id,p_work_package_id,p_schema_id,v_schema_version,
+    jsonb_build_object('formula_definition',v_definition,'input_schema',v_input_schema,'configuration',v_configuration,'evidence_refs',v_evidence),
+    p_input_values,v_quantity,v_output_unit,v_line_snapshot,auth.uid()
+  ) returning id into v_calculation_id;
+
+  update public.estimation_estimates
+  set line_items_snapshot=coalesce(line_items_snapshot,'[]'::jsonb)||jsonb_build_array(v_line_snapshot),
+      technical_snapshot=coalesce(technical_snapshot,'[]'::jsonb)||jsonb_build_array(v_technical_snapshot),
+      input_snapshot=coalesce(input_snapshot,'{}'::jsonb)||jsonb_build_object(
+        'project_custom_calculations',
+        coalesce(input_snapshot->'project_custom_calculations','[]'::jsonb)||jsonb_build_array(
+          jsonb_build_object('calculation_id',v_calculation_id,'schema_id',p_schema_id,'inputs',p_input_values,'quantity',v_quantity,'unit',v_output_unit)
+        )
+      )
+  where id=v_estimate_id and company_id=v_company_id;
+
+  return jsonb_build_object(
+    'calculation_id',v_calculation_id,
+    'estimate_id',v_estimate_id,
+    'schema_id',p_schema_id,
+    'quantity',v_quantity,
+    'unit',v_output_unit,
+    'line_snapshot',v_line_snapshot
+  );
+end;
+$;
+
+revoke all on function public.estimation_add_project_custom_calculation(uuid,jsonb,uuid) from public,anon;
+grant execute on function public.estimation_add_project_custom_calculation(uuid,jsonb,uuid) to authenticated;
 
 revoke all on function public.estimation_run_custom_calculator_test(uuid,text,jsonb,numeric,numeric) from public,anon;
 revoke all on function public.estimation_verify_custom_calculator(uuid,text) from public,anon;
