@@ -15,6 +15,12 @@ const serviceCatalogMigration = readFileSync(
   'utf8',
 );
 
+const calculatorMigration = readFileSync(
+  new URL('../supabase/migrations/20261220200000_estimation_service_calculator_studio.sql', import.meta.url),
+  'utf8',
+);
+
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -149,5 +155,56 @@ for (const tableName of protectedEstimationTables) {
     'Anonymous table privileges must be revoked for ' + tableName,
   );
 }
+
+const requiredCalculatorContracts = [
+  ['calculator identity table', 'create table if not exists public.estimation_calculators'],
+  ['versioned calculator definitions', 'create table if not exists public.estimation_calculator_versions'],
+  ['calculator test run history', 'create table if not exists public.estimation_calculator_test_runs'],
+  ['shared input schema', 'input_schema jsonb not null default'],
+  ['multiple output definitions', 'outputs jsonb not null default'],
+  ['server-side multi-output execution', 'create or replace function public.estimation_run_calculator_test'],
+  ['production submission workflow', 'create or replace function public.estimation_submit_calculator_version'],
+  ['management approval workflow', 'create or replace function public.estimation_approve_calculator_version'],
+  ['recursive AST validator', 'create or replace function public.estimation_validate_formula_tree'],
+  ['draft-only calculator version inserts', "new.status <> 'draft'"],
+  ['submission-only workflow transition', "current_setting('app.estimation_submission',true) = 'true'"],
+  ['approval-only workflow transition', "current_setting('app.estimation_approval',true) = 'true'"],
+  ['technical evidence gate', 'Production calculator versions require technical evidence references'],
+  ['passing full-output test gate', 'A production calculator needs at least one passing full-output sandbox test'],
+  ['non-negative output quantity', 'Calculator output % cannot be negative'],
+  ['anonymous calculator test RPC revoked', 'revoke all on function public.estimation_run_calculator_test(uuid,text,jsonb,jsonb,numeric) from public, anon;'],
+  ['anonymous calculator submission RPC revoked', 'revoke all on function public.estimation_submit_calculator_version(uuid) from public, anon;'],
+  ['anonymous calculator approval RPC revoked', 'revoke all on function public.estimation_approve_calculator_version(uuid,text) from public, anon;'],
+  ['calculator profile seed', "'CALC-' || s.service_code"],
+  ['canonical Davejoe profile seed', "slug='davejoe-interiors'"],
+  ['calculator seed is idempotent', 'on conflict(company_id,calculator_code) do nothing'],
+];
+
+for (const [label, statement] of requiredCalculatorContracts) {
+  assert(calculatorMigration.toLowerCase().includes(statement.toLowerCase()), 'Missing calculator contract: ' + label);
+}
+
+const protectedCalculatorTables = [
+  'estimation_calculators',
+  'estimation_calculator_versions',
+  'estimation_calculator_test_runs',
+];
+for (const tableName of protectedCalculatorTables) {
+  assert(
+    calculatorMigration.toLowerCase().includes('revoke all on table public.' + tableName + ' from public, anon;'),
+    'Anonymous table privileges must be revoked for ' + tableName,
+  );
+}
+
+assert(
+  calculatorMigration.includes("public.auth_has_permission('estimation.test')")
+    && calculatorMigration.includes("public.auth_has_permission('estimation.submit')")
+    && calculatorMigration.includes("public.auth_has_permission('estimation.approve')"),
+  'Calculator test, submit and approval workflows must enforce their dedicated permissions.',
+);
+assert(
+  !calculatorMigration.toLowerCase().includes('insert into public.estimation_catalog_prices'),
+  'Calculator profile seeding must not invent or insert commercial prices.',
+);
 
 console.log('Estimation work-package and measurement contract verification passed.');
