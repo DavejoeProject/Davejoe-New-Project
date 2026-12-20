@@ -120,8 +120,6 @@ async function readPackageManifest(): Promise<any> {
 
 export async function loadTechnicalPackageRegistry(){
   const [manifest, packageManifest] = await Promise.all([readManifest(), readPackageManifest()]);
-
-  const manifest=await readManifest();
   const services:TechnicalServiceSchema[]=Object.values(manifest.schemas).map((raw:any)=>({
     ...raw,
     fields:(raw.fields||[]).map((f:any)=>({...f,type:'number',required:true,min:0})),
