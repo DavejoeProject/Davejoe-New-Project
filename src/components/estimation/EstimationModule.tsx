@@ -494,7 +494,10 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         },
         definition: { record_type: 'technical_package', ...item, commercial_use_allowed: false },
         input_schema: [],
-        evidence_refs: [{ type: 'internal_source', reference: `Consolidated Technical Prototype R1 / ${item.displayVersion}` }],
+        evidence_refs: [
+          { type: 'internal_source', reference: `Consolidated Technical Prototype R1 / ${item.displayVersion}` },
+          ...((item.researchReferences || []).map((ref: any) => ({ type: 'manufacturer_or_supplier_reference', name: ref.product, url: ref.url, qualification: ref.qualification, validation_status: 'candidate_reference_only' }))),
+        ],
         technical_notes: 'Package knowledge and research context imported as a draft. All technical standards require service-level validation and separate Management approval before commercial use.',
       }));
       records.push({
