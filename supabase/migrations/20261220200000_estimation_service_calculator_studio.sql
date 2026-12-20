@@ -149,10 +149,50 @@ before insert on public.estimation_calculator_test_runs
 for each row execute function public.estimation_enforce_calculator_references();
 
 -- Approved calculator versions are immutable; changes require a new version.
+create or replace function public.estimation_guard_calculator_version()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $
+begin
+  if tg_op = 'DELETE' then
+    if old.status = 'approved' then
+      raise exception 'Approved calculator versions are immutable; create a new version';
+    end if;
+    return old;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.status <> 'draft' or new.submitted_at is not null or new.approved_at is not null then
+      raise exception 'Calculator versions must be created as clean drafts and use the authorised workflow for state changes';
+    end if;
+    return new;
+  end if;
+
+  if old.status = 'approved' then
+    raise exception 'Approved calculator versions are immutable; create a new version';
+  end if;
+
+  if new.status is distinct from old.status then
+    if new.status = 'pending_approval'
+       and current_setting('app.estimation_submission',true) = 'true' then
+      return new;
+    elsif new.status = 'approved'
+       and current_setting('app.estimation_approval',true) = 'true' then
+      return new;
+    end if;
+    raise exception 'Calculator workflow status must be changed through the authorised workflow';
+  end if;
+  return new;
+end;
+$;
+
+revoke all on function public.estimation_guard_calculator_version() from public, anon, authenticated;
+
 drop trigger if exists estimation_calculator_version_immutable on public.estimation_calculator_versions;
 create trigger estimation_calculator_version_immutable
-before update or delete on public.estimation_calculator_versions
-for each row execute function public.estimation_guard_approved_version();
+before insert or update or delete on public.estimation_calculator_versions
+for each row execute function public.estimation_guard_calculator_version();
 
 -- Public-schema tables must not be anonymously discoverable or readable.
 alter table public.estimation_calculators enable row level security;
@@ -162,9 +202,11 @@ alter table public.estimation_calculator_test_runs enable row level security;
 revoke all on table public.estimation_calculators from public, anon;
 revoke all on table public.estimation_calculator_versions from public, anon;
 revoke all on table public.estimation_calculator_test_runs from public, anon;
-grant select, insert, update, delete on public.estimation_calculators to authenticated;
-grant select, insert, update, delete on public.estimation_calculator_versions to authenticated;
+grant select, update on public.estimation_calculators to authenticated;
+grant select, insert on public.estimation_calculator_versions to authenticated;
 grant select on public.estimation_calculator_test_runs to authenticated;
+revoke insert, delete on public.estimation_calculators from authenticated;
+revoke update, delete on public.estimation_calculator_versions from authenticated;
 grant all on public.estimation_calculators to service_role;
 grant all on public.estimation_calculator_versions to service_role;
 grant all on public.estimation_calculator_test_runs to service_role;
@@ -176,7 +218,7 @@ using (public.auth_has_company_id_access(company_id) and public.auth_has_permiss
 
 drop policy if exists estimation_calculators_manage on public.estimation_calculators;
 create policy estimation_calculators_manage on public.estimation_calculators
-for all to authenticated
+for update to authenticated
 using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'))
 with check (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'));
 
@@ -185,11 +227,14 @@ create policy estimation_calculator_versions_select on public.estimation_calcula
 for select to authenticated
 using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.view'));
 
-drop policy if exists estimation_calculator_versions_manage on public.estimation_calculator_versions;
-create policy estimation_calculator_versions_manage on public.estimation_calculator_versions
-for all to authenticated
-using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'))
-with check (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.configure'));
+drop policy if exists estimation_calculator_versions_insert on public.estimation_calculator_versions;
+create policy estimation_calculator_versions_insert on public.estimation_calculator_versions
+for insert to authenticated
+with check (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.configure')
+  and created_by = auth.uid()
+);
 
 drop policy if exists estimation_calculator_test_runs_select on public.estimation_calculator_test_runs;
 create policy estimation_calculator_test_runs_select on public.estimation_calculator_test_runs
@@ -385,6 +430,7 @@ begin
         raise exception 'Calculator output % must evaluate to a numeric quantity',v_key;
       end if;
       v_quantity := (v_result #>> '{}')::numeric;
+      if v_quantity < 0 then raise exception 'Calculator output % cannot be negative',v_key; end if;
       v_actual := v_actual || jsonb_build_array(jsonb_build_object(
         'key',v_key,'label',v_label,'output_type',v_type,'unit',v_unit,
         'quantity',v_quantity,'catalog_item_id',nullif(v_output->>'catalog_item_id','')
@@ -493,6 +539,7 @@ begin
     end loop;
   end loop;
 
+  perform set_config('app.estimation_submission','true',true);
   update public.estimation_calculator_versions
   set status='pending_approval',submitted_by=auth.uid(),submitted_at=now()
   where id=p_version_id;
