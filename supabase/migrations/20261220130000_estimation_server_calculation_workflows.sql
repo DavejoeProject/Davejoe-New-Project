@@ -145,7 +145,7 @@ language plpgsql
 immutable
 security definer
 set search_path = public, pg_temp
-as $
+as $$
 declare
   v_spec jsonb;
   v_key text;
@@ -202,7 +202,7 @@ begin
     end if;
   end loop;
 end;
-$;
+$$;
 
 revoke all on function public.estimation_validate_formula_inputs(jsonb,jsonb) from public;
 grant execute on function public.estimation_validate_formula_inputs(jsonb,jsonb) to service_role;
