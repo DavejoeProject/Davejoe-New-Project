@@ -21,6 +21,12 @@ const calculatorMigration = readFileSync(
 );
 
 
+const estimationPolicyCleanupMigration = readFileSync(
+  new URL('../supabase/migrations/20261220210000_estimation_rls_policy_performance_cleanup.sql', import.meta.url),
+  'utf8',
+);
+
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -206,5 +212,27 @@ assert(
   !calculatorMigration.toLowerCase().includes('insert into public.estimation_catalog_prices'),
   'Calculator profile seeding must not invent or insert commercial prices.',
 );
+
+const policyCleanupTables = [
+  'estimation_services',
+  'estimation_catalog_items',
+  'estimation_catalog_prices',
+  'estimation_knowledge_items',
+  'estimation_knowledge_versions',
+  'estimation_formulas',
+  'estimation_formula_versions',
+  'estimation_formula_test_cases',
+];
+for (const tableName of policyCleanupTables) {
+  const lower = estimationPolicyCleanupMigration.toLowerCase();
+  assert(lower.includes('drop policy if exists ' + tableName + '_manage on public.' + tableName),
+    'Overlapping manage policy must be removed for ' + tableName);
+  for (const action of ['insert','update','delete']) {
+    assert(lower.includes('create policy ' + tableName + '_' + action + ' on public.' + tableName),
+      'Dedicated ' + action + ' policy is missing for ' + tableName);
+  }
+  assert(!lower.includes('for all to authenticated'),
+    'Policy cleanup must not reintroduce broad FOR ALL policies.');
+}
 
 console.log('Estimation work-package and measurement contract verification passed.');
