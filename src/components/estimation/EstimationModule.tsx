@@ -19,9 +19,10 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
+import { EstimationCalculatorStudio } from './EstimationCalculatorStudio';
 
 type Row = Record<string, any>;
-type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'takeoff' | 'approvals';
+type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'calculators' | 'test-bench' | 'estimates' | 'takeoff' | 'approvals';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'overview', label: 'Overview', icon: Calculator },
@@ -29,6 +30,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ clas
   { key: 'catalog', label: 'Brands & Products', icon: Package },
   { key: 'knowledge', label: 'Technical Library', icon: BookOpen },
   { key: 'formulas', label: 'Formula Studio', icon: Wrench },
+  { key: 'calculators', label: 'Calculator Studio', icon: Calculator },
   { key: 'test-bench', label: 'Test Bench', icon: FlaskConical },
   { key: 'estimates', label: 'Estimates', icon: FileText },
   { key: 'takeoff', label: 'Work Breakdown & Take-off', icon: Ruler },
@@ -779,6 +781,18 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
               </form>}
               {versioningFormula && canConfigure && <div className="xl:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"><form onSubmit={addFormulaVersion} className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-900">New formula version · {versioningFormula.name}</h3><button type="button" onClick={() => setVersioningFormula(null)} className="text-xs text-slate-500">Cancel</button></div><textarea rows={8} value={newFormulaDefinition} onChange={(e) => setNewFormulaDefinition(e.target.value)} className={inputClass + ' font-mono text-xs'} /><Field label="Input schema (JSON array)"><textarea rows={3} value={newFormulaInputSchema} onChange={(e) => setNewFormulaInputSchema(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><Field label="Linked technical version IDs (JSON array)"><textarea rows={2} value={newFormulaKnowledgeRefs} onChange={(e) => setNewFormulaKnowledgeRefs(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={newFormulaDemoOnly} onChange={(e) => setNewFormulaDemoOnly(e.target.checked)} /> Demonstration only</label><button type="submit" className={buttonClass} disabled={saving}>Create draft version</button></form></div>}
             </div>
+          )}
+
+          {tab === 'calculators' && company?.id && (
+            <EstimationCalculatorStudio
+              companyId={company.id}
+              userId={user?.id}
+              services={services}
+              canConfigure={canConfigure}
+              canTest={canTest}
+              canSubmit={canSubmit}
+              canApprove={canApprove}
+            />
           )}
 
           {tab === 'test-bench' && (
