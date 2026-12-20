@@ -75,6 +75,7 @@ export type DashboardNavKey =
   | 'crm'
   // PROJECT PLANNING & PROJECTIONS
   | 'planning'
+  | 'estimation'
   // PROJECTS
   | 'all-projects'
   | 'work-packages'
@@ -162,6 +163,7 @@ export const SIDEBAR_SECTIONS: NavSectionConfig[] = [
     title: 'PROJECT PLANNING',
     items: [
       { key: 'planning', label: 'Planning & Projections', icon: Calculator },
+      { key: 'estimation', label: 'Estimation & Technical Standards', icon: FlaskConical },
     ],
   },
   {
@@ -333,6 +335,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canAccessCommunicationCentre =
     currentRoleKey === 'management' || currentRoleKey === 'executive_director';
   const canAccessCrm = hasPermission('crm.view');
+  const canAccessEstimation =
+    hasCompanyAccess('davejoe_interiors') && hasPermission('estimation.view');
 
   const visibleSections = React.useMemo(
     () =>
@@ -341,12 +345,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         items: section.items.filter((item) => {
           if (item.key === 'communication-centre') return canAccessCommunicationCentre;
           if (item.key === 'crm') return canAccessCrm;
+          if (item.key === 'estimation') return canAccessEstimation;
           if (item.key === 'workforce-directory') return canAccessWorkforceDirectory;
           if (item.key === 'vendors-partners') return canAccessVendorsPartners;
           return true;
         }),
       })).filter((section) => section.items.length > 0),
-    [canAccessCommunicationCentre, canAccessCrm, canAccessWorkforceDirectory, canAccessVendorsPartners]
+    [canAccessCommunicationCentre, canAccessCrm, canAccessEstimation, canAccessWorkforceDirectory, canAccessVendorsPartners]
   );
 
   // Collapsible section state

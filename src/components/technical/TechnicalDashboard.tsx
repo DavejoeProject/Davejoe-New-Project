@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import {
   ClipboardCheck,
+  Calculator,
   CheckCircle2,
   AlertTriangle,
   Clock,
@@ -41,6 +43,7 @@ import { ContextualQuestionHint } from '../help/ContextualHintDock';
 
 export const TechnicalDashboard: React.FC = () => {
   const { user, profile, logout, hasPermission, hasAnyPermission, hasCompanyAccess } = useAuth();
+  const navigate = useNavigate();
   const { getModuleUnreadCount } = useNotifications();
   const canViewInspections = hasAnyPermission(['qc.view', 'inspection.view', 'qc.inspect', 'inspection.create']);
   const canCreateInspection = hasAnyPermission(['qc.inspect', 'inspection.create']);
@@ -50,6 +53,8 @@ export const TechnicalDashboard: React.FC = () => {
   const canAccessRehabQc =
     hasCompanyAccess('rehab_global') &&
     hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
+  const canAccessEstimation =
+    hasCompanyAccess('davejoe_interiors') && hasPermission('estimation.view');
   const [activeTab, setActiveTab] = useState<
     | 'inspections'
     | 'qc-verification'
@@ -61,6 +66,7 @@ export const TechnicalDashboard: React.FC = () => {
     | 'tasks'
     | 'tools'
     | 'remnants'
+    | 'estimation'
   >('inspections');
 
   useEffect(() => {
@@ -69,11 +75,12 @@ export const TechnicalDashboard: React.FC = () => {
       (activeTab === 'qc-verification' && !canVerifyEvidence) ||
       (activeTab === 'evidence-register' && !canViewEvidenceRegister) ||
       (activeTab === 'client-submissions' && !canReviewClientSubmissions) ||
-      (activeTab === 'rehab-qc' && !canAccessRehabQc)
+      (activeTab === 'rehab-qc' && !canAccessRehabQc) ||
+      (activeTab === 'estimation' && !canAccessEstimation)
     ) {
       setActiveTab('projects');
     }
-  }, [activeTab, canViewInspections, canVerifyEvidence, canViewEvidenceRegister, canReviewClientSubmissions, canAccessRehabQc]);
+  }, [activeTab, canViewInspections, canVerifyEvidence, canViewEvidenceRegister, canReviewClientSubmissions, canAccessRehabQc, canAccessEstimation]);
   const [inspections, setInspections] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -284,6 +291,7 @@ export const TechnicalDashboard: React.FC = () => {
             { key: 'client-submissions', label: 'Client Evidence Submissions', icon: Inbox, alertCount: getModuleUnreadCount(['requests_complaints']), visible: canReviewClientSubmissions },
             { key: 'client-qc', label: 'Pre-Work & Area QC', icon: ShieldCheck, alertCount: getModuleUnreadCount(['work_packages', 'completions', 'specifications', 'variations', 'client_portal']), visible: true },
             { key: 'rehab-qc', label: 'Rehab Factory QC', icon: FlaskConical, alertCount: 0, visible: canAccessRehabQc },
+            { key: 'estimation', label: 'Estimation & Technical Standards', icon: Calculator, alertCount: 0, visible: canAccessEstimation },
             { key: 'projects', label: 'My Assigned Projects', icon: FolderKanban, alertCount: getModuleUnreadCount(['projects']), visible: true },
             { key: 'tasks', label: 'Task Verification & Handovers', icon: FileCheck, alertCount: getModuleUnreadCount(['tasks']), visible: true },
             { key: 'tools', label: 'Tools Return & Condition Audits', icon: Wrench, alertCount: 0, visible: true },
@@ -295,7 +303,7 @@ export const TechnicalDashboard: React.FC = () => {
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setActiveTab(t.key as any)}
+                onClick={() => t.key === 'estimation' ? navigate('/estimation') : setActiveTab(t.key as any)}
                 className={`flex items-center gap-2 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                   isActive
                     ? 'bg-[#18b892] text-white shadow-2xs'

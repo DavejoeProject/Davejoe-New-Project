@@ -70,6 +70,7 @@ import { AccessDenied } from '../AccessDenied';
 import { getManagementBasePath } from '../../lib/routeUtils';
 import { RehabFactoryQcModule } from '../rehab/qc/RehabFactoryQcModule';
 import { CommunicationCentreModule } from '../chat/CommunicationCentreModule';
+import { EstimationModule } from '../estimation/EstimationModule';
 
 interface CeoDashboardProps {
   initialModule?: DashboardNavKey;
@@ -84,6 +85,8 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
   const canAccessRehabQc =
     hasCompanyAccess('rehab_global') &&
     hasAnyPermission(['rehab.qc.inspect', 'rehab.qc.release']);
+  const canAccessEstimation =
+    hasCompanyAccess('davejoe_interiors') && hasAnyPermission(['estimation.view']);
 
   const normalizeWorkspacePath = (pathname: string): string => {
     if (pathname === '/executive') return '/management';
@@ -146,6 +149,9 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       normalizedPath.startsWith('/management/clients/')
     ) {
       return 'client-portal';
+    }
+    if (normalizedPath === '/management/estimation' || normalizedPath.startsWith('/management/estimation/')) {
+      return 'estimation';
     }
     if (normalizedPath === '/management/service-requests' || normalizedPath.startsWith('/management/service-requests/')) {
       return 'service-requests';
@@ -349,6 +355,8 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       normalizedPath.startsWith('/management/clients/')
     ) {
       setCurrentModule('client-portal');
+    } else if (normalizedPath === '/management/estimation' || normalizedPath.startsWith('/management/estimation/')) {
+      setCurrentModule('estimation');
     } else if (normalizedPath === '/management/service-requests' || normalizedPath.startsWith('/management/service-requests/')) {
       setCurrentModule('service-requests');
     } else if (normalizedPath === '/management/inventory' || normalizedPath.startsWith('/management/inventory/')) {
@@ -487,6 +495,7 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
       'service-requests': `${basePath}/service-requests`,
       inventory: `${basePath}/inventory`,
       planning: `${basePath}/planning`,
+      estimation: `${basePath}/estimation`,
       'client-release': `${basePath}/client-release`,
       'client-submissions': `${basePath}/client-submissions`,
       'evidence-register': `${basePath}/evidence-register`,
@@ -799,6 +808,19 @@ export const CeoDashboard: React.FC<CeoDashboardProps> = ({ initialModule = 'ove
                 <ClientReleaseQueueModule />
               ) : currentModule === 'client-submissions' ? (
                 <ClientSubmissionsReviewModule />
+              ) : currentModule === 'estimation' ? (
+                canAccessEstimation ? (
+                  <EstimationModule
+                    onBackToDashboard={() => handleSelectModule('overview')}
+                  />
+                ) : (
+                  <AccessDenied
+                    isModuleRestricted
+                    title="Estimation Access Restricted"
+                    message="You need active Davejoe company access and the estimation.view permission to use the Estimation & Technical Standards workspace."
+                    onBack={() => handleSelectModule('overview')}
+                  />
+                )
               ) : currentModule === 'service-requests' ? (
                 <ServiceRequestsModule
                   onBackToDashboard={() => handleSelectModule('overview')}
