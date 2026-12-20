@@ -1,0 +1,55 @@
+name: Estimation module validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/components/estimation/**"
+      - "src/services/estimationFormulaEngine.ts"
+      - "src/components/dashboard/CeoDashboard.tsx"
+      - "src/components/dashboard/Sidebar.tsx"
+      - "src/components/technical/TechnicalDashboard.tsx"
+      - "src/App.tsx"
+      - "supabase/migrations/*estimation*.sql"
+      - "scripts/verify-estimation-formula-engine.ts"
+      - ".github/workflows/estimation-module-validation.yml"
+      - "package.json"
+      - "package-lock.json"
+  push:
+    branches: [feat/configuration-driven-estimation]
+    paths:
+      - "src/components/estimation/**"
+      - "src/services/estimationFormulaEngine.ts"
+      - "src/components/dashboard/CeoDashboard.tsx"
+      - "src/components/dashboard/Sidebar.tsx"
+      - "src/components/technical/TechnicalDashboard.tsx"
+      - "src/App.tsx"
+      - "supabase/migrations/*estimation*.sql"
+      - "scripts/verify-estimation-formula-engine.ts"
+      - ".github/workflows/estimation-module-validation.yml"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: TypeScript, formula tests and production build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript validation
+        run: npm run lint
+      - name: Estimation formula engine tests
+        run: npx tsx scripts/verify-estimation-formula-engine.ts
+      - name: Production build
+        run: npm run build
