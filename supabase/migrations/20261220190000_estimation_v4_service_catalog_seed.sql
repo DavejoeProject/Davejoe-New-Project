@@ -53,8 +53,7 @@ insert into public.estimation_services (
 select
   c.id, parent.id, v.service_code, v.name, v.description,
   v.unit_of_measure, v.sort_order, true
-from public.companies c
-join (values
+from (values
   ('SVC-WALL-SCREEDING-PUTTY', 'CAT-SURFACE-PREPARATION', 'Wall screeding / putty', 'm²', 10),
   ('SVC-MARBLE-EFFECT', 'CAT-SPECIAL-EFFECTS', 'Marble effect', 'm²', 10),
   ('SVC-TRAVERTINO', 'CAT-SPECIAL-EFFECTS', 'Travertino', 'm²', 20),
@@ -83,7 +82,6 @@ join (values
   ('SVC-DOOR-INSTALLATION', 'CAT-JOINERY', 'Door installation', 'set', 10),
   ('SVC-EXTERIOR-WEATHER-SHIELD-PAINTING', 'CAT-PAINTING', 'Exterior / weather-shield painting', 'm²', 10)
 ) as v(service_code,parent_code,name,unit_of_measure,sort_order)
-  on true
 join public.companies c on c.slug = 'davejoe-interiors'
 join public.estimation_services parent
   on parent.company_id = c.id
