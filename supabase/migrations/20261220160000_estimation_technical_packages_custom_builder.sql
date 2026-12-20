@@ -61,6 +61,8 @@ create table if not exists public.estimation_service_calculator_schemas (
   package_version_id uuid,
   service_id uuid,
   estimate_id uuid,
+  formula_version_id uuid,
+  knowledge_version_id uuid,
   version_number integer not null default 1 check (version_number > 0),
   output_unit text not null check (length(trim(output_unit)) between 1 and 32),
   input_schema jsonb not null default '[]'::jsonb check (jsonb_typeof(input_schema)='array'),
@@ -97,6 +99,10 @@ create table if not exists public.estimation_service_calculator_schemas (
     references public.estimation_services(id,company_id) on delete restrict,
   foreign key(estimate_id,company_id)
     references public.estimation_estimates(id,company_id) on delete restrict,
+  foreign key(formula_version_id,company_id)
+    references public.estimation_formula_versions(id,company_id) on delete restrict,
+  foreign key(knowledge_version_id,company_id)
+    references public.estimation_knowledge_versions(id,company_id) on delete restrict,
   check (
     (schema_scope='package_template' and package_id is not null and package_version_id is not null and estimate_id is null)
     or (schema_scope='custom_reusable' and package_id is null and package_version_id is null and estimate_id is null)
@@ -121,6 +127,9 @@ create table if not exists public.estimation_calculator_schema_test_runs (
   foreign key(schema_id,company_id)
     references public.estimation_service_calculator_schemas(id,company_id) on delete restrict
 );
+
+create unique index if not exists estimation_knowledge_versions_id_company_uidx
+  on public.estimation_knowledge_versions(id,company_id);
 
 create index if not exists estimation_technical_packages_company_idx
   on public.estimation_technical_packages(company_id,package_code);
@@ -499,17 +508,29 @@ declare
   v_scope text;
   v_demo_only boolean;
   v_service_id uuid;
+  v_formula_version_id uuid;
+  v_knowledge_version_id uuid;
+  v_formula_status text;
+  v_formula_demo boolean;
+  v_knowledge_status text;
+  v_knowledge_demo boolean;
   v_package_status text;
   v_eligible boolean := false;
 begin
   if auth.uid() is null or not public.auth_has_permission('estimation.approve') then
     raise exception 'You are not authorised to approve calculator schemas';
   end if;
-  select s.company_id,s.schema_scope,s.demo_only,s.service_id,pv.status
-    into v_company_id,v_scope,v_demo_only,v_service_id,v_package_status
+  select s.company_id,s.schema_scope,s.demo_only,s.service_id,s.formula_version_id,s.knowledge_version_id,
+         pv.status,fv.status,fv.demo_only,kv.status,kv.demo_only
+    into v_company_id,v_scope,v_demo_only,v_service_id,v_formula_version_id,v_knowledge_version_id,
+         v_package_status,v_formula_status,v_formula_demo,v_knowledge_status,v_knowledge_demo
   from public.estimation_service_calculator_schemas s
   left join public.estimation_technical_package_versions pv
     on pv.id=s.package_version_id and pv.company_id=s.company_id
+  left join public.estimation_formula_versions fv
+    on fv.id=s.formula_version_id and fv.company_id=s.company_id
+  left join public.estimation_knowledge_versions kv
+    on kv.id=s.knowledge_version_id and kv.company_id=s.company_id
   where s.id=p_schema_id and s.status='pending_approval' and s.validation_status='validated'
   for update of s;
 
@@ -525,11 +546,26 @@ begin
   if v_scope='package_template' and v_package_status<>'approved' then
     raise exception 'The parent technical package revision must be approved first';
   end if;
-  if v_scope='custom_reusable' and v_service_id is null then
-    raise exception 'Link the reusable calculator to a catalogue service before approval';
+  if v_scope='custom_reusable' then
+    if v_service_id is null then
+      raise exception 'Link the reusable calculator to a catalogue service before approval';
+    end if;
+    if v_formula_version_id is null or v_formula_status <> 'approved' then
+      raise exception 'The linked Formula Studio version must be approved before releasing this reusable calculator';
+    end if;
+    if v_knowledge_version_id is null or v_knowledge_status <> 'approved' then
+      raise exception 'The linked technical knowledge version must be approved before releasing this reusable calculator';
+    end if;
   end if;
 
-  v_eligible := (v_scope in ('package_template','custom_reusable') and not v_demo_only);
+  v_eligible := (
+    v_scope in ('package_template','custom_reusable')
+    and not v_demo_only
+    and v_formula_version_id is not null
+    and v_formula_status='approved'
+    and v_formula_demo=false
+    and (v_scope <> 'custom_reusable' or (v_knowledge_version_id is not null and v_knowledge_status='approved' and v_knowledge_demo=false))
+  );
   perform set_config('app.estimation_schema_approval','true',true);
   update public.estimation_service_calculator_schemas
   set status='approved',approved_by=auth.uid(),approved_at=now(),
