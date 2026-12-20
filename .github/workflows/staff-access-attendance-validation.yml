@@ -28,5 +28,7 @@ jobs:
         run: npm run lint
       - name: Staff access and attendance invariants
         run: npx tsx scripts/verify-staff-access-attendance.ts
+      - name: Staff authentication lock and role parity regressions
+        run: npx tsx scripts/verify-contracts-and-authorization.ts
       - name: Production build
         run: npm run build
