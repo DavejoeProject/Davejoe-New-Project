@@ -12,7 +12,7 @@ async function main(){
  assert(evaluateFormula(formula,{rate:10,area:100,coats:2}).value===20,'ifzero non-zero branch is incorrect.');
  const condition=parseTechnicalCondition('area > 10 && coats >= 2 || thickness == 0');
  assert(evaluateFormula(condition,{area:20,coats:2,thickness:1}).value===true,'Decision rule parser failed.');
- for(const schema of r.services){const result=await calculateTechnicalService(schema,'test-section');assert(result.area>=0,'Service area negative: '+schema.id);assert(result.commercialEligible===false,'Technical preview cannot be commercial: '+schema.id);}
+ for(const schema of r.services){const result=await calculateTechnicalService(schema,'test-section');assert(typeof result.area==='number' && result.area>=0,'Service area must be numeric and non-negative: '+schema.id);assert(result.commercialEligible===false,'Technical preview cannot be commercial: '+schema.id);}
  const req=calculateCoatingRequirement(500,2,10,10,20,20);
  assert(close(req.baseLitres,100)&&close(req.plannedLitres,110)&&req.packs===6&&req.newPacks===5&&close(req.surplusLitres,10),'V4 coating regression failed.');
  const merged=consolidateTechnicalMaterials([
