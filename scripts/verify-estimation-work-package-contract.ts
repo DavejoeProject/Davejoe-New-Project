@@ -19,7 +19,7 @@ const requiredContracts = [
   ['generated net quantity', /net_quantity numeric[\s\S]*generated always as \(gross_quantity - excluded_quantity\)/i],
   ['repeat-aware total quantity', /total_quantity numeric[\s\S]*generated always as \(\(gross_quantity - excluded_quantity\) \* repeat_count\)/i],
   ['per-page drawing calibration', /scale_m_per_px numeric[\s\S]*generated always as/i],
-  ['drawing trace provenance', /source_kind = 'drawing_trace'[\s\S]*drawing_sheet_id is not null[\s\S]*measurement_geometry/i],
+  ['drawing trace provenance', /source_kind <> 'drawing_trace'[\s\S]*drawing_sheet_id is not null[\s\S]*measurement_geometry/i],
   ['company-scoped RLS', /alter table public\.estimation_measurements enable row level security/i],
   ['scope edit lock', /estimation_can_edit_scope[\s\S]*workflow_stage in \('draft','technical_review'\)/i],
   ['technical verification gate', /estimation_mark_technical_verified/i],
