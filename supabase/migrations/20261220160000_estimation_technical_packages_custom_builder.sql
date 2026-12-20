@@ -1036,6 +1036,39 @@ seed_defs as (
     jsonb_build_object('activity','screeding','min',50,'max',60,'planning_value',55,'status','ceo_benchmark_to_field_validate')
   ),
   'field_validation_protocol','Minimum three comparable accepted trials per method, exact SKU, substrate and coat count. Record dimensions, condition/moisture, product/batch, thickness, issue/return/used/residue/waste, task hours by activity/trade and quality result.',
+  'labour_activity_rate_references',jsonb_build_array(
+    jsonb_build_object('activity','general_preparation','value',80,'unit','m²/worker-day','status','provisional','source','PAINT-01 technical package'),
+    jsonb_build_object('activity','manual_sanding','value',80,'unit','m²/worker-day','status','unverified_trial_assumption','source','PAINT-01 technical package'),
+    jsonb_build_object('activity','primer_application','value',80,'unit','m²/worker-day','status','provisional'),
+    jsonb_build_object('activity','first_internal_topcoat','value',100,'unit','m²/worker-day','status','provisional'),
+    jsonb_build_object('activity','subsequent_internal_topcoat','value',120,'unit','m²/worker-day','status','provisional'),
+    jsonb_build_object('activity','ceiling_paint_per_coat','value',80,'unit','m²/worker-day','status','provisional'),
+    jsonb_build_object('activity','exterior_paint_per_coat','value',80,'unit','m²/worker-day','status','provisional'),
+    jsonb_build_object('activity','screeding','min',50,'max',60,'planning_value',55,'unit','m²/worker-day','status','CEO_benchmark_to_field_validate')
+  ),
+  'product_coverage_references',jsonb_build_array(
+    jsonb_build_object('product','Shield Easyliving Emulsion','brand','Finecoat / Shield','category','Emulsion','coverage_m2_per_litre',8,'published_range','8–10','source_url','https://chemstargroup.com/services/shield-easyliving-emulsion/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Shield Excel Emulsion','brand','Finecoat / Shield','category','Matt','coverage_m2_per_litre',12,'published_range','12–14','source_url','https://chemstargroup.com/services/shield-excel-emulsion/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Shield Silk Emulsion','brand','Finecoat / Shield','category','Silk / soft sheen','coverage_m2_per_litre',13,'published_range','13–15','source_url','https://chemstargroup.com/services/shield-silk-emulsion/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Shield Premium Alkyd Gloss','brand','Finecoat / Shield','category','Gloss','coverage_m2_per_litre',10,'published_range','10–12','source_url','https://chemstargroup.com/services/shield-premium-alkyd-gloss/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Finecoat Acrylic Textured','brand','Finecoat / Shield','category','High-build texture','coverage_m2_per_litre',1.25,'published_range','1.25–1.5','source_url','https://chemstargroup.com/services/finecoat-acrylic-textured-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Cashmere','brand','Plascon','category','Matt','coverage_m2_per_litre',10,'published_range','10','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Double Velvet','brand','Plascon','category','Satin','coverage_m2_per_litre',12.7,'published_range','12.7','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Wall & All','brand','Plascon','category','Weather shield','coverage_m2_per_litre',13,'published_range','13','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Micatex','brand','Plascon','category','Textured exterior','coverage_m2_per_litre',6,'published_range','6','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Plaster Primer','brand','Plascon','category','Primer','coverage_m2_per_litre',5,'published_range','5','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Alkali Resistant Plaster Primer','brand','Plascon','category','Primer','coverage_m2_per_litre',12.5,'published_range','12.5','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Plascon Universal Undercoat','brand','Plascon','category','Primer','coverage_m2_per_litre',14,'published_range','14','source_url','https://pcmnigeria.site/plascon-paint/','status','reference_only_unapproved'),
+    jsonb_build_object('product','Dulux UK Paint Mixing Eggshell','brand','Dulux','category','Eggshell','coverage_m2_per_litre',16,'published_range','up to 16','source_url','https://www.dulux.co.uk/en/products/dulux-paint-mixing-eggshell/cccId_1187422','status','UK_reference_only_unapproved'),
+    jsonb_build_object('product','Zinsser Cover Stain','brand','Zinsser','category','Primer','coverage_m2_per_litre',9.8,'published_range','9.8','source_url','https://zinsseruk.com/products/cover-stain','status','UK_reference_only_unapproved')
+  ),
+  'product_selection_rules',jsonb_build_array(
+    'CEO emulsion 8m²/L/coat and satin 10–12m²/L/coat remain separate CEO benchmarks.',
+    'Published reference products do not become Davejoe-approved products until exact local SKU, pack, current TDS, substrate and field trial are recorded.',
+    'Primer is normally one coat; a second coat is only specified for the compatible undercoat or stain-blocking system.',
+    'Filler, sandpaper and masking tape have no fixed consumption rate; record measured defects, sanding area and masking length.',
+    'Ready-tinted paint has no separate colour-paste quantity. For neutral base pigment, store the approved colour formula and dosage; never apply a generic tint ratio.'
+  ),
   'acceptance_tests',jsonb_build_array(
     jsonb_build_object('case','250m2 emulsion, 2 coats, 8m2/L/coat','expected_base_litres',62.5,'waste_rate',0.10,'expected_planned_litres',68.75,'pack_size_litres',20,'expected_packs',4),
     jsonb_build_object('case','60m2 site-mix screed','paint_litres',40,'POP_plaster_bags',1,'adhesive_kg',3,'waste_rate',0),
@@ -1071,6 +1104,31 @@ seed_defs as (
   ),
   'waste_policy',jsonb_build_object('planning_rate',0.10,'ceo_reference_max',0.15,'above_10_percent_requires_documented_technical_and_management_approval',true,'avoid_double_counting_embedded_yield_loss',true),
   'field_validation_protocol','At least three accepted trials for each exact decorative SKU and build on the same substrate. Capture actual unit, pack, thickness, layers, batch, usage, residue, waste, finish acceptance and labour activities.',
+  'ceo_productivity_references',jsonb_build_array(
+    jsonb_build_object('service','limewash','value',60,'unit','m²/worker-day','status','CEO_reported_on_prepared_wall','scope','application only; preparation/base separately'),
+    jsonb_build_object('service','stucco','value',30,'unit','m²/worker-day','status','CEO_reported','scope','application only; preparation/base/burnishing scope to confirm')
+  ),
+  'manufacturer_reference_yields',jsonb_build_array(
+    jsonb_build_object('product','Bauwerk Limewash','yield','10–15m²/L/coat on prep coat; 7–10m²/L on raw absorbent walls; two coats','source_url','https://www.bauwerkcolour.com/en-us/lime-paint-surface-guides-mixed-or-repaired-surface','accessed','2026-12-13','status','separate product reference; not substituted for CEO pack yield'),
+    jsonb_build_object('product','Stucco Italiano Grassello','yield','0.75kg/m² after three coats; 7kg and 20kg packs','source_url','https://stuccoitaliano.com/wp-content/uploads/2023/04/Grassello_TDS_Stucco_Italiano_190124.pdf','pages','1–3','accessed','2026-12-13','status','separate SKU reference; 10kg would cover about 13.3m²'),
+    jsonb_build_object('product','San Deco Travertino','yield','1.8–2.5kg/m²; steel trowel; two coats','source_url','https://sandeco.com.tr/en/product/travertino/','accessed','2026-12-13','status','separate kg-based SKU reference'),
+    jsonb_build_object('product','Colorificio Veneto Travertino','yield','0.7–0.8kg/m² per coat','source_url','https://colorificioveneto.com/en/products/lime-based-line/travertino/','accessed','2026-12-13','status','per-coat mass reference; not comparable to litre pack without density'),
+    jsonb_build_object('product','Silkcoat Velvetto','yield','250–350g/m²; 3kg and 10kg packs; same-colour base and two applications','source_url','https://silkcoat.com/en/products/effect-paints/velvetto/','accessed','2026-12-13','status','mass-based reference; confirm consumption basis'),
+    jsonb_build_object('product','Tikkurila Taika Glaze','yield','8–12m²/L depending on method','source_url','https://tikkurila.com/products/taika-glaze','accessed','2026-12-13','status','glaze reference only'),
+    jsonb_build_object('product','Silkcoat / Novacolor decorative catalogue','yield','Cashmere, pearl, metallic, Magico, Arteco, Cracos, Dune Opaco candidate families; exact rate pending','source_urls',jsonb_build_array('https://silkcoat.com/en/products/effect-paints/','https://www.novacolor.it/en/products/metallics/dune-opaco/'),'accessed','2026-12-13','status','candidate catalogue only')
+  ),
+  'application_examples_60m2',jsonb_build_array(
+    jsonb_build_object('service','limewash','base_quantity',96,'unit','L','with_10_percent_illustrative_allowance',105.6,'purchase_packs_40L',3),
+    jsonb_build_object('service','stucco','base_quantity',20,'unit','kg','with_10_percent_illustrative_allowance',22,'purchase_packs_10kg',3),
+    jsonb_build_object('service','stucco_tinted_base','assumed_coverage_m2_per_litre_per_coat',8,'coats',2,'base_quantity',15,'unit','L','with_10_percent_illustrative_allowance',16.5,'status','assumption_requires_product_confirmation'),
+    jsonb_build_object('service','limewash_labour','person_hours',8,'basis','60m² at 60m² per 8-hour worker-day; prep/base separate'),
+    jsonb_build_object('service','stucco_labour','person_hours',16,'basis','60m² at 30m² per 8-hour worker-day; prep/base/protection separate')
+  ),
+  'pigment_and_batch_controls',jsonb_build_array(
+    'Many decorative products are imported neutral bases requiring approved pigment dosage. Store supplier, exact SKU, lot, original net mass/volume, approved colour formula, dosage, dilution and expiry.',
+    'Colour and batch must match for compatible stock allocation. Do not apply generic tint ratios.',
+    'A separate protective sealer is included only where the exact decorative system specifies it.'
+  ),
   'product_references',jsonb_build_array('Silkcoat','San Deco','Dr Smart Luster/Royal','Ignite Savannah','Double Design','San Marco','Stucco Italiano West Africa','Dr Smart Savannah social reference'),
   'acceptance_tests',jsonb_build_array(
     jsonb_build_object('case','Limewash 40L pack, planning 25m2 coverage','expected_litres_per_m2',1.6,'passes',2),
@@ -1106,6 +1164,23 @@ seed_defs as (
   ),
   'safety_holds',jsonb_build_array('structural and fixing review for actual substrate','approved load and point-load assessment','fixture and service support independent where required','fire/acoustic classification applies to the complete tested assembly','work at height, isolation, dust control and PPE','competent technical/engineering review before commercial release'),
   'productivity','No labour productivity rates were supplied or validated. Keep framing, board installation, jointing/taping, sanding/finishing, setup, handling and inspections as separate unpriced activities pending field validation.',
+  'manufacturer_reference_quantities',jsonb_build_object(
+    'gypsum_ceiling',jsonb_build_object('system','British Gypsum GypCeiling MF C100016','primary_secondary_centres_mm',jsonb_build_array(1200,450),'hangers_and_perimeter_fixings_mm',jsonb_build_array(1200,600),'board_screw_spacing_mm',jsonb_build_object('maximum',230,'ends_perimeter',150),'sources',jsonb_build_array('https://www.british-gypsum.com/Specification/White-Book-Specification-Selector/ceilings/gypceiling-mf/c100016-en','https://www.british-gypsum.com/products/metal-products/gypframe-mf7-primary-support-channel','https://www.british-gypsum.com/products/metal-products/gypframe-mf5-ceiling-section'),'status','manufacturer_example_not_approved_local_system'),
+    'drywall_partition',jsonb_build_object('system','British Gypsum GypWall A206138 MR2','stud_centres_mm',600,'screw_spacing_mm',300,'source_url','https://www.british-gypsum.com/Specification/White-Book-Specification-Selector/internal-partitions-walls/gypwall-single-frame/a206138-mr2-en','status','manufacturer_example_not_approved_local_system'),
+    't_grid',jsonb_build_object('system','Knauf Ceiling Solutions Armstrong PRELUDE 24 NT+','face_mm',24,'main_runner_length_mm',3600,'main_runner_spacing_mm',1200,'cross_tee_1200_mm',1200,'cross_tee_600_mm',600,'tile_positions_per_m2',2.78,'main_runner_linear_m_per_m2',0.84,'cross_tee_1200_linear_m_per_m2',1.67,'cross_tee_600_linear_m_per_m2',0.84,'hanger_positions_per_m2',0.70,'wall_angle','Actual perimeter','source_url','https://knauf.com/api/download-center/v1/assets/c83c2403-17f7-46fe-877f-1064986881ea?country=dk&download=true','valid_from','2025-09','status','manufacturer_area_benchmark_not_final_room_layout')
+  ),
+  'layout_and_optimisation_rules',jsonb_build_array(
+    'For a balanced 6m × 5m T-grid example, use 10 module bays along 6m and nine across 5m (two 400mm borders plus seven 600mm bays) giving 90 tile positions before allowance; area-only rounding gives 84 and is not accepted.',
+    'The area benchmarks for runners, tees and hangers are cross-checks only. The final layout must retain slot/connector positions, room border geometry, actual T15/T24 and approved fixing schedule.',
+    'Board nesting must retain support alignment, staggered seams, kerf, trim, edge/face and offcut identity. Do not automatically credit an offcut without dimensional and condition match.',
+    'No generic splice for ceiling members or drywall studs when stock is shorter than required; hold for approved system detail.'
+  ),
+  'technical_sources',jsonb_build_array(
+    jsonb_build_object('name','British Gypsum GypCeiling MF C100016','url','https://www.british-gypsum.com/Specification/White-Book-Specification-Selector/ceilings/gypceiling-mf/c100016-en','accessed','2026-12-16'),
+    jsonb_build_object('name','British Gypsum GypWall A206138 MR2','url','https://www.british-gypsum.com/Specification/White-Book-Specification-Selector/internal-partitions-walls/gypwall-single-frame/a206138-mr2-en','accessed','2026-12-16'),
+    jsonb_build_object('name','Knauf Ceiling Solutions Armstrong PRELUDE 24 NT+','url','https://knauf.com/api/download-center/v1/assets/c83c2403-17f7-46fe-877f-1064986881ea?country=dk&download=true','accessed','2026-12-16'),
+    jsonb_build_object('name','OWA suspended ceiling installation','url','https://owa-ceilings.co.uk/solutions/suspended-ceiling-installation/','accessed','2026-12-16')
+  ),
   'acceptance_tests',jsonb_build_array(
     jsonb_build_object('case','30m2 ceiling plus 4.2m2 fascia','expected_developed_area_m2',34.2),
     jsonb_build_object('case','10m × 3m drywall, one layer each side','expected_board_area_m2',60),
