@@ -202,7 +202,7 @@ alter table public.estimation_calculator_test_runs enable row level security;
 revoke all on table public.estimation_calculators from public, anon;
 revoke all on table public.estimation_calculator_versions from public, anon;
 revoke all on table public.estimation_calculator_test_runs from public, anon;
-grant select, update on public.estimation_calculators to authenticated;
+grant select, insert, update on public.estimation_calculators to authenticated;
 grant select, insert on public.estimation_calculator_versions to authenticated;
 grant select on public.estimation_calculator_test_runs to authenticated;
 revoke insert, delete on public.estimation_calculators from authenticated;
@@ -215,6 +215,15 @@ drop policy if exists estimation_calculators_select on public.estimation_calcula
 create policy estimation_calculators_select on public.estimation_calculators
 for select to authenticated
 using (public.auth_has_company_id_access(company_id) and public.auth_has_permission('estimation.view'));
+
+drop policy if exists estimation_calculators_insert on public.estimation_calculators;
+create policy estimation_calculators_insert on public.estimation_calculators
+for insert to authenticated
+with check (
+  public.auth_has_company_id_access(company_id)
+  and public.auth_has_permission('estimation.configure')
+  and created_by = auth.uid()
+);
 
 drop policy if exists estimation_calculators_manage on public.estimation_calculators;
 create policy estimation_calculators_manage on public.estimation_calculators
