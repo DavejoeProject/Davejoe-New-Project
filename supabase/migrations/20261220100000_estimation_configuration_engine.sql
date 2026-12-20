@@ -599,8 +599,10 @@ begin
     );
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
   values(v_company_id,'formula_version',p_version_id,'approved',p_notes,auth.uid());
-  insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
-  values(v_company_id,'formula_version',p_version_id,'published','Published as the active operational formula version.',auth.uid());
+  if exists (select 1 from public.estimation_formula_versions where id=p_version_id and demo_only=false) then
+    insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
+    values(v_company_id,'formula_version',p_version_id,'published','Published as the active operational formula version.',auth.uid());
+  end if;
 end;
 $$;
 
@@ -619,6 +621,13 @@ begin
   select company_id into v_company_id
   from public.estimation_knowledge_versions
   where id=p_version_id and status in ('draft','testing');
+  if exists (
+    select 1 from public.estimation_knowledge_versions
+    where id=p_version_id and demo_only=false
+      and jsonb_array_length(coalesce(evidence_refs,'[]'::jsonb))=0
+  ) then
+    raise exception 'A production technical standard must include at least one source/evidence reference';
+  end if;
   if v_company_id is null or not public.auth_has_company_id_access(v_company_id) then
     raise exception 'Technical knowledge version was not found or is outside your company access';
   end if;
@@ -663,8 +672,10 @@ begin
     );
   insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
   values(v_company_id,'knowledge_version',p_version_id,'approved',p_notes,auth.uid());
-  insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
-  values(v_company_id,'knowledge_version',p_version_id,'published','Published as the active operational technical standard.',auth.uid());
+  if exists (select 1 from public.estimation_knowledge_versions where id=p_version_id and demo_only=false) then
+    insert into public.estimation_approval_events(company_id,entity_type,entity_id,action,notes,actor_id)
+    values(v_company_id,'knowledge_version',p_version_id,'published','Published as the active operational technical standard.',auth.uid());
+  end if;
 end;
 $$;
 
