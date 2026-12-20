@@ -6,6 +6,7 @@ on:
     paths:
       - "src/components/estimation/**"
       - "src/services/estimationFormulaEngine.ts"
+      - "src/services/estimationTechnicalPackages.ts"
       - "src/components/dashboard/CeoDashboard.tsx"
       - "src/components/dashboard/Sidebar.tsx"
       - "src/components/technical/TechnicalDashboard.tsx"
@@ -13,14 +14,17 @@ on:
       - "supabase/migrations/*estimation*.sql"
       - "scripts/verify-estimation-formula-engine.ts"
       - "scripts/verify-estimation-work-package-contract.ts"
+      - "scripts/verify-estimation-technical-packages.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [feat/configuration-driven-estimation, feat/estimation-work-packages-measurements]
+    branches: [feat/configuration-driven-estimation, feat/estimation-work-packages-measurements, feat/estimation-technical-packages-r1]
     paths:
       - "src/components/estimation/**"
       - "src/services/estimationFormulaEngine.ts"
+      - "src/services/estimationTechnicalPackages.ts"
+      - "scripts/verify-estimation-technical-packages.ts"
       - "src/components/dashboard/CeoDashboard.tsx"
       - "src/components/dashboard/Sidebar.tsx"
       - "src/components/technical/TechnicalDashboard.tsx"
@@ -54,5 +58,7 @@ jobs:
         run: npx tsx scripts/verify-estimation-formula-engine.ts
       - name: Estimation work-package and measurement contract tests
         run: npx tsx scripts/verify-estimation-work-package-contract.ts
+      - name: Consolidated R1 technical package and V4 regression tests
+        run: npx tsx scripts/verify-estimation-technical-packages.ts
       - name: Production build
         run: npm run build
