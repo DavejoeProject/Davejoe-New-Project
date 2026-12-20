@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
+import { buildTechnicalKnowledgeImportRecords } from '../../services/estimationTechnicalPackages';
 
 type Row = Record<string, any>;
 type TabKey = 'overview' | 'services' | 'catalog' | 'knowledge' | 'formulas' | 'test-bench' | 'estimates' | 'takeoff' | 'approvals';
@@ -100,6 +101,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const canSubmit = hasPermission('estimation.submit');
   const canApprove = hasPermission('estimation.approve');
   const canVerify = hasPermission('estimation.verify');
+  const canValidateTechnical = hasPermission('estimation.technical_validate');
   const canPublish = hasPermission('estimation.publish');
   const canEditScope = canCreate || canConfigure;
   const canPricing = hasPermission('estimation.pricing.view');
@@ -440,6 +442,163 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     }, 'New formula version created. The currently approved version is unchanged.');
   };
 
+  const importConsolidatedTechnicalR1 = () => {
+    if (!company?.id || !user?.id || !canConfigure) return;
+    void runMutation(async () => {
+      const manifest = await buildTechnicalKnowledgeImportRecords();
+      const categories = [...new Set(manifest.services.map((item: any) => item.category))];
+      const categoryRows = categories.map((category: string, index: number) => ({
+        company_id: company.id,
+        service_code: `TECHCAT_${category.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+        name: category,
+        description: 'Service category imported from consolidated technical prototype R1.',
+        sort_order: 800 + index,
+        is_active: true,
+        created_by: user.id,
+      }));
+      const categoryResult = await (supabase as any).from('estimation_services')
+        .upsert(categoryRows, { onConflict: 'company_id,service_code' }).select('id,service_code,name');
+      if (categoryResult.error) throw categoryResult.error;
+      const categoryIds = new Map<string, string>((categoryResult.data || []).map((row: Row) => [row.name, row.id]));
+      const serviceRows = manifest.services.map((schema: any, index: number) => ({
+        company_id: company.id,
+        parent_service_id: categoryIds.get(schema.category) || null,
+        service_code: `TECH_${schema.id.toUpperCase()}`,
+        name: schema.name,
+        description: `${schema.note} Status: ${schema.technicalStatus}. Imported as a non-commercial draft.`,
+        unit_of_measure: schema.unit,
+        sort_order: 900 + index,
+        is_active: schema.technicalStatus !== 'future_package_pending' && schema.id !== 'traditional_cast_pop',
+        created_by: user.id,
+      }));
+      const serviceResult = await (supabase as any).from('estimation_services')
+        .upsert(serviceRows, { onConflict: 'company_id,service_code' }).select('id,service_code');
+      if (serviceResult.error) throw serviceResult.error;
+      const serviceIds = new Map<string, string>((serviceResult.data || []).map((row: Row) => [row.service_code, row.id]));
+      const packageByCode = new Map<string, any>(manifest.packages.map((item: any) => [item.code, item]));
+      const records: Row[] = manifest.packages.map((item: any) => ({
+        code: `TECH_PACKAGE_${item.code.replace(/[^A-Z0-9]+/gi, '_')}`,
+        name: `${item.code} · ${item.revision} — ${item.summary}`,
+        knowledge_type: 'technical_specification',
+        service_id: null,
+        package_code: item.code,
+        package_revision: item.revision,
+        source_class: item.sourceClass,
+        source_metadata: {
+          source_file: 'Davejoe_Consolidated_Technical_Packages_01_03_Custom_R1.html',
+          imported_as: 'draft_only',
+          issued_on: item.issuedOn,
+          declared_status: item.status,
+          service_ids: item.serviceIds,
+          technical_hold: true,
+        },
+        definition: { record_type: 'technical_package', ...item, commercial_use_allowed: false },
+        input_schema: [],
+        evidence_refs: [{ type: 'internal_source', reference: `Consolidated Technical Prototype R1 / ${item.displayVersion}` }],
+        technical_notes: 'Package knowledge and research context imported as a draft. All technical standards require service-level validation and separate Management approval before commercial use.',
+      }));
+      records.push({
+        code: 'CUSTOM_SERVICE_BUILDER_R1',
+        name: 'Custom Service & Calculator Builder · R1',
+        knowledge_type: 'technical_specification',
+        service_id: null,
+        package_code: 'CUSTOM-SERVICE',
+        package_revision: 'R1',
+        source_class: 'prototype',
+        source_metadata: { source_file: 'Davejoe_Consolidated_Technical_Packages_01_03_Custom_R1.html', imported_as: 'draft_only', technical_hold: true },
+        definition: { record_type: 'custom_service_builder_contract', ...manifest.customService, commercial_use_allowed: false },
+        input_schema: [],
+        evidence_refs: [{ type: 'internal_source', reference: 'Consolidated Technical Prototype R1 / Custom Service & Calculator Builder' }],
+        technical_notes: 'One-off work remains a held project-specific estimate line. Reusable calculators require tests, Technical Officer validation and independent Management approval/publication.',
+      });
+      manifest.futureServiceFamilies.forEach((item: any) => records.push({
+        code: `FUTURE_SERVICE_${item.family.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+        name: `Future technical package — ${item.family}`,
+        knowledge_type: 'technical_specification',
+        service_id: null,
+        package_code: 'FUTURE-PACKAGE',
+        package_revision: 'PENDING',
+        source_class: 'prototype',
+        source_metadata: { source_file: 'Davejoe_Consolidated_Technical_Packages_01_03_Custom_R1.html', declared_status: item.status, technical_hold: true },
+        definition: { record_type: 'future_service_extension', ...item, commercial_use_allowed: false },
+        input_schema: [],
+        evidence_refs: [{ type: 'internal_source', reference: 'Consolidated Technical Prototype R1 / Future technical packages register' }],
+        technical_notes: 'Extension placeholder only. The corresponding detailed technical knowledge package has not yet been issued.',
+      }));
+      manifest.services.forEach((schema: any) => {
+        const pkg = packageByCode.get(schema.packageCode);
+        records.push({
+          code: `TECH_SCHEMA_${schema.id.toUpperCase()}`,
+          name: `${schema.name} — ${schema.packageCode}`,
+          knowledge_type: schema.category === 'Ceilings & partitions' || schema.category === 'Surface preparation' ? 'installation_method'
+            : schema.category === 'Furniture & upholstery' ? 'furniture_template' : 'material_consumption',
+          service_id: serviceIds.get(`TECH_${schema.id.toUpperCase()}`) || null,
+          package_code: schema.packageCode,
+          package_revision: pkg?.revision || 'V4-SCHEMA-PENDING',
+          source_class: pkg?.sourceClass || 'prototype',
+          source_metadata: {
+            source_file: 'Davejoe_Consolidated_Technical_Packages_01_03_Custom_R1.html',
+            schema_id: schema.id,
+            declared_technical_status: schema.technicalStatus,
+            commercial_use_allowed: false,
+            package_revision: pkg?.revision || 'V4-SCHEMA-PENDING',
+          },
+          definition: { ...schema, area_ast: schema.areaAst, imported_as: 'draft_only', commercial_use_allowed: false },
+          input_schema: schema.fields.map((field: any) => ({
+            key: field.key, label: field.label, type: 'number', unit: field.label.match(/\(([^)]+)\)/)?.[1] || 'dimensionless',
+            required: true, min: 0, default_value: field.value,
+          })),
+          evidence_refs: [{ type: 'internal_source', reference: pkg ? `Consolidated Technical Prototype R1 / ${pkg.displayVersion}` : 'Original V4 demonstration schema; subsequent technical package pending.' }],
+          technical_notes: `${schema.note} Defaults are prototype inputs only. Validate the exact service, material/SKU, method, product/system, productivity and site applicability before commercial use.`,
+        });
+      });
+      const itemRows = records.map((item: Row) => ({
+        company_id: company.id, service_id: item.service_id, knowledge_code: item.code,
+        knowledge_type: item.knowledge_type, name: item.name, description: item.technical_notes,
+        is_active: true, created_by: user.id,
+      }));
+      const itemResult = await (supabase as any).from('estimation_knowledge_items')
+        .upsert(itemRows, { onConflict: 'company_id,knowledge_code' }).select('id,knowledge_code');
+      if (itemResult.error) throw itemResult.error;
+      const itemIds = new Map<string, string>((itemResult.data || []).map((row: Row) => [row.knowledge_code, row.id]));
+      const priorResult = await (supabase as any).from('estimation_knowledge_versions')
+        .select('knowledge_item_id,version_number,package_code,package_revision').eq('company_id', company.id);
+      if (priorResult.error) throw priorResult.error;
+      const prior = priorResult.data || [];
+      const versions: Row[] = [];
+      for (const record of records) {
+        const itemId = itemIds.get(record.code);
+        if (!itemId) throw new Error(`Could not resolve imported technical record: ${record.code}`);
+        const existing = prior.filter((row: Row) => row.knowledge_item_id === itemId);
+        if (existing.some((row: Row) => row.package_code === record.package_code && row.package_revision === record.package_revision)) continue;
+        versions.push({
+          company_id: company.id, knowledge_item_id: itemId,
+          version_number: Math.max(0, ...existing.map((row: Row) => Number(row.version_number) || 0)) + 1,
+          definition: record.definition, input_schema: record.input_schema, evidence_refs: record.evidence_refs,
+          technical_notes: record.technical_notes, demo_only: true, status: 'draft', created_by: user.id,
+          package_code: record.package_code, package_revision: record.package_revision,
+          source_class: record.source_class, source_metadata: record.source_metadata,
+          validation_status: 'pending_validation',
+        });
+      }
+      if (versions.length) {
+        const { error: versionError } = await (supabase as any).from('estimation_knowledge_versions').insert(versions);
+        if (versionError) throw versionError;
+      }
+      setNotice(`R1 import complete: ${manifest.packages.length} technical packages, ${manifest.services.length} service schemas, custom builder and ${manifest.futureServiceFamilies.length} future service families. ${versions.length} new versions remain draft-only and pending validation.`);
+    }, 'Consolidated R1 technical package records imported to the draft knowledge library.');
+  };
+
+  const validateVersion = (kind: 'formula' | 'knowledge', id: string) => {
+    const functionName = kind === 'formula' ? 'estimation_validate_formula_version' : 'estimation_validate_knowledge_version';
+    void runMutation(async () => {
+      const notes = window.prompt('Document the exact technical method, product/SKU/system, evidence, site applicability, test results and limitations validated.');
+      if (!notes || notes.trim().length < 12) throw new Error('Detailed technical validation notes are required.');
+      const { error: rpcError } = await supabase.rpc(functionName, { p_version_id: id, p_notes: notes.trim() });
+      if (rpcError) throw rpcError;
+    }, 'Technical validation recorded. Management approval remains a separate required step.');
+  };
+
   const submitVersion = (kind: 'formula' | 'knowledge', id: string) => {
     const functionName = kind === 'formula' ? 'estimation_submit_formula_version' : 'estimation_submit_knowledge_version';
     void runMutation(async () => {
@@ -729,12 +888,12 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
           {tab === 'knowledge' && (
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)]">
               <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <h2 className="text-sm font-bold text-slate-900">Technical knowledge register</h2><p className="mt-1 text-xs text-slate-500">Each change is a new immutable-after-approval version.</p>
+                <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-bold text-slate-900">Technical knowledge register</h2><p className="mt-1 text-xs text-slate-500">Each change is a new immutable-after-approval version.</p></div>{canConfigure && <button className={buttonClass} onClick={importConsolidatedTechnicalR1} disabled={saving}>Import consolidated R1 packages</button>}</div>
                 <div className="mt-4 space-y-3">{knowledge.map((item) => {
                   const versions = knowledgeVersions.filter((v) => v.knowledge_item_id === item.id);
                   return <div key={item.id} className="rounded-lg border border-slate-100 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-slate-800">{item.name}</div><p className="mt-1 text-[11px] text-slate-500">{item.knowledge_type.replaceAll('_',' ')} · {item.knowledge_code}</p></div>{canConfigure && <button className={secondaryButtonClass} onClick={() => { setVersioningKnowledge(item); setNewKnowledgeDefinition('{}'); }}>New version</button>}</div>
-                    <div className="mt-3 space-y-2">{versions.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2"><div className="flex items-center gap-2"><span className="font-mono text-[10px] text-slate-500">v{version.version_number}</span><StatusPill status={version.status} />{version.demo_only && <span className="text-[10px] font-semibold text-amber-700">Demo only</span>}</div><div className="flex items-center gap-2">{canSubmit && ['draft','testing'].includes(version.status) && <button onClick={() => submitVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Submit</button>}{canApprove && version.status === 'pending_approval' && <button onClick={() => approveVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Approve & publish</button>}</div></div>)}</div>
+                    <div className="mt-3 space-y-2">{versions.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-[10px] text-slate-500">v{version.version_number}</span><StatusPill status={version.status} /><StatusPill status={version.validation_status || 'pending_validation'} />{version.package_code && <span className="text-[10px] text-slate-500">{version.package_code} {version.package_revision}</span>}{version.demo_only && <span className="text-[10px] font-semibold text-amber-700">Demo only</span>}</div><div className="flex items-center gap-2">{canValidateTechnical && !version.demo_only && ['draft','testing'].includes(version.status) && version.validation_status !== 'validated' && <button onClick={() => validateVersion('knowledge',version.id)} className="text-[10px] font-semibold text-sky-800 hover:underline">Technical validate</button>}{canSubmit && ['draft','testing'].includes(version.status) && <button onClick={() => submitVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Submit</button>}{canApprove && version.status === 'pending_approval' && <button onClick={() => approveVersion('knowledge',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Approve & publish</button>}</div></div>)}</div>
                   </div>;
                 })}{knowledge.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No technical standards yet.</p>}</div>
               </div>
@@ -762,7 +921,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   return <div key={formula.id} className={`rounded-lg border p-4 ${selectedFormulaId === formula.id ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-100'}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2"><button onClick={() => setSelectedFormulaId(formula.id)} className="text-left"><div className="text-xs font-bold text-slate-800">{formula.name}</div><p className="mt-1 text-[11px] text-slate-500">{formula.formula_code} · {services.find((s) => s.id === formula.service_id)?.name || 'Service not found'}</p></button>{canConfigure && <button onClick={() => { setVersioningFormula(formula); setNewFormulaDefinition(DEMO_PAINT_FORMULA); }} className={secondaryButtonClass}>New version</button>}</div>
                     <div className="mt-3 flex flex-wrap gap-2">{versions.map((version) => <button key={version.id} onClick={() => { setSelectedFormulaId(formula.id); setSelectedFormulaVersionId(version.id); }} className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5"><span className="font-mono text-[10px]">v{version.version_number}</span><StatusPill status={version.status} />{version.demo_only && <span className="text-[10px] text-amber-700">Demo</span>}</button>)}</div>
-                    <div className="mt-3 flex flex-wrap gap-3">{versions.map((version) => <div key={version.id} className="flex items-center gap-2">{canSubmit && ['draft','testing'].includes(version.status) && <button onClick={() => submitVersion('formula',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Submit v{version.version_number}</button>}{canApprove && version.status === 'pending_approval' && <button onClick={() => approveVersion('formula',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Approve v{version.version_number}</button>}</div>)}</div>
+                    <div className="mt-3 flex flex-wrap gap-3">{versions.map((version) => <div key={version.id} className="flex items-center gap-2"><StatusPill status={version.validation_status || 'pending_validation'} />{canValidateTechnical && !version.demo_only && ['draft','testing'].includes(version.status) && version.validation_status !== 'validated' && <button onClick={() => validateVersion('formula',version.id)} className="text-[10px] font-semibold text-sky-800 hover:underline">Technical validate v{version.version_number}</button>}{canSubmit && ['draft','testing'].includes(version.status) && <button onClick={() => submitVersion('formula',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Submit v{version.version_number}</button>}{canApprove && version.status === 'pending_approval' && <button onClick={() => approveVersion('formula',version.id)} className="text-[10px] font-semibold text-emerald-800 hover:underline">Approve v{version.version_number}</button>}</div>)}</div>
                   </div>;
                 })}{formulas.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No formulas configured yet.</p>}</div>
               </div>
