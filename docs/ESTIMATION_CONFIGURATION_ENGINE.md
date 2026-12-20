@@ -83,6 +83,10 @@ For each service/sub-service, capture and approve:
 
 Do not publish a standard until a technical owner submits it, the required test suite passes, and an authorised approver records approval.
 
-## Prototype reference status
+## Version 4 functional reference
 
-The requested Version 4 estimation prototype was not present in the connected repository or available project files during this implementation pass. The uploaded file in this conversation is a Rehab Factory Inventory & Customer Service Dashboard specification, not the Davejoe estimation prototype. Therefore this implementation retains the integrations visible in the existing Davejoe app, but cannot claim exact Version 4 screen/field parity until that prototype is available. The estimation engine has been structured so the Version 4 workflows can be added without hard-coding technical standards or discarding this foundation.
+The Davejoe Estimation Studio V4 HTML prototype has now been supplied and studied. Its six engines, 27 declarative service schemas, specialised painting / ceiling / POP / furniture calculators, detailed estimate lifecycle, role boundaries, drawing take-off, cutting/offcut workflows, stock allocation, actual consumption and acceptance tests are documented in [ESTIMATION_V4_FUNCTIONAL_REFERENCE_AND_PARITY_AUDIT.md](./ESTIMATION_V4_FUNCTIONAL_REFERENCE_AND_PARITY_AUDIT.md).
+
+The separately supplied Rehab Factory Inventory & Customer Service Dashboard specification is not the V4 estimator. It is an adjacent integration reference only. Davejoe and Rehab Global must retain distinct company/legal-entity inventory, costing and transaction records; internal Davejoe orders must be identified as intercompany activity rather than silently merged into Rehab stock.
+
+This branch is the initial configuration/versioning foundation, not yet full V4 functional parity. The parity audit records the outstanding production work. V4's localStorage role switcher, illustrative rates, browser-only attachments, simulated stock/offcut reservations and heuristic cutting layout are prototype behaviour, not production requirements to copy literally. Implement the workflows in the existing secured Davejoe application and replace demonstration values with independently approved technical configurations as they become available.
