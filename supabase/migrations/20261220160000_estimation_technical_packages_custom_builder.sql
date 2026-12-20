@@ -325,11 +325,11 @@ create or replace function public.estimation_guard_project_custom_calculation()
 returns trigger
 language plpgsql
 set search_path = public, pg_temp
-as $
+as $$
 begin
   raise exception 'Project custom calculation history is append-only; add a new calculation to the draft estimate';
 end;
-$;
+$$;
 create or replace function public.estimation_guard_calculator_test_run()
 returns trigger
 language plpgsql
@@ -764,7 +764,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, pg_temp
-as $
+as $$
 declare
   v_company_id uuid;
   v_estimate_id uuid;
@@ -912,7 +912,7 @@ begin
     'line_snapshot',v_line_snapshot
   );
 end;
-$;
+$$;
 
 revoke all on function public.estimation_add_project_custom_calculation(uuid,jsonb,uuid) from public,anon;
 grant execute on function public.estimation_add_project_custom_calculation(uuid,jsonb,uuid) to authenticated;
