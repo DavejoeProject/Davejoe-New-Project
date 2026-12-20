@@ -6,6 +6,7 @@ on:
     paths:
       - "src/components/estimation/**"
       - "src/services/estimationFormulaEngine.ts"
+      - "src/services/estimationTechnicalPackages.ts"
       - "src/components/dashboard/CeoDashboard.tsx"
       - "src/components/dashboard/Sidebar.tsx"
       - "src/components/technical/TechnicalDashboard.tsx"
