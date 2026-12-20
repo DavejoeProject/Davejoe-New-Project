@@ -4,7 +4,26 @@
 -- prices, formula versions, or approvals. Operational standards must be supplied
 -- and approved by Davejoe's technical and management owners.
 
-do $$
+
+-- No estimation table is public-facing. Remove inherited/direct anonymous table grants;
+-- authenticated and service_role grants plus each table's RLS policy remain intact.
+revoke all on table public.estimation_approval_events from public, anon;
+revoke all on table public.estimation_catalog_items from public, anon;
+revoke all on table public.estimation_catalog_prices from public, anon;
+revoke all on table public.estimation_drawing_sheets from public, anon;
+revoke all on table public.estimation_estimate_costs from public, anon;
+revoke all on table public.estimation_estimates from public, anon;
+revoke all on table public.estimation_formula_test_cases from public, anon;
+revoke all on table public.estimation_formula_test_runs from public, anon;
+revoke all on table public.estimation_formula_versions from public, anon;
+revoke all on table public.estimation_formulas from public, anon;
+revoke all on table public.estimation_knowledge_items from public, anon;
+revoke all on table public.estimation_knowledge_versions from public, anon;
+revoke all on table public.estimation_measurements from public, anon;
+revoke all on table public.estimation_services from public, anon;
+revoke all on table public.estimation_work_packages from public, anon;
+
+do $
 begin
   if (select count(*) from public.companies where slug = 'davejoe-interiors') <> 1 then
     raise exception 'Expected exactly one canonical Davejoe company record with slug davejoe-interiors';
