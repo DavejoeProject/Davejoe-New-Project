@@ -24,6 +24,8 @@ const requiredContracts = [
   ['null-safe workflow guard', /coalesce\(current_setting\('app\.estimation_workflow',true\),'false'\)/i],
   ['company-scoped RLS', /alter table public\.estimation_measurements enable row level security/i],
   ['scope edit lock', /estimation_can_edit_scope[\s\S]*workflow_stage in \('draft','technical_review'\)/i],
+  ['preserve rejected estimate state', /when status = 'rejected' then 'rejected'/i],
+  ['preserve void estimate state', /when status = 'void' then 'void'/i],
   ['technical verification gate', /estimation_mark_technical_verified/i],
   ['commercial approval requires technical verification', /workflow_stage='technical_verified'/i],
   ['separate quote release', /estimation_release_quotation/i],
