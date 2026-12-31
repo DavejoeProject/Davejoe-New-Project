@@ -14,7 +14,8 @@ A run is permitted only when all of the following are true:
 - The estimate is a non-demonstration draft or returned revision.
 - At least one measurement exists for the estimate.
 - Every measurement has an active service and a positive total quantity.
-- Each measured service has exactly one active calculator profile. The database enforces this rule on profile creation/reactivation; authorised technical users can archive a profile without deleting its versions or history.
+- Each measured service has exactly one active calculator profile. A trigger gives a clear validation error and a partial unique index enforces the rule under concurrent writes. Authorised technical users can archive a profile without deleting its versions or history.
+- The migration performs a preflight and fails closed if legacy duplicate active profiles exist; it does not silently deactivate one. Archive the unwanted profiles, then reapply the migration.
 - The profile points to an approved, non-demonstration calculator version with technical evidence.
 - The calculator's required inputs validate and each output formula returns a finite, non-negative quantity.
 - Any referenced catalogue item is active, belongs to the same company, and has a matching unit.
