@@ -165,6 +165,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [catalogCode, setCatalogCode] = useState('');
   const [catalogName, setCatalogName] = useState('');
   const [catalogType, setCatalogType] = useState('material');
+  const [catalogUnit, setCatalogUnit] = useState('L');
   const [catalogBrand, setCatalogBrand] = useState('');
   const [catalogSpec, setCatalogSpec] = useState('{}');
   const [catalogPrice, setCatalogPrice] = useState('');
@@ -348,6 +349,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         company_id: company.id,
         item_code: catalogCode.trim(),
         item_type: catalogType,
+        unit_of_measure: catalogUnit.trim(),
         name: catalogName.trim(),
         brand: catalogBrand.trim() || null,
         specification,
@@ -362,7 +364,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         });
         if (priceError) throw priceError;
       }
-      setCatalogCode(''); setCatalogName(''); setCatalogBrand(''); setCatalogPrice('');
+      setCatalogCode(''); setCatalogName(''); setCatalogBrand(''); setCatalogPrice(''); setCatalogUnit('L');
     }, 'Brand/product catalogue item saved.');
   };
 
@@ -602,7 +604,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       for (const field of measurementInputSchema) {
         if (typeof field.key !== 'string' || field.source) continue;
         const value = calculationInputs[field.key];
-        if (value === undefined) {
+        if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
           if (field.required !== false) throw new Error(`Enter ${field.label || field.key}.`);
           continue;
         }
@@ -833,6 +835,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <Field label="Item code"><input required value={catalogCode} onChange={(e) => setCatalogCode(e.target.value)} className={inputClass} placeholder="e.g. MAT-PAINT-001" /></Field>
                 <Field label="Name"><input required value={catalogName} onChange={(e) => setCatalogName(e.target.value)} className={inputClass} placeholder="Product or equipment name" /></Field>
                 <Field label="Item type"><select value={catalogType} onChange={(e) => setCatalogType(e.target.value)} className={inputClass}>{['material','product','accessory','tool','equipment','consumable'].map((v) => <option key={v} value={v}>{v}</option>)}</select></Field>
+                <Field label="Unit of measure" hint="Use the same unit as the calculator output, e.g. L, kg, m, m², pcs or sheets."><input required maxLength={24} value={catalogUnit} onChange={(e) => setCatalogUnit(e.target.value)} className={inputClass} placeholder="L, kg, m, m², pcs" /></Field>
                 <Field label="Brand / manufacturer"><input value={catalogBrand} onChange={(e) => setCatalogBrand(e.target.value)} className={inputClass} placeholder="Brand or manufacturer" /></Field>
                 <Field label="Technical specification (JSON)"><textarea rows={4} value={catalogSpec} onChange={(e) => setCatalogSpec(e.target.value)} className={inputClass + ' font-mono text-xs'} /></Field>
                 {canPricing && <Field label="Current unit cost (NGN)" hint="Stored separately from the technical product record."><input type="number" min="0" step="0.01" value={catalogPrice} onChange={(e) => setCatalogPrice(e.target.value)} className={inputClass} /></Field>}
@@ -1019,7 +1022,11 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                         const activeVersion = calculatorVersions.find((item) => item.id === profile?.active_version_id && item.status === 'approved' && item.demo_only === false);
                         const schema = Array.isArray(activeVersion?.input_schema) ? activeVersion.input_schema as Row[] : [];
                         const defaults: Row = {};
-                        schema.forEach((field) => { if (field && typeof field.key === 'string' && !field.source && field.default !== undefined) defaults[field.key] = field.default; });
+                        schema.forEach((field) => {
+                          if (!field || typeof field.key !== 'string' || field.source) return;
+                          if (field.default !== undefined) defaults[field.key] = field.default;
+                          else if (field.type === 'boolean') defaults[field.key] = false;
+                        });
                         const measuredField = schema.find((field) => field?.source === 'measurement.total_quantity');
                         if (measuredField?.unit) setMeasurementUnit(String(measuredField.unit));
                         setMeasurementCalculationInputs(defaults);
