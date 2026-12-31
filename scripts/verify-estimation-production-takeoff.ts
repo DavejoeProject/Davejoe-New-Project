@@ -56,7 +56,9 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['RPC explicitly granted to authenticated', /grant execute on function public\.estimation_generate_project_takeoff\(uuid,uuid\) to authenticated/i],
   ['input-schema trigger', /create trigger estimation_calculator_input_schema_guard[\s\S]*before insert or update of input_schema/i],
   ['source allowlist enforced', /Unsupported calculator measurement source/i],
-  ['duplicate active calculator profiles rejected', /having count\(c\.id\)>1/i],
+  ['duplicate active calculator profiles rejected at build time', /create trigger estimation_calculator_one_active_per_service[\\s\\S]*before insert or update on public\\.estimation_calculators/i],
+  ['calculator trigger guard direct execution revoked', /revoke all on function public\\.estimation_guard_single_active_calculator\\(\\) from public, anon, authenticated/i],
+  ['legacy duplicate profiles detected at take-off time', /having count\\(c\\.id\\)>1/i],
 ];
 
 for (const [label, pattern] of requiredDatabaseContracts) {
@@ -71,6 +73,9 @@ const requiredUiContracts = [
   ['generated BOQ query', "supabase.from('estimation_takeoff_boq_lines')"],
   ['generated BOQ presentation', 'Generated project BOQ'],
   ['take-off action permission gate', 'canGenerateTakeoff'],
+  ['calculator profile archive action', 'Archive profile'],
+  ['calculator profile activation action', 'Activate profile'],
+  ['calculator archive is company-scoped', ".eq('company_id', companyId)"],
 ];
 for (const [label, fragment] of requiredUiContracts) {
   assert(moduleSource.includes(fragment), 'Missing production take-off UI contract: ' + label);
