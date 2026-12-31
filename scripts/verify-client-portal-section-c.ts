@@ -709,6 +709,52 @@ assert(
 );
 
 // ============================================================================
+// SUITE 11: No fabricated project facts in client-facing operations
+// ============================================================================
+const noDefaultsProtectionSrc = readRepoFile('src/components/client-portal/ClientPortalProtectionPanel.tsx');
+const noDefaultsCommercialSrc = readRepoFile('src/components/client-portal/ClientPortalCommercialPanel.tsx');
+const noDefaultsMobilisationSrc = readRepoFile('src/components/client-portal/MobilisationGovernancePanel.tsx');
+const noDefaultsOverviewSrc = readRepoFile('src/components/client-portal/portal/PortalOverviewViews.tsx');
+
+assert(
+  '11. Project Data Defaults',
+  'Progress, substrate, release and impact fields do not start with fabricated example values',
+  !noDefaultsProtectionSrc.includes("useState('Sand-cement plaster')") &&
+    !noDefaultsProtectionSrc.includes("useState('25')") &&
+    !noDefaultsProtectionSrc.includes("useState('All surfaces inspected, uniform finish verified, clean and free of defects.')") &&
+    !noDefaultsProtectionSrc.includes("useState('Floor masking & corner edge guards installed')") &&
+    !noDefaultsProtectionSrc.includes("useState('0')"),
+  'Operational values start blank and unknown optional cost/time impact remains null'
+);
+
+assert(
+  '11. Project Data Defaults',
+  'Product finish, preparation, coat, payment and tax fields are not prefilled with assumed commercial values',
+  !noDefaultsCommercialSrc.includes("useState('#e8e5dc')") &&
+    !noDefaultsCommercialSrc.includes("useState('Silk Matt')") &&
+    !noDefaultsCommercialSrc.includes("Sanding, primer & 2-coat skim screeding") &&
+    !noDefaultsCommercialSrc.includes("50% mobilisation · 30% mid-progress · 20% verified handover") &&
+    !noDefaultsCommercialSrc.includes("const [qTax, setQTax] = useState('0')"),
+  'Specification and quotation values must be entered for the selected project'
+);
+
+assert(
+  '11. Project Data Defaults',
+  'Mobilisation deposit percentage is taken from project terms rather than a 60% fallback',
+  !noDefaultsMobilisationSrc.includes("useState('60')") &&
+    !noDefaultsMobilisationSrc.includes('mobilisation_deposit_rate || 0.6'),
+  'Unknown deposit terms remain blank until saved project terms exist'
+);
+
+assert(
+  '11. Project Data Defaults',
+  'New client project enquiries require the client to choose the project type',
+  !noDefaultsOverviewSrc.includes("useState('Residential')") &&
+    noDefaultsOverviewSrc.includes('Select project category…'),
+  'No residential classification is assumed for a new enquiry'
+);
+
+// ============================================================================
 // SUMMARY OUTPUT
 // ============================================================================
 let failed = 0;
