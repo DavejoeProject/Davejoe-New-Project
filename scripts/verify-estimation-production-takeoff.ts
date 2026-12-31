@@ -87,9 +87,6 @@ const requiredUiContracts = [
   ['generated BOQ query', "supabase.from('estimation_takeoff_boq_lines')"],
   ['generated BOQ presentation', 'Generated project BOQ'],
   ['take-off action permission gate', 'canGenerateTakeoff'],
-  ['calculator profile archive action', 'Archive profile'],
-  ['calculator profile activation action', 'Activate profile'],
-  ['calculator archive is company-scoped', ".eq('company_id', companyId)"],
 ];
 for (const [label, fragment] of requiredUiContracts) {
   assert(moduleSource.includes(fragment), 'Missing production take-off UI contract: ' + label);
@@ -97,6 +94,12 @@ for (const [label, fragment] of requiredUiContracts) {
 
 assert(
   calculatorStudio.includes('measurement.total_quantity')
+assert(
+  calculatorStudio.includes('Archive profile')
+    && calculatorStudio.includes('Activate profile')
+    && calculatorStudio.includes(".eq('company_id', companyId)"),
+  'Calculator profile archive/reactivation must be company-scoped in Calculator Studio.',
+);
     && calculatorStudio.includes('measurement.calculation_inputs.<key>'),
   'Calculator Studio must document supported measurement input bindings.',
 );
