@@ -2,7 +2,7 @@
 
 ## Scope of this delivery
 
-This is the first production vertical slice for Estimation V4. It connects an estimate's saved work measurements to the active, approved calculator for each service, runs those calculators on the database, preserves the calculation trace, and creates a consolidated quantity-only BOQ.
+This is the first production vertical slice for Estimation V4. It connects an estimate's saved work measurements to the explicitly selected calculator/work method for each measured item, runs those approved calculators on the database, preserves the calculation trace, and creates a consolidated quantity-only BOQ.
 
 It extends the existing Estimation module. It does not replace the module, the calculator engine, or the existing approval workflow.
 
@@ -13,10 +13,10 @@ A run is permitted only when all of the following are true:
 - The caller is authenticated, has the \`estimation.create\` permission, and has access to the estimate's company.
 - The estimate is a non-demonstration draft or returned revision.
 - At least one measurement exists for the estimate.
-- Every measurement has an active service and a positive total quantity.
-- Each measured service has exactly one active calculator profile. A trigger gives a clear validation error and a partial unique index enforces the rule under concurrent writes. Authorised technical users can archive a profile without deleting its versions or history.
-- The migration performs a preflight and fails closed if legacy duplicate active profiles exist; it does not silently deactivate one. Archive the unwanted profiles, then reapply the migration.
-- The profile points to an approved, non-demonstration calculator version with technical evidence.
+- Every measurement has an active service, an explicitly selected calculator profile belonging to that same company and service, and a positive total quantity.
+- A service may have multiple active calculator profiles to represent distinct work methods. The measurement records which profile it uses; archived profiles cannot be selected for new take-offs.
+- The selected profile points to an approved, non-demonstration calculator version with technical evidence.
+- The migration backfills older measurement records only when exactly one active calculator profile exists for that service. Ambiguous legacy measurements remain unassigned and must be resolved before a production take-off.
 - The calculator's required inputs validate and each output formula returns a finite, non-negative quantity.
 - Any referenced catalogue item is active, belongs to the same company, and has a matching unit.
 - Any linked technical-knowledge version is approved, non-demonstration, and in the same company/service scope.
@@ -96,7 +96,7 @@ The same request key returns the same completed run rather than creating a dupli
 - All three snapshot tables have RLS enabled and company-scoped SELECT policies requiring \`estimation.view\`.
 - Authenticated clients have SELECT only; direct INSERT, UPDATE and DELETE privileges are revoked.
 - The write RPC is \`SECURITY DEFINER\`, fixes \`search_path\`, checks \`auth.uid()\`, \`estimation.create\`, and company access, and locks the estimate row before allocating a run number.
-- The RPC rechecks calculator status, demonstration flags, technical evidence, catalogue ownership/unit, knowledge-version approval and formula output validity on the server.
+- The RPC rechecks that the selected calculator belongs to the measurement's company/service and is active, then validates calculator status, demonstration flags, technical evidence, catalogue ownership/unit, active knowledge-version approval and formula output validity on the server.
 - Take-off records are append-only. A run has one controlled transition from \`building\` to \`completed\`; detail and BOQ records cannot be updated or deleted.
 - Request keys are unique per company and estimate.
 - No catalogue price, client selling price or margin is copied into the BOQ snapshot.
