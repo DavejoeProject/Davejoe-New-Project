@@ -288,8 +288,8 @@ export const ClientPortalProtectionPanel: React.FC<{
   };
 
   const handleSubmitRelease = async (completionId: string) => {
-    if (!currentUserId || !relReceiver.trim()) {
-      onError('Specify the receiving client / main-contractor representative.');
+    if (!currentUserId || !relReceiver.trim() || !relCondition.trim() || !relSnags.trim() || !relProtection.trim()) {
+      onError('Enter the actual release condition, outstanding snag status, receiving representative and protection measures.');
       return;
     }
     setSaving(true);
