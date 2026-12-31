@@ -115,6 +115,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [notice, setNotice] = useState('');
   const [services, setServices] = useState<Row[]>([]);
   const [calculatorProfiles, setCalculatorProfiles] = useState<Row[]>([]);
+  const [calculatorVersions, setCalculatorVersions] = useState<Row[]>([]);
   const [catalog, setCatalog] = useState<Row[]>([]);
   const [prices, setPrices] = useState<Row[]>([]);
   const [knowledge, setKnowledge] = useState<Row[]>([]);
@@ -144,7 +145,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [measurementExcluded, setMeasurementExcluded] = useState('0');
   const [measurementRepeats, setMeasurementRepeats] = useState('1');
   const [measurementNotes, setMeasurementNotes] = useState('');
-  const [measurementCalculationInputs, setMeasurementCalculationInputs] = useState('{}');
+  const [measurementCalculationInputs, setMeasurementCalculationInputs] = useState<Row>({});
   const [selectedFormulaId, setSelectedFormulaId] = useState('');
   const [selectedFormulaVersionId, setSelectedFormulaVersionId] = useState('');
   const [testInputs, setTestInputs] = useState('{"area_m2":120,"coats":2,"coverage_m2_per_litre":10}');
@@ -213,12 +214,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setCompany(companyRow);
 
       const [
-        serviceRes, calculatorProfileRes, catalogRes, knowledgeRes, knowledgeVersionRes,
+        serviceRes, calculatorProfileRes, calculatorVersionRes, catalogRes, knowledgeRes, knowledgeVersionRes,
         formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes,
         takeoffRunRes, takeoffBoqRes, priceRes,
       ] = await Promise.all([
         supabase.from('estimation_services').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
         supabase.from('estimation_calculators').select('id,company_id,service_id,calculator_code,name,calculator_type,is_active,active_version_id').eq('company_id', companyRow.id).order('calculator_code'),
+        supabase.from('estimation_calculator_versions').select('id,calculator_id,version_number,input_schema,status,demo_only').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
         supabase.from('estimation_catalog_items').select('*').eq('company_id', companyRow.id).order('name'),
         supabase.from('estimation_knowledge_items').select('*').eq('company_id', companyRow.id).order('name'),
         supabase.from('estimation_knowledge_versions').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
@@ -234,11 +236,12 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
           ? supabase.from('estimation_catalog_prices').select('*').eq('company_id', companyRow.id)
           : Promise.resolve({ data: [], error: null }),
       ]);
-      const failures = [serviceRes, calculatorProfileRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, takeoffRunRes, takeoffBoqRes, priceRes]
+      const failures = [serviceRes, calculatorProfileRes, calculatorVersionRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, takeoffRunRes, takeoffBoqRes, priceRes]
         .filter((result: any) => result.error);
       if (failures.length) throw failures[0].error;
       setServices(serviceRes.data || []);
       setCalculatorProfiles(calculatorProfileRes.data || []);
+      setCalculatorVersions(calculatorVersionRes.data || []);
       setCatalog(catalogRes.data || []);
       setKnowledge(knowledgeRes.data || []);
       setKnowledgeVersions(knowledgeVersionRes.data || []);
@@ -277,6 +280,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const selectedWorkPackages = workPackages.filter((item) => item.estimate_id === takeoffEstimateId);
   const selectedMeasurements = measurements.filter((item) => item.estimate_id === takeoffEstimateId);
   const measurementCalculatorProfiles = calculatorProfiles.filter((item) => item.service_id === measurementServiceId && item.is_active);
+  const selectedMeasurementCalculator = calculatorProfiles.find((item) => item.id === measurementCalculatorId) || null;
+  const measurementCalculatorVersion = calculatorVersions.find((item) =>
+    item.id === selectedMeasurementCalculator?.active_version_id && item.status === 'approved' && item.demo_only === false
+  ) || null;
+  const measurementInputSchema: Row[] = Array.isArray(measurementCalculatorVersion?.input_schema)
+    ? measurementCalculatorVersion.input_schema.filter((item: unknown) => !!item && typeof item === 'object' && !Array.isArray(item))
+    : [];
   const selectedTakeoffEstimate = estimates.find((item) => item.id === takeoffEstimateId);
   const canEditSelectedTakeoffScope = !!selectedTakeoffEstimate
     && ['draft','pending_approval'].includes(selectedTakeoffEstimate.status)
@@ -585,9 +595,33 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       const repeats = Number(measurementRepeats);
       const selectedCalculator = calculatorProfiles.find((item) => item.id === measurementCalculatorId && item.service_id === measurementServiceId && item.is_active);
       if (!selectedCalculator) throw new Error('Choose an active calculator/work method for the selected service.');
-      let calculationInputs: Row;
-      try { calculationInputs = JSON.parse(measurementCalculationInputs || '{}'); } catch { throw new Error('Calculator inputs must be valid JSON.'); }
-      if (!calculationInputs || typeof calculationInputs !== 'object' || Array.isArray(calculationInputs)) throw new Error('Calculator inputs must be a JSON object.');
+      if (!measurementCalculatorVersion) throw new Error('This work method has no approved, non-demonstration calculator version. Approve and publish its technical standard before recording it for production take-off.');
+      const calculationInputs: Row = Object.fromEntries(
+        Object.entries(measurementCalculationInputs).filter(([, value]) => value !== '' && value !== null && value !== undefined),
+      );
+      for (const field of measurementInputSchema) {
+        if (typeof field.key !== 'string' || field.source) continue;
+        const value = calculationInputs[field.key];
+        if (value === undefined) {
+          if (field.required !== false) throw new Error(`Enter ${field.label || field.key}.`);
+          continue;
+        }
+        if ((field.type || 'number') === 'number') {
+          const numericValue = Number(value);
+          if (!Number.isFinite(numericValue)) throw new Error(`${field.label || field.key} must be a valid number.`);
+          if (field.min !== undefined && numericValue < Number(field.min)) throw new Error(`${field.label || field.key} must be at least ${field.min}.`);
+          if (field.max !== undefined && numericValue > Number(field.max)) throw new Error(`${field.label || field.key} must not exceed ${field.max}.`);
+          calculationInputs[field.key] = numericValue;
+        } else if ((field.type || 'number') === 'boolean' && typeof value !== 'boolean') {
+          throw new Error(`${field.label || field.key} must be true or false.`);
+        } else if (field.type === 'string' && typeof value !== 'string') {
+          throw new Error(`${field.label || field.key} must be text.`);
+        }
+      }
+      const measuredQuantityField = measurementInputSchema.find((field) => field.source === 'measurement.total_quantity');
+      if (measuredQuantityField?.unit && measurementUnit !== measuredQuantityField.unit) {
+        throw new Error(`This calculator expects measured quantity in ${measuredQuantityField.unit}.`);
+      }
       if (new TextEncoder().encode(JSON.stringify(calculationInputs)).byteLength > 65536) throw new Error('Calculator inputs must not exceed 64 KB.');
       if (!Number.isFinite(gross) || gross < 0) throw new Error('Gross quantity must be a non-negative number.');
       if (!Number.isFinite(excluded) || excluded < 0 || excluded > gross) throw new Error('Excluded quantity must be between zero and the gross quantity.');
@@ -618,7 +652,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setMeasurementExcluded('0');
       setMeasurementRepeats('1');
       setMeasurementNotes('');
-      setMeasurementCalculationInputs('{}');
+      setMeasurementCalculationInputs({});
     }, 'Manual measurement saved with gross, exclusions and repeat count.');
   };
 
@@ -973,13 +1007,24 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </Field>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Service / sub-service">
-                      <select required value={measurementServiceId} onChange={(e) => { setMeasurementServiceId(e.target.value); setMeasurementCalculatorId(''); }} className={inputClass}>
+                      <select required value={measurementServiceId} onChange={(e) => { setMeasurementServiceId(e.target.value); setMeasurementCalculatorId(''); setMeasurementCalculationInputs({}); }} className={inputClass}>
                         <option value="">Choose service</option>
                         {services.filter((item) => item.is_active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                       </select>
                     </Field>
                     <Field label="Calculator / work method" hint="Select the exact active calculator for this measured work item. A service may have multiple work methods.">
-                      <select required value={measurementCalculatorId} onChange={(e) => setMeasurementCalculatorId(e.target.value)} className={inputClass} disabled={!measurementServiceId || measurementCalculatorProfiles.length === 0}>
+                      <select required value={measurementCalculatorId} onChange={(e) => {
+                        const calculatorId = e.target.value;
+                        const profile = calculatorProfiles.find((item) => item.id === calculatorId);
+                        const activeVersion = calculatorVersions.find((item) => item.id === profile?.active_version_id && item.status === 'approved' && item.demo_only === false);
+                        const schema = Array.isArray(activeVersion?.input_schema) ? activeVersion.input_schema as Row[] : [];
+                        const defaults: Row = {};
+                        schema.forEach((field) => { if (field && typeof field.key === 'string' && !field.source && field.default !== undefined) defaults[field.key] = field.default; });
+                        const measuredField = schema.find((field) => field?.source === 'measurement.total_quantity');
+                        if (measuredField?.unit) setMeasurementUnit(String(measuredField.unit));
+                        setMeasurementCalculationInputs(defaults);
+                        setMeasurementCalculatorId(calculatorId);
+                      }} className={inputClass} disabled={!measurementServiceId || measurementCalculatorProfiles.length === 0}>
                         <option value="">{measurementServiceId ? 'Choose calculator / work method' : 'Choose a service first'}</option>
                         {measurementCalculatorProfiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.calculator_type.replaceAll('_',' ')}</option>)}
                       </select>
@@ -999,9 +1044,66 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                     <Field label="Excluded quantity"><input required type="number" min="0" step="0.0001" value={measurementExcluded} onChange={(e) => setMeasurementExcluded(e.target.value)} className={inputClass} /></Field>
                     <Field label="Repeat count"><input required type="number" min="1" max="10000" step="1" value={measurementRepeats} onChange={(e) => setMeasurementRepeats(e.target.value)} className={inputClass} /></Field>
                   </div>
-                  <Field label="Calculator inputs (JSON object)" hint="Provide service-specific values such as coats, coverage, dimensions or site conditions. Calculator schema decides which values are required."><textarea rows={3} value={measurementCalculationInputs} onChange={(e) => setMeasurementCalculationInputs(e.target.value)} className={inputClass + ' font-mono text-xs'} placeholder='{"coats":2,"coverage_m2_per_litre":10}' /></Field>
+                  {measurementCalculatorVersion ? (
+                    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div><p className="text-xs font-semibold text-slate-800">Calculator inputs · approved v{measurementCalculatorVersion.version_number}</p><p className="text-[10px] text-slate-500">Fields are generated from the published calculator schema.</p></div>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">Approved method</span>
+                      </div>
+                      {measurementInputSchema.length === 0 ? <p className="text-xs text-slate-500">This approved method does not require additional inputs.</p> : (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {measurementInputSchema.map((field: Row) => {
+                            const label = String(field.label || field.key);
+                            const unit = field.unit ? ` (${field.unit})` : '';
+                            if (field.source) {
+                              const isTotal = field.source === 'measurement.total_quantity';
+                              const total = (Number(measurementGross) - Number(measurementExcluded)) * Number(measurementRepeats);
+                              return <div key={field.key} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                                <p className="text-xs font-semibold text-slate-700">{label}{unit}</p>
+                                <p className="mt-1 text-xs font-medium text-slate-800">{isTotal ? `${Number.isFinite(total) ? total.toLocaleString('en-NG', { maximumFractionDigits: 4 }) : '—'} ${field.unit || measurementUnit} · auto from measurement` : `Auto-filled · ${String(field.source).replaceAll('.', ' ')}`}</p>
+                              </div>;
+                            }
+                            const fieldType = String(field.type || 'number');
+                            const value = measurementCalculationInputs[field.key] ?? '';
+                            const updateValue = (nextValue: unknown) => setMeasurementCalculationInputs((current) => ({ ...current, [field.key]: nextValue }));
+                            const hint = field.help_text || field.description || (field.required === false ? 'Optional input.' : 'Required for this work method.');
+                            return <Field key={field.key} label={`${label}${unit}`} hint={String(hint)}>
+                              {fieldType === 'boolean' ? (
+                                <input type="checkbox" checked={value === true} onChange={(event) => updateValue(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-emerald-700" />
+                              ) : Array.isArray(field.options) ? (
+                                <select value={String(value)} onChange={(event) => updateValue(event.target.value)} className={inputClass}>
+                                  <option value="">Choose {label.toLowerCase()}</option>
+                                  {field.options.map((option: any, index: number) => {
+                                    const optionValue = option && typeof option === 'object' ? option.value : option;
+                                    const optionLabel = option && typeof option === 'object' ? (option.label ?? option.value) : option;
+                                    return <option key={`${field.key}-${index}`} value={String(optionValue)}>{String(optionLabel)}</option>;
+                                  })}
+                                </select>
+                              ) : (
+                                <input
+                                  type={fieldType === 'number' ? 'number' : 'text'}
+                                  step={fieldType === 'number' ? 'any' : undefined}
+                                  min={fieldType === 'number' && field.min !== undefined ? field.min : undefined}
+                                  max={fieldType === 'number' && field.max !== undefined ? field.max : undefined}
+                                  required={field.required !== false}
+                                  value={String(value)}
+                                  onChange={(event) => updateValue(fieldType === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)}
+                                  className={inputClass}
+                                  placeholder={field.placeholder || ''}
+                                />
+                              )}
+                            </Field>;
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
+                      This calculator profile does not yet have an approved, non-demonstration version. Measurement entry is locked until its technical inputs, product evidence and test results have been approved and published.
+                    </div>
+                  )}
                   <Field label="Measurement notes"><textarea rows={2} value={measurementNotes} onChange={(e) => setMeasurementNotes(e.target.value)} className={inputClass} placeholder="Include measurement source, inclusions or site notes." /></Field>
-                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId || !measurementServiceId || !measurementCalculatorId}><Plus className="h-4 w-4" />Save measured quantity</button>
+                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId || !measurementServiceId || !measurementCalculatorId || !measurementCalculatorVersion}><Plus className="h-4 w-4" />Save measured quantity</button>
                 </form>}
               </div>
 
