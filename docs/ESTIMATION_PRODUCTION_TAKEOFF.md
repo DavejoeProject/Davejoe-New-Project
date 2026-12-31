@@ -16,7 +16,7 @@ A run is permitted only when all of the following are true:
 - Every measurement has an active service, an explicitly selected calculator profile belonging to that same company and service, and a positive total quantity.
 - A service may have multiple active calculator profiles to represent distinct work methods. The measurement records which profile it uses; archived profiles cannot be selected for new take-offs.
 - The selected profile points to an approved, non-demonstration calculator version with technical evidence.
-- The migration backfills only draft/returned legacy estimates, and only when exactly one active calculator profile exists for that service. Ambiguous legacy measurements remain unassigned and can be assigned a work method while the estimate is editable. Approved/released historical estimates are not rewritten.
+- The migration backfills only scope-editable legacy estimates (statuses `draft`, `pending_approval` or `rejected`, with workflow stages `draft` or `technical_review`), and only when exactly one active calculator profile exists for that service. Ambiguous legacy measurements remain unassigned and can be assigned a work method while the estimate is editable. Approved/released historical estimates are not rewritten.
 - The calculator's required inputs validate and each output formula returns a finite, non-negative quantity.
 - Any referenced catalogue item is active, belongs to the same company, and has a matching unit.
 - Any linked technical-knowledge version is approved, non-demonstration, and in the same company/service scope.
