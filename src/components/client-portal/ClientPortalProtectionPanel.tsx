@@ -306,6 +306,10 @@ export const ClientPortalProtectionPanel: React.FC<{
       });
       setReleaseFormId(null);
       setRelReceiver('');
+      setRelCondition('');
+      setRelSnags('');
+      setRelProtection('');
+      setRelFormalHandover(false);
       await onRefresh();
       onSuccess(`Recorded: "${AREA_RELEASE_STANDARD_LABEL}".`);
     } catch (err: any) {
