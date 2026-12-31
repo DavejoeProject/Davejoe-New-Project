@@ -6,6 +6,49 @@
 create unique index if not exists estimation_catalog_items_id_company_uidx
   on public.estimation_catalog_items(id, company_id);
 
+-- A service can have multiple distinct work-method calculators (for example,
+-- interior, metal, mural and stencil painting). Each measurement selects one.
+create unique index if not exists estimation_calculators_id_company_service_uidx
+  on public.estimation_calculators(id, company_id, service_id);
+
+alter table public.estimation_measurements
+  add column if not exists calculator_id uuid;
+
+alter table public.estimation_measurements
+  drop constraint if exists estimation_measurements_calculator_service_check;
+alter table public.estimation_measurements
+  add constraint estimation_measurements_calculator_service_check
+  check (calculator_id is null or service_id is not null);
+
+alter table public.estimation_measurements
+  drop constraint if exists estimation_measurements_calculator_service_fk;
+alter table public.estimation_measurements
+  add constraint estimation_measurements_calculator_service_fk
+  foreign key (calculator_id, company_id, service_id)
+  references public.estimation_calculators(id, company_id, service_id)
+  on delete restrict;
+
+create index if not exists estimation_measurements_calculator_profile_idx
+  on public.estimation_measurements(company_id, calculator_id);
+
+-- Backfill legacy measurements only when the service has one unambiguous active profile.
+-- Ambiguous rows remain unassigned and must be resolved by an estimator before take-off.
+update public.estimation_measurements m
+set calculator_id = candidate.calculator_id
+from (
+  select m2.id as measurement_id, min(c.id) as calculator_id
+  from public.estimation_measurements m2
+  join public.estimation_calculators c
+    on c.company_id=m2.company_id
+   and c.service_id=m2.service_id
+   and c.is_active=true
+  where m2.calculator_id is null
+    and m2.service_id is not null
+  group by m2.id
+  having count(c.id)=1
+) candidate
+where m.id=candidate.measurement_id;
+
 create table if not exists public.estimation_takeoff_runs (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references public.companies(id) on delete restrict,
@@ -263,54 +306,8 @@ create trigger estimation_calculator_input_schema_guard
 before insert or update of input_schema, outputs, evidence_refs on public.estimation_calculator_versions
 for each row execute function public.estimation_guard_calculator_input_schema();
 
--- One service must resolve to exactly one active calculator profile at run time.
--- Old profiles may be archived/reactivated, but two active profiles for the same
--- company/service cannot be created or re-enabled.
-create or replace function public.estimation_guard_single_active_calculator()
-returns trigger
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $guard$
-begin
-  if new.is_active and exists (
-    select 1
-    from public.estimation_calculators existing
-    where existing.company_id=new.company_id
-      and existing.service_id=new.service_id
-      and existing.is_active=true
-      and existing.id is distinct from new.id
-  ) then
-    raise exception 'Only one active calculator profile is allowed for a service; archive the existing profile first';
-  end if;
-  return new;
-end;
-$guard$;
-
-drop trigger if exists estimation_calculator_one_active_per_service on public.estimation_calculators;
-create trigger estimation_calculator_one_active_per_service
-before insert or update on public.estimation_calculators
-for each row execute function public.estimation_guard_single_active_calculator();
-
--- The trigger gives a clear validation message; the partial unique index is the
--- concurrency-safe invariant. Do not silently choose/disable a legacy duplicate.
-do $preflight$
-begin
-  if exists (
-    select 1
-    from public.estimation_calculators
-    where is_active=true
-    group by company_id,service_id
-    having count(*)>1
-  ) then
-    raise exception 'Duplicate active calculator profiles exist. Archive all but the approved profile for each service, then reapply this migration.';
-  end if;
-end;
-$preflight$;
-
-create unique index if not exists estimation_calculators_one_active_per_service_uidx
-  on public.estimation_calculators(company_id,service_id)
-  where is_active=true;
+-- Multiple active calculator profiles per service are supported; a measurement
+-- references its selected calculator through a company/service-scoped foreign key.
 
 alter table public.estimation_takeoff_runs enable row level security;
 alter table public.estimation_takeoff_items enable row level security;
@@ -394,7 +391,6 @@ for each row execute function public.estimation_guard_takeoff_snapshot();
 
 -- Trigger functions are not exposed as callable client RPCs.
 revoke all on function public.estimation_guard_calculator_input_schema() from public, anon, authenticated;
-revoke all on function public.estimation_guard_single_active_calculator() from public, anon, authenticated;
 revoke all on function public.estimation_guard_takeoff_run() from public, anon, authenticated;
 revoke all on function public.estimation_guard_takeoff_snapshot() from public, anon, authenticated;
 
@@ -501,24 +497,12 @@ begin
   end if;
 
   if exists (
-    select m.id
-    from public.estimation_measurements m
-    join public.estimation_calculators c
-      on c.service_id=m.service_id and c.company_id=m.company_id and c.is_active=true
-    where m.company_id=v_company_id and m.estimate_id=p_estimate_id
-    group by m.id
-    having count(c.id)>1
-  ) then
-    raise exception 'A measured service has more than one active calculator profile; archive the duplicate profile before generating the BOQ';
-  end if;
-
-  if exists (
     select 1
     from public.estimation_measurements m
     where m.company_id=v_company_id and m.estimate_id=p_estimate_id
-      and (m.service_id is null or m.total_quantity <= 0)
+      and (m.service_id is null or m.calculator_id is null or m.total_quantity <= 0)
   ) then
-    raise exception 'Every measured work item must have an active service and a positive total quantity';
+    raise exception 'Every measured work item must select a calculator for its service and have a positive total quantity';
   end if;
 
   select coalesce(max(r.run_number),0)+1 into v_run_number
@@ -545,7 +529,9 @@ begin
       m.calculation_inputs,
       s.name as service_name,
       s.is_active as service_is_active,
-      c.id as calculator_id,
+      m.calculator_id,
+      c.id as resolved_calculator_id,
+      c.is_active as calculator_is_active,
       c.active_version_id,
       cv.id as calculator_version_id,
       cv.version_number as calculator_version_number,
@@ -561,7 +547,9 @@ begin
     join public.estimation_services s
       on s.id=m.service_id and s.company_id=m.company_id
     left join public.estimation_calculators c
-      on c.service_id=s.id and c.company_id=m.company_id and c.is_active=true
+      on c.id=m.calculator_id
+     and c.company_id=m.company_id
+     and c.service_id=m.service_id
     left join public.estimation_calculator_versions cv
       on cv.id=c.active_version_id and cv.company_id=c.company_id and cv.calculator_id=c.id
     left join public.estimation_work_packages wp
@@ -574,8 +562,14 @@ begin
     if not v_measurement.service_is_active then
       raise exception 'Service "%" is archived and cannot be used for a new production take-off',v_measurement.service_name;
     end if;
-    if v_measurement.calculator_id is null or v_measurement.calculator_version_id is null then
-      raise exception 'Service "%" does not have an active approved calculator version',v_measurement.service_name;
+    if v_measurement.resolved_calculator_id is null then
+      raise exception 'Measurement "%" selected a calculator that does not belong to its service and company',v_measurement.measurement_id;
+    end if;
+    if v_measurement.calculator_is_active is distinct from true then
+      raise exception 'The selected calculator for measurement "%" is archived; choose an active work-method calculator',v_measurement.measurement_id;
+    end if;
+    if v_measurement.active_version_id is null or v_measurement.calculator_version_id is null then
+      raise exception 'The selected calculator for measurement "%" has no approved active version',v_measurement.measurement_id;
     end if;
     if v_measurement.calculator_version_status <> 'approved'
        or v_measurement.calculator_demo_only is distinct from false then
