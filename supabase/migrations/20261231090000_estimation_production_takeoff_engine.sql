@@ -140,6 +140,21 @@ begin
   if jsonb_array_length(new.input_schema)>100 then
     raise exception 'Calculator input schema cannot contain more than 100 fields';
   end if;
+  if octet_length(new.input_schema::text)>65536 then
+    raise exception 'Calculator input schema cannot exceed 64 KB';
+  end if;
+  if jsonb_typeof(new.outputs) is distinct from 'array'
+     or jsonb_array_length(new.outputs) not between 1 and 100 then
+    raise exception 'Calculator versions must define between 1 and 100 outputs';
+  end if;
+  if octet_length(new.outputs::text)>262144 then
+    raise exception 'Calculator output definitions cannot exceed 256 KB';
+  end if;
+  if jsonb_typeof(new.evidence_refs) is distinct from 'array'
+     or jsonb_array_length(new.evidence_refs)>100
+     or octet_length(new.evidence_refs::text)>16384 then
+    raise exception 'Calculator evidence references must be an array of no more than 100 entries and 16 KB';
+  end if;
 
   for v_field in select value from jsonb_array_elements(new.input_schema)
   loop
@@ -223,7 +238,7 @@ $guard$;
 
 drop trigger if exists estimation_calculator_input_schema_guard on public.estimation_calculator_versions;
 create trigger estimation_calculator_input_schema_guard
-before insert or update of input_schema on public.estimation_calculator_versions
+before insert or update of input_schema, outputs, evidence_refs on public.estimation_calculator_versions
 for each row execute function public.estimation_guard_calculator_input_schema();
 
 -- One service must resolve to exactly one active calculator profile at run time.
