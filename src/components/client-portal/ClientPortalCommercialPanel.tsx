@@ -46,6 +46,7 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const [specArea, setSpecArea] = useState('');
   const [specWorkPkgId, setSpecWorkPkgId] = useState('');
+  const [specWorkCategory, setSpecWorkCategory] = useState('');
   const [specMaterial, setSpecMaterial] = useState('');
   const [specManufacturer, setSpecManufacturer] = useState('');
   const [specColourName, setSpecColourName] = useState('');
@@ -141,12 +142,17 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleCreateSpec = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!specArea.trim() || !specMaterial.trim() || !specWorkCategory) {
+      onError('Enter the actual project area and product, and select the work category for this specification.');
+      return;
+    }
     setSaving(true);
     try {
       await ClientPortalService.createSpecification({
         project_id: bundle.project.id,
         work_package_id: specWorkPkgId || null,
         area_label: specArea,
+        work_category: specWorkCategory,
         material_product: specMaterial,
         manufacturer: specManufacturer || undefined,
         colour_name: specColourName || undefined,
@@ -163,6 +169,7 @@ export const ClientPortalCommercialPanel: React.FC<{
         prepared_by_name: actorName,
       });
       setSpecArea('');
+      setSpecWorkCategory('');
       setSpecMaterial('');
       setSpecColourName('');
       setSpecColourCode('');
@@ -514,6 +521,19 @@ export const ClientPortalCommercialPanel: React.FC<{
                     {w.package_code} · {w.title}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Work Category *</label>
+              <select required value={specWorkCategory} onChange={(e) => setSpecWorkCategory(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs">
+                <option value="">Select work category…</option>
+                <option>Painting & Interior Finishes</option>
+                <option>Flooring & Tiling</option>
+                <option>Ceiling & Wall Systems</option>
+                <option>Joinery & Furniture</option>
+                <option>Lighting & Fixtures</option>
+                <option>Other Project Specification</option>
               </select>
             </div>
             <div>
