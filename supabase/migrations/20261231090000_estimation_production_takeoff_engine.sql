@@ -48,8 +48,8 @@ where m.calculator_id is null
     from public.estimation_estimates e
     where e.id=m.estimate_id
       and e.company_id=m.company_id
-      and e.status in ('draft','rejected')
-      and e.workflow_stage in ('draft','rejected')
+      and e.status in ('draft','pending_approval','rejected')
+      and e.workflow_stage in ('draft','technical_review')
   )
   and (
     select count(*)
