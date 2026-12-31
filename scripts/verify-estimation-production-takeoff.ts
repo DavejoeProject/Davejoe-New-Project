@@ -39,7 +39,7 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['demo estimate blocked', /if v_estimate_demo_only then[\s\S]*Demonstration-only estimates cannot generate/i],
   ['approved non-demo calculator required', /calculator_version_status <> 'approved'[\s\S]*calculator_demo_only is distinct from false/i],
   ['calculator evidence required', /jsonb_array_length\(v_measurement\.evidence_refs\)=0/i],
-  ['measurement quantity binding', /when 'measurement\.total_quantity' then to_jsonb\(v_measurement\.total_quantity\)/i],
+  ['measurement quantity binding', /when 'measurement\\.total_quantity' then v_value := to_jsonb\\(v_measurement\\.total_quantity\\)/i],
   ['custom measurement input binding', /measurement\.calculation_inputs\./i],
   ['unit mismatch blocked', /Unit mismatch for service/i],
   ['formula AST validation', /estimation_validate_formula_tree\(v_output->'formula',0\)/i],
