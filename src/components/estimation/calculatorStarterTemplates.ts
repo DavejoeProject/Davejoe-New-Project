@@ -503,6 +503,12 @@ templates['CALC-SVC-SUSPENDED-GRID-TILE-CEILING'] = {
   sampleExpectedOutputs: { suspended_ceiling_tile_count: 350, suspended_main_runner_m: 105.84, suspended_cross_tee_m: 302.4, suspended_hanger_count: 89, suspended_wall_angle_m: 46.2, suspended_grid_labour_hours: 26.4 },
 };
 
+// A consistent production gate is attached to every starter regardless of its service-specific note.
+// Starter values are not company standards; publication always requires verified evidence and approval.
+for (const template of Object.values(templates)) {
+  template.technicalNote += ' Production use remains blocked until product/system source evidence is recorded, full-output sandbox tests pass, and an authorised Davejoe technical approver has approved the version.';
+}
+
 export function getCalculatorStarterTemplate(calculatorCode?: string | null): CalculatorStarterTemplate | null {
   if (!calculatorCode) return null;
   return templates[calculatorCode] || null;
