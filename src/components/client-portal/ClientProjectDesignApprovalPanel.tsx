@@ -26,7 +26,7 @@ export const ClientProjectDesignApprovalPanel: React.FC<ClientProjectDesignAppro
 }) => {
   const [areaLabel, setAreaLabel] = useState('');
   const [workPackageId, setWorkPackageId] = useState('');
-  const [workCategory, setWorkCategory] = useState('Painting & Interior Finishes');
+  const [workCategory, setWorkCategory] = useState('');
   const [product, setProduct] = useState('');
   const [manufacturer, setManufacturer] = useState('');
   const [colourName, setColourName] = useState('');
@@ -48,6 +48,7 @@ export const ClientProjectDesignApprovalPanel: React.FC<ClientProjectDesignAppro
   const resetForm = () => {
     setAreaLabel('');
     setWorkPackageId('');
+    setWorkCategory('');
     setProduct('');
     setManufacturer('');
     setColourName('');
@@ -63,8 +64,8 @@ export const ClientProjectDesignApprovalPanel: React.FC<ClientProjectDesignAppro
   const submitForClientReview = async (event: React.FormEvent) => {
     event.preventDefault();
     const images = attachments.filter((item) => item.mime_type?.startsWith('image/'));
-    if (!areaLabel.trim() || !product.trim()) {
-      onError('Enter the project area and proposed product or finish.');
+    if (!areaLabel.trim() || !workCategory.trim() || !product.trim()) {
+      onError('Enter the project area, select the work category and provide the proposed product or finish.');
       return;
     }
     if (images.length === 0) {
@@ -82,7 +83,7 @@ export const ClientProjectDesignApprovalPanel: React.FC<ClientProjectDesignAppro
         project_id: bundle.project.id,
         work_package_id: workPackageId || null,
         area_label: areaLabel.trim(),
-        work_category: workCategory.trim() || 'Project Specification',
+        work_category: workCategory.trim(),
         material_product: product.trim(),
         manufacturer: manufacturer.trim() || undefined,
         colour_name: colourName.trim() || undefined,
@@ -146,8 +147,9 @@ export const ClientProjectDesignApprovalPanel: React.FC<ClientProjectDesignAppro
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Work category
-            <select value={workCategory} onChange={(e) => setWorkCategory(e.target.value)}
+            <select required value={workCategory} onChange={(e) => setWorkCategory(e.target.value)}
               className="mt-1 w-full h-9 px-3 rounded-lg border border-slate-200 bg-white font-normal">
+              <option value="">Select work category…</option>
               <option>Painting & Interior Finishes</option>
               <option>Flooring & Tiling</option>
               <option>Ceiling & Wall Systems</option>
