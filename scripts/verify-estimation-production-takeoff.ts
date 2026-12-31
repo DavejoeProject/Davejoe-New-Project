@@ -28,6 +28,7 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['estimate ownership foreign key', /foreign key \(estimate_id,company_id\)[\s\S]*references public\.estimation_estimates\(id,company_id\)/i],
   ['measurement ownership foreign key', /foreign key \(measurement_id,company_id,estimate_id\)[\s\S]*references public\.estimation_measurements\(id,company_id,estimate_id\)/i],
   ['calculator version ownership foreign key', /foreign key \(calculator_version_id,company_id\)[\s\S]*references public\.estimation_calculator_versions\(id,company_id\)/i],
+  ['take-off item calculator is service and company scoped', /foreign key \(calculator_id,company_id,service_id\)[\s\S]*references public\.estimation_calculators\(id,company_id,service_id\)/i],
   ['measurement selects its calculator with company and service scope', /foreign key \(calculator_id, company_id, service_id\)[\s\S]*references public\.estimation_calculators\(id, company_id, service_id\)/i],
   ['legacy measurement backfill requires one unambiguous active calculator', /select count\(\*[\s\S]*\)=1/i],
   ['take-off uses the selected measurement calculator', /m\.calculator_id[\s\S]*c\.id=m\.calculator_id[\s\S]*c\.service_id=m\.service_id/i],
