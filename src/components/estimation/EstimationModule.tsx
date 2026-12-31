@@ -124,6 +124,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [estimates, setEstimates] = useState<Row[]>([]);
   const [workPackages, setWorkPackages] = useState<Row[]>([]);
   const [measurements, setMeasurements] = useState<Row[]>([]);
+  const [takeoffRuns, setTakeoffRuns] = useState<Row[]>([]);
+  const [boqLines, setBoqLines] = useState<Row[]>([]);
   const [takeoffEstimateId, setTakeoffEstimateId] = useState('');
   const [packageType, setPackageType] = useState('building');
   const [packageName, setPackageName] = useState('');
@@ -139,6 +141,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [measurementExcluded, setMeasurementExcluded] = useState('0');
   const [measurementRepeats, setMeasurementRepeats] = useState('1');
   const [measurementNotes, setMeasurementNotes] = useState('');
+  const [measurementCalculationInputs, setMeasurementCalculationInputs] = useState('{}');
   const [selectedFormulaId, setSelectedFormulaId] = useState('');
   const [selectedFormulaVersionId, setSelectedFormulaVersionId] = useState('');
   const [testInputs, setTestInputs] = useState('{"area_m2":120,"coats":2,"coverage_m2_per_litre":10}');
@@ -208,7 +211,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
 
       const [
         serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes,
-        formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, priceRes,
+        formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes,
+        takeoffRunRes, takeoffBoqRes, priceRes,
       ] = await Promise.all([
         supabase.from('estimation_services').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
         supabase.from('estimation_catalog_items').select('*').eq('company_id', companyRow.id).order('name'),
@@ -220,11 +224,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         supabase.from('estimation_estimates').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }).limit(30),
         supabase.from('estimation_work_packages').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
         supabase.from('estimation_measurements').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
+        supabase.from('estimation_takeoff_runs').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }).limit(30),
+        supabase.from('estimation_takeoff_boq_lines').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }).limit(500),
         canPricing
           ? supabase.from('estimation_catalog_prices').select('*').eq('company_id', companyRow.id)
           : Promise.resolve({ data: [], error: null }),
       ]);
-      const failures = [serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, priceRes]
+      const failures = [serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, takeoffRunRes, takeoffBoqRes, priceRes]
         .filter((result: any) => result.error);
       if (failures.length) throw failures[0].error;
       setServices(serviceRes.data || []);
@@ -237,6 +243,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setEstimates(estimateRes.data || []);
       setWorkPackages(workPackageRes.data || []);
       setMeasurements(measurementRes.data || []);
+      setTakeoffRuns(takeoffRunRes.data || []);
+      setBoqLines(takeoffBoqRes.data || []);
       setPrices(priceRes.data || []);
       if (!takeoffEstimateId && estimateRes.data?.[0]) setTakeoffEstimateId(estimateRes.data[0].id);
       if (!selectedFormulaId && formulaRes.data?.[0]) setSelectedFormulaId(formulaRes.data[0].id);
@@ -263,6 +271,11 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const pendingEstimates = estimates.filter((item) => item.status === 'pending_approval');
   const selectedWorkPackages = workPackages.filter((item) => item.estimate_id === takeoffEstimateId);
   const selectedMeasurements = measurements.filter((item) => item.estimate_id === takeoffEstimateId);
+  const selectedTakeoffEstimate = estimates.find((item) => item.id === takeoffEstimateId);
+  const selectedTakeoffRun = takeoffRuns.find((item) => item.estimate_id === takeoffEstimateId && item.status === 'completed');
+  const selectedBoqLines = boqLines.filter((item) => item.run_id === selectedTakeoffRun?.id);
+  const canGenerateTakeoff = canCreate && !!selectedTakeoffEstimate && !selectedTakeoffEstimate.demo_only
+    && ['draft','rejected'].includes(selectedTakeoffEstimate.status) && selectedMeasurements.length > 0;
 
   const runMutation = async (action: () => Promise<void>, success: string) => {
     setSaving(true);
@@ -561,6 +574,10 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       const gross = Number(measurementGross);
       const excluded = Number(measurementExcluded);
       const repeats = Number(measurementRepeats);
+      let calculationInputs: Row;
+      try { calculationInputs = JSON.parse(measurementCalculationInputs || '{}'); } catch { throw new Error('Calculator inputs must be valid JSON.'); }
+      if (!calculationInputs || typeof calculationInputs !== 'object' || Array.isArray(calculationInputs)) throw new Error('Calculator inputs must be a JSON object.');
+      if (JSON.stringify(calculationInputs).length > 65536) throw new Error('Calculator inputs must not exceed 64 KB.');
       if (!Number.isFinite(gross) || gross < 0) throw new Error('Gross quantity must be a non-negative number.');
       if (!Number.isFinite(excluded) || excluded < 0 || excluded > gross) throw new Error('Excluded quantity must be between zero and the gross quantity.');
       if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10000) throw new Error('Repeat count must be a whole number between 1 and 10,000.');
@@ -576,6 +593,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         gross_quantity: gross,
         excluded_quantity: excluded,
         repeat_count: repeats,
+        calculation_inputs: calculationInputs,
         source_kind: 'manual',
         notes: measurementNotes.trim() || null,
         created_by: user.id,
@@ -587,7 +605,32 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setMeasurementExcluded('0');
       setMeasurementRepeats('1');
       setMeasurementNotes('');
+      setMeasurementCalculationInputs('{}');
     }, 'Manual measurement saved with gross, exclusions and repeat count.');
+  };
+
+  const generateProjectTakeoff = () => {
+    if (!takeoffEstimateId || !canGenerateTakeoff) return;
+    void (async () => {
+      setSaving(true);
+      setError('');
+      setNotice('');
+      try {
+        const { data, error: rpcError } = await supabase.rpc('estimation_generate_project_takeoff', {
+          p_estimate_id: takeoffEstimateId,
+          p_request_key: crypto.randomUUID(),
+        });
+        if (rpcError) throw rpcError;
+        const result = data as Row;
+        if (!result?.run_id || result.status !== 'completed') throw new Error('The server did not return a completed take-off run.');
+        setNotice(`Project take-off run #${result.run_number} completed: ${result.measurement_count} measurements, ${result.output_count} calculated outputs and ${result.boq_line_count} consolidated BOQ lines.`);
+        await loadData(true);
+      } catch (err) {
+        setError(messageFor(err) || 'The project take-off could not be generated.');
+      } finally {
+        setSaving(false);
+      }
+    })();
   };
 
   const approveEstimate = (estimateId: string) => {
@@ -842,14 +885,22 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">Project work breakdown & measured take-off</h2>
                     <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">Break an estimate into buildings, floors, rooms, phases and sections. Each measurement preserves gross quantity, exclusions, repeats and its source.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Generate BOQ uses only approved, non-demo service calculators and saves an immutable calculation snapshot.</p>
                   </div>
-                  <div className="min-w-[240px]">
+                  <div className="flex min-w-[240px] flex-col gap-2">
+                    <Field label="Estimate revision">
                     <Field label="Estimate revision">
                       <select value={takeoffEstimateId} onChange={(e) => { setTakeoffEstimateId(e.target.value); setPackageParentId(''); setMeasurementPackageId(''); }} className={inputClass}>
                         <option value="">Choose estimate</option>
                         {estimates.map((item) => <option key={item.id} value={item.id}>{item.estimate_ref} · {item.project_name || item.client_name || 'Project'} · {item.workflow_stage || item.status}</option>)}
                       </select>
                     </Field>
+                    <button type="button" onClick={generateProjectTakeoff} disabled={saving || !canGenerateTakeoff} className={buttonClass}>
+                      <Calculator className="h-4 w-4" />Generate project BOQ
+                    </button>
+                    {!canCreate && <p className="text-[10px] text-slate-500">The estimation.create permission is required to generate a take-off.</p>}
+                    {selectedTakeoffEstimate?.demo_only && <p className="text-[10px] text-amber-700">This estimate is demonstration-only and cannot generate an operational BOQ.</p>}
+                    {selectedTakeoffEstimate && !['draft','rejected'].includes(selectedTakeoffEstimate.status) && <p className="text-[10px] text-amber-700">Only draft or returned estimate revisions can be recalculated.</p>}
                   </div>
                 </div>
                 {!takeoffEstimateId && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Create an estimate draft first, then return here to add locations and measurements.</p>}
@@ -905,6 +956,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                     <Field label="Excluded quantity"><input required type="number" min="0" step="0.0001" value={measurementExcluded} onChange={(e) => setMeasurementExcluded(e.target.value)} className={inputClass} /></Field>
                     <Field label="Repeat count"><input required type="number" min="1" max="10000" step="1" value={measurementRepeats} onChange={(e) => setMeasurementRepeats(e.target.value)} className={inputClass} /></Field>
                   </div>
+                  <Field label="Calculator inputs (JSON object)" hint="Provide service-specific values such as coats, coverage, dimensions or site conditions. Calculator schema decides which values are required."><textarea rows={3} value={measurementCalculationInputs} onChange={(e) => setMeasurementCalculationInputs(e.target.value)} className={inputClass + ' font-mono text-xs'} placeholder='{"coats":2,"coverage_m2_per_litre":10}' /></Field>
                   <Field label="Measurement notes"><textarea rows={2} value={measurementNotes} onChange={(e) => setMeasurementNotes(e.target.value)} className={inputClass} placeholder="Include measurement source, inclusions or site notes." /></Field>
                   <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId}><Plus className="h-4 w-4" />Save measured quantity</button>
                 </form>}
@@ -938,7 +990,30 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </div>
                 </section>
               </div>
-              <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-[11px] leading-5 text-sky-800">Drawing-page upload, PDF rendering, calibration controls and polygon / line tracing are the next drawing take-off layer. The database already keeps private page references, per-page scale calibration and geometry snapshots; this screen currently records manual measurements only.</p>
+              <section className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Generated project BOQ</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">{selectedTakeoffRun ? `Run #${selectedTakeoffRun.run_number} · ${formatDate(selectedTakeoffRun.completed_at)} · ${selectedTakeoffRun.measurement_count} measurements · ${selectedTakeoffRun.output_count} outputs` : 'No production take-off has been generated for this estimate yet.'}</p>
+                  </div>
+                  {selectedTakeoffRun && <span className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-[10px] font-semibold text-emerald-800">Completed snapshot</span>}
+                </div>
+                {selectedTakeoffRun && selectedBoqLines.length > 0 ? (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full min-w-[680px] text-left text-xs">
+                      <thead><tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400"><th className="py-2">BOQ item</th><th className="py-2">Resource type</th><th className="py-2">Total quantity</th><th className="py-2">Measurements</th></tr></thead>
+                      <tbody>{selectedBoqLines.map((item) => <tr key={item.id} className="border-b border-slate-50">
+                        <td className="py-3"><span className="font-semibold text-slate-800">{item.description}</span>{item.catalog_item_snapshot?.brand && <p className="mt-1 text-[10px] text-slate-400">{item.catalog_item_snapshot.brand} · {item.catalog_item_snapshot.item_code || ''}</p>}</td>
+                        <td className="py-3 capitalize text-slate-500">{String(item.output_type).replaceAll('_',' ')}</td>
+                        <td className="py-3 font-semibold tabular-nums">{Number(item.total_quantity).toLocaleString('en-NG',{maximumFractionDigits:4})} {item.unit}</td>
+                        <td className="py-3 tabular-nums text-slate-500">{item.contributing_measurements}</td>
+                      </tr>)}</tbody>
+                    </table>
+                  </div>
+                ) : selectedTakeoffRun ? <p className="mt-4 py-5 text-center text-xs text-slate-500">The completed run contains no output lines. Review the approved calculator output definitions.</p> : <p className="mt-4 rounded-lg bg-slate-50 p-4 text-xs text-slate-500">Add measurements, configure and approve a non-demonstration calculator for every selected service, then generate the project BOQ.</p>}
+                <p className="mt-3 text-[10px] leading-5 text-slate-400">Each run is immutable. Generating again creates a new versioned snapshot. This stage calculates quantities only; it does not apply prices, reserve stock or create purchase orders.</p>
+              </section>
+              <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-[11px] leading-5 text-sky-800">Drawing-page upload, PDF rendering, calibration controls and polygon / line tracing remain the next drawing take-off layer. The database already keeps private page references, per-page scale calibration and geometry snapshots; this screen currently records manual measurements only.</p>
             </div>
           )}
 
