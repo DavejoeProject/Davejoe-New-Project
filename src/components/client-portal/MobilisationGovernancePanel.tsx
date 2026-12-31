@@ -60,7 +60,7 @@ export const MobilisationGovernancePanel: React.FC<MobilisationGovernancePanelPr
 
   // Deposit Rate editor state
   const [editingTerms, setEditingTerms] = useState(false);
-  const [depositPctInput, setDepositPctInput] = useState('60');
+  const [depositPctInput, setDepositPctInput] = useState('');
   const [termsNote, setTermsNote] = useState('');
   const [savingTerms, setSavingTerms] = useState(false);
 
@@ -79,7 +79,7 @@ export const MobilisationGovernancePanel: React.FC<MobilisationGovernancePanelPr
       try {
         const res = await ClientPortalWorkflowService.getProjectMobilisationReadiness(projectId);
         setReadiness(res);
-        setDepositPctInput(String(Math.round(Number(res.mobilisation_deposit_rate || 0.6) * 100)));
+        setDepositPctInput(res.mobilisation_deposit_rate == null ? '' : String(Math.round(Number(res.mobilisation_deposit_rate) * 100)));
       } catch (err) {
         setError(
           err instanceof Error
