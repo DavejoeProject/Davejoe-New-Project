@@ -47,7 +47,7 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['negative and non-finite results blocked', /v_quantity::text in \('NaN','Infinity','-Infinity'\)[\s\S]*v_quantity < 0/i],
   ['catalogue company and activity check', /ci\.id=v_catalog_item_id and ci\.company_id=v_company_id and ci\.is_active=true/i],
   ['catalogue unit compatibility', /Calculator output "%" unit does not match its catalogue item unit/i],
-  ['approved technical knowledge required', /kv\.status='approved'[\s\S]*kv\.demo_only=false/i],
+  ['active approved technical knowledge required', /kv\.status='approved'[\s\S]*kv\.demo_only=false[\s\S]*ki\.is_active=true/i],
   ['whole-run failure on invalid measurement', /if v_processed_measurements <> v_expected_measurements then[\s\S]*raise exception/i],
   ['idempotency key unique', /unique \(company_id,estimate_id,request_key\)/i],
   ['transactional building-to-completed transition', /set_config\('app\.estimation_takeoff_build','true',true\)[\s\S]*status='completed'/i],
