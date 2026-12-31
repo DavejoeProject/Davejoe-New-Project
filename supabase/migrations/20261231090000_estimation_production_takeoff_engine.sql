@@ -335,6 +335,12 @@ create trigger estimation_takeoff_boq_lines_immutable
 before update or delete on public.estimation_takeoff_boq_lines
 for each row execute function public.estimation_guard_takeoff_snapshot();
 
+-- Trigger functions are not exposed as callable client RPCs.
+revoke all on function public.estimation_guard_calculator_input_schema() from public, anon, authenticated;
+revoke all on function public.estimation_guard_single_active_calculator() from public, anon, authenticated;
+revoke all on function public.estimation_guard_takeoff_run() from public, anon, authenticated;
+revoke all on function public.estimation_guard_takeoff_snapshot() from public, anon, authenticated;
+
 create or replace function public.estimation_generate_project_takeoff(
   p_estimate_id uuid,
   p_request_key uuid default null
