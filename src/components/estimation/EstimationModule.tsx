@@ -618,6 +618,27 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
     }, 'Manual measurement saved with gross, exclusions and repeat count.');
   };
 
+  const assignMeasurementCalculator = (measurementId: string, serviceId: string, calculatorId: string) => {
+    if (!company?.id || !canEditScope || !calculatorId) return;
+    if (!selectedTakeoffEstimate || !['draft','rejected'].includes(selectedTakeoffEstimate.status)
+      || !['draft','rejected'].includes(selectedTakeoffEstimate.workflow_stage || selectedTakeoffEstimate.status)) {
+      setError('Work methods can only be changed while an estimate revision is editable.');
+      return;
+    }
+    const profile = calculatorProfiles.find((item) => item.id === calculatorId && item.service_id === serviceId && item.is_active);
+    if (!profile) {
+      setError('Choose an active calculator that belongs to this service.');
+      return;
+    }
+    void runMutation(async () => {
+      const { error: updateError } = await supabase.from('estimation_measurements')
+        .update({ calculator_id: calculatorId })
+        .eq('id', measurementId)
+        .eq('company_id', company.id);
+      if (updateError) throw updateError;
+    }, 'Measurement work method assigned. A new BOQ run will use this selection.');
+  };
+
   const generateProjectTakeoff = () => {
     if (!takeoffEstimateId || !canGenerateTakeoff) return;
     void (async () => {
@@ -994,10 +1015,19 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                 <section className="rounded-xl border border-slate-200 bg-white p-5">
                   <h3 className="text-sm font-bold text-slate-900">Measured quantities <span className="font-normal text-slate-400">({selectedMeasurements.length})</span></h3>
                   <div className="mt-3 overflow-x-auto">
-                    <table className="w-full min-w-[560px] text-left text-xs">
-                      <thead><tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400"><th className="py-2">Measurement</th><th className="py-2">Gross</th><th className="py-2">Excluded</th><th className="py-2">Net</th><th className="py-2">Repeats</th><th className="py-2">Total</th></tr></thead>
+                    <table className="w-full min-w-[760px] text-left text-xs">
+                      <thead><tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400"><th className="py-2">Measurement</th><th className="py-2">Calculator / work method</th><th className="py-2">Gross</th><th className="py-2">Excluded</th><th className="py-2">Net</th><th className="py-2">Repeats</th><th className="py-2">Total</th></tr></thead>
                       <tbody>{selectedMeasurements.map((item) => <tr key={item.id} className="border-b border-slate-50">
                         <td className="py-3"><span className="font-semibold text-slate-800">{item.name}</span><p className="mt-1 text-[10px] text-slate-400">{selectedWorkPackages.find((pkg) => pkg.id === item.work_package_id)?.name || 'Location'} · {item.measurement_type}</p></td>
+                        <td className="py-3">
+                          {canEditScope && selectedTakeoffEstimate && ['draft','rejected'].includes(selectedTakeoffEstimate.status)
+                            && ['draft','rejected'].includes(selectedTakeoffEstimate.workflow_stage || selectedTakeoffEstimate.status) ? (
+                            <select value={item.calculator_id || ''} onChange={(e) => assignMeasurementCalculator(item.id, item.service_id, e.target.value)} className="min-w-[190px] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px]">
+                              {!item.calculator_id && <option value="">Assign calculator / method</option>}
+                              {calculatorProfiles.filter((profile) => profile.service_id === item.service_id && (profile.is_active || profile.id === item.calculator_id)).map((profile) => <option key={profile.id} value={profile.id} disabled={!profile.is_active}>{profile.name} · {String(profile.calculator_type).replaceAll('_',' ')}{profile.is_active ? '' : ' · Archived'}</option>)}
+                            </select>
+                          ) : <span className={item.calculator_id ? 'text-slate-700' : 'font-semibold text-amber-700'}>{calculatorProfiles.find((profile) => profile.id === item.calculator_id)?.name || 'Unassigned'}</span>}
+                        </td>
                         <td className="py-3 tabular-nums">{item.gross_quantity} {item.unit_of_measure}</td><td className="py-3 tabular-nums">{item.excluded_quantity}</td><td className="py-3 tabular-nums">{item.net_quantity}</td><td className="py-3 tabular-nums">{item.repeat_count}</td><td className="py-3 font-semibold tabular-nums">{item.total_quantity} {item.unit_of_measure}</td>
                       </tr>)}</tbody>
                     </table>
