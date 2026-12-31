@@ -114,6 +114,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [services, setServices] = useState<Row[]>([]);
+  const [calculatorProfiles, setCalculatorProfiles] = useState<Row[]>([]);
   const [catalog, setCatalog] = useState<Row[]>([]);
   const [prices, setPrices] = useState<Row[]>([]);
   const [knowledge, setKnowledge] = useState<Row[]>([]);
@@ -133,6 +134,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [packageParentId, setPackageParentId] = useState('');
   const [measurementPackageId, setMeasurementPackageId] = useState('');
   const [measurementServiceId, setMeasurementServiceId] = useState('');
+  const [measurementCalculatorId, setMeasurementCalculatorId] = useState('');
   const [measurementCode, setMeasurementCode] = useState('');
   const [measurementName, setMeasurementName] = useState('');
   const [measurementType, setMeasurementType] = useState('wall_area');
@@ -210,11 +212,12 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setCompany(companyRow);
 
       const [
-        serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes,
+        serviceRes, calculatorProfileRes, catalogRes, knowledgeRes, knowledgeVersionRes,
         formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes,
         takeoffRunRes, takeoffBoqRes, priceRes,
       ] = await Promise.all([
         supabase.from('estimation_services').select('*').eq('company_id', companyRow.id).order('sort_order').order('name'),
+        supabase.from('estimation_calculators').select('id,company_id,service_id,calculator_code,name,calculator_type,is_active,active_version_id').eq('company_id', companyRow.id).order('calculator_code'),
         supabase.from('estimation_catalog_items').select('*').eq('company_id', companyRow.id).order('name'),
         supabase.from('estimation_knowledge_items').select('*').eq('company_id', companyRow.id).order('name'),
         supabase.from('estimation_knowledge_versions').select('*').eq('company_id', companyRow.id).order('created_at', { ascending: false }),
@@ -230,10 +233,11 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
           ? supabase.from('estimation_catalog_prices').select('*').eq('company_id', companyRow.id)
           : Promise.resolve({ data: [], error: null }),
       ]);
-      const failures = [serviceRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, takeoffRunRes, takeoffBoqRes, priceRes]
+      const failures = [serviceRes, calculatorProfileRes, catalogRes, knowledgeRes, knowledgeVersionRes, formulaRes, formulaVersionRes, testRunRes, estimateRes, workPackageRes, measurementRes, takeoffRunRes, takeoffBoqRes, priceRes]
         .filter((result: any) => result.error);
       if (failures.length) throw failures[0].error;
       setServices(serviceRes.data || []);
+      setCalculatorProfiles(calculatorProfileRes.data || []);
       setCatalog(catalogRes.data || []);
       setKnowledge(knowledgeRes.data || []);
       setKnowledgeVersions(knowledgeVersionRes.data || []);
@@ -271,6 +275,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const pendingEstimates = estimates.filter((item) => item.status === 'pending_approval');
   const selectedWorkPackages = workPackages.filter((item) => item.estimate_id === takeoffEstimateId);
   const selectedMeasurements = measurements.filter((item) => item.estimate_id === takeoffEstimateId);
+  const measurementCalculatorProfiles = calculatorProfiles.filter((item) => item.service_id === measurementServiceId && item.is_active);
   const selectedTakeoffEstimate = estimates.find((item) => item.id === takeoffEstimateId);
   const selectedTakeoffRun = takeoffRuns.find((item) => item.estimate_id === takeoffEstimateId && item.status === 'completed');
   const selectedBoqLines = boqLines.filter((item) => item.run_id === selectedTakeoffRun?.id);
@@ -569,11 +574,13 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
 
   const createMeasurement = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!company?.id || !user?.id || !takeoffEstimateId || !measurementPackageId) return;
+    if (!company?.id || !user?.id || !takeoffEstimateId || !measurementPackageId || !measurementServiceId || !measurementCalculatorId) return;
     void runMutation(async () => {
       const gross = Number(measurementGross);
       const excluded = Number(measurementExcluded);
       const repeats = Number(measurementRepeats);
+      const selectedCalculator = calculatorProfiles.find((item) => item.id === measurementCalculatorId && item.service_id === measurementServiceId && item.is_active);
+      if (!selectedCalculator) throw new Error('Choose an active calculator/work method for the selected service.');
       let calculationInputs: Row;
       try { calculationInputs = JSON.parse(measurementCalculationInputs || '{}'); } catch { throw new Error('Calculator inputs must be valid JSON.'); }
       if (!calculationInputs || typeof calculationInputs !== 'object' || Array.isArray(calculationInputs)) throw new Error('Calculator inputs must be a JSON object.');
@@ -585,7 +592,8 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         company_id: company.id,
         estimate_id: takeoffEstimateId,
         work_package_id: measurementPackageId,
-        service_id: measurementServiceId || null,
+        service_id: measurementServiceId,
+        calculator_id: measurementCalculatorId,
         measurement_code: measurementCode.trim() || null,
         name: measurementName.trim(),
         measurement_type: measurementType,
@@ -600,6 +608,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       });
       if (insertError) throw insertError;
       setMeasurementCode('');
+      setMeasurementCalculatorId('');
       setMeasurementName('');
       setMeasurementGross('0');
       setMeasurementExcluded('0');
@@ -936,10 +945,17 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </Field>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Service / sub-service">
-                      <select value={measurementServiceId} onChange={(e) => setMeasurementServiceId(e.target.value)} className={inputClass}>
-                        <option value="">Not assigned yet</option>
+                      <select required value={measurementServiceId} onChange={(e) => { setMeasurementServiceId(e.target.value); setMeasurementCalculatorId(''); }} className={inputClass}>
+                        <option value="">Choose service</option>
                         {services.filter((item) => item.is_active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                       </select>
+                    </Field>
+                    <Field label="Calculator / work method" hint="Select the exact active calculator for this measured work item. A service may have multiple work methods.">
+                      <select required value={measurementCalculatorId} onChange={(e) => setMeasurementCalculatorId(e.target.value)} className={inputClass} disabled={!measurementServiceId || measurementCalculatorProfiles.length === 0}>
+                        <option value="">{measurementServiceId ? 'Choose calculator / work method' : 'Choose a service first'}</option>
+                        {measurementCalculatorProfiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.calculator_type.replaceAll('_',' ')}</option>)}
+                      </select>
+                      {measurementServiceId && measurementCalculatorProfiles.length === 0 && <span className="block text-[11px] text-amber-700">No active calculator profile exists for this service. Configure one in Calculator Studio first.</span>}
                     </Field>
                     <Field label="Measurement method">
                       <select value={measurementType} onChange={(e) => setMeasurementType(e.target.value)} className={inputClass}>
@@ -957,7 +973,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </div>
                   <Field label="Calculator inputs (JSON object)" hint="Provide service-specific values such as coats, coverage, dimensions or site conditions. Calculator schema decides which values are required."><textarea rows={3} value={measurementCalculationInputs} onChange={(e) => setMeasurementCalculationInputs(e.target.value)} className={inputClass + ' font-mono text-xs'} placeholder='{"coats":2,"coverage_m2_per_litre":10}' /></Field>
                   <Field label="Measurement notes"><textarea rows={2} value={measurementNotes} onChange={(e) => setMeasurementNotes(e.target.value)} className={inputClass} placeholder="Include measurement source, inclusions or site notes." /></Field>
-                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId}><Plus className="h-4 w-4" />Save measured quantity</button>
+                  <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId || !measurementPackageId || !measurementServiceId || !measurementCalculatorId}><Plus className="h-4 w-4" />Save measured quantity</button>
                 </form>}
               </div>
 
