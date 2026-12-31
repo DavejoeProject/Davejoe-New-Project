@@ -134,9 +134,11 @@ declare
   v_max numeric;
   v_seen jsonb := '{}'::jsonb;
 begin
-  if jsonb_typeof(new.input_schema) is distinct from 'array'
-     or jsonb_array_length(new.input_schema)>100 then
-    raise exception 'Calculator input schema must be an array of no more than 100 fields';
+  if jsonb_typeof(new.input_schema) is distinct from 'array' then
+    raise exception 'Calculator input schema must be a JSON array';
+  end if;
+  if jsonb_array_length(new.input_schema)>100 then
+    raise exception 'Calculator input schema cannot contain more than 100 fields';
   end if;
 
   for v_field in select value from jsonb_array_elements(new.input_schema)
@@ -487,17 +489,23 @@ begin
        or v_measurement.calculator_demo_only is distinct from false then
       raise exception 'Service "%" must have an approved, non-demonstration calculator version',v_measurement.service_name;
     end if;
-    if jsonb_typeof(v_measurement.evidence_refs) is distinct from 'array'
-       or jsonb_array_length(v_measurement.evidence_refs)=0 then
+    if jsonb_typeof(v_measurement.evidence_refs) is distinct from 'array' then
+      raise exception 'Service "%" calculator has invalid technical evidence references',v_measurement.service_name;
+    end if;
+    if jsonb_array_length(v_measurement.evidence_refs)=0 then
       raise exception 'Service "%" calculator is missing technical evidence references',v_measurement.service_name;
     end if;
-    if jsonb_typeof(v_measurement.input_schema) is distinct from 'array'
-       or jsonb_array_length(v_measurement.input_schema)>100 then
+    if jsonb_typeof(v_measurement.input_schema) is distinct from 'array' then
       raise exception 'Service "%" calculator has an invalid input schema',v_measurement.service_name;
     end if;
-    if jsonb_typeof(v_measurement.outputs) is distinct from 'array'
-       or jsonb_array_length(v_measurement.outputs) not between 1 and 100 then
-      raise exception 'Service "%" calculator has no valid output definitions',v_measurement.service_name;
+    if jsonb_array_length(v_measurement.input_schema)>100 then
+      raise exception 'Service "%" calculator input schema exceeds 100 fields',v_measurement.service_name;
+    end if;
+    if jsonb_typeof(v_measurement.outputs) is distinct from 'array' then
+      raise exception 'Service "%" calculator output definitions must be an array',v_measurement.service_name;
+    end if;
+    if jsonb_array_length(v_measurement.outputs) not between 1 and 100 then
+      raise exception 'Service "%" calculator must define between 1 and 100 outputs',v_measurement.service_name;
     end if;
 
     v_inputs := coalesce(v_measurement.calculation_inputs,'{}'::jsonb);
