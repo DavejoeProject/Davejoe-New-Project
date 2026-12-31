@@ -55,6 +55,8 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['RPC execution restricted to authenticated', /revoke all on function public\.estimation_generate_project_takeoff\(uuid,uuid\) from public, anon/i],
   ['RPC explicitly granted to authenticated', /grant execute on function public\.estimation_generate_project_takeoff\(uuid,uuid\) to authenticated/i],
   ['calculator configuration size guards', /octet_length\(new\.input_schema::text\)>65536[\s\S]*octet_length\(new\.outputs::text\)>262144[\s\S]*octet_length\(new\.evidence_refs::text\)>16384/i],
+  ['calculator evidence references must be typed strings', /Calculator evidence references must be non-empty strings/i],
+  ['calculator min and max values must be numeric', /Minimum for calculator input % must be numeric[\\s\\S]*Maximum for calculator input % must be numeric/i],
   ['input-schema and output size trigger', /create trigger estimation_calculator_input_schema_guard[\s\S]*before insert or update of input_schema, outputs, evidence_refs/i],
   ['source allowlist enforced', /Unsupported calculator measurement source/i],
   ['legacy duplicate profiles fail migration preflight', /Duplicate active calculator profiles exist/i],
