@@ -577,7 +577,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       let calculationInputs: Row;
       try { calculationInputs = JSON.parse(measurementCalculationInputs || '{}'); } catch { throw new Error('Calculator inputs must be valid JSON.'); }
       if (!calculationInputs || typeof calculationInputs !== 'object' || Array.isArray(calculationInputs)) throw new Error('Calculator inputs must be a JSON object.');
-      if (JSON.stringify(calculationInputs).length > 65536) throw new Error('Calculator inputs must not exceed 64 KB.');
+      if (new TextEncoder().encode(JSON.stringify(calculationInputs)).byteLength > 65536) throw new Error('Calculator inputs must not exceed 64 KB.');
       if (!Number.isFinite(gross) || gross < 0) throw new Error('Gross quantity must be a non-negative number.');
       if (!Number.isFinite(excluded) || excluded < 0 || excluded > gross) throw new Error('Excluded quantity must be between zero and the gross quantity.');
       if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10000) throw new Error('Repeat count must be a whole number between 1 and 10,000.');
