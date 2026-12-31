@@ -117,6 +117,110 @@ create index if not exists estimation_takeoff_items_measurement_idx
 create index if not exists estimation_takeoff_boq_lines_run_idx
   on public.estimation_takeoff_boq_lines(company_id,run_id,output_type);
 
+-- Calculator inputs are declarative. Validate measurement bindings when a version is
+-- first written so an invalid source cannot proceed to the approval queue.
+create or replace function public.estimation_guard_calculator_input_schema()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $guard$
+declare
+  v_field jsonb;
+  v_key text;
+  v_type text;
+  v_source text;
+  v_default_type text;
+  v_min numeric;
+  v_max numeric;
+  v_seen jsonb := '{}'::jsonb;
+begin
+  if jsonb_typeof(new.input_schema) is distinct from 'array'
+     or jsonb_array_length(new.input_schema)>100 then
+    raise exception 'Calculator input schema must be an array of no more than 100 fields';
+  end if;
+
+  for v_field in select value from jsonb_array_elements(new.input_schema)
+  loop
+    if jsonb_typeof(v_field) is distinct from 'object' then
+      raise exception 'Every calculator input schema entry must be an object';
+    end if;
+
+    v_key := trim(coalesce(v_field->>'key',''));
+    v_type := v_field->>'type';
+    if v_key='' or v_type not in ('number','string','boolean') then
+      raise exception 'Every calculator input needs a key and supported type (number, string or boolean)';
+    end if;
+    if v_seen ? v_key then
+      raise exception 'Duplicate calculator input key: %',v_key;
+    end if;
+    v_seen := v_seen || jsonb_build_object(v_key,true);
+
+    if v_field ? 'required' and jsonb_typeof(v_field->'required') is distinct from 'boolean' then
+      raise exception 'The required flag for input % must be boolean',v_key;
+    end if;
+    if v_field ? 'unit' and jsonb_typeof(v_field->'unit') is distinct from 'string' then
+      raise exception 'The unit for input % must be a string',v_key;
+    end if;
+
+    v_source := nullif(trim(v_field->>'source'),'');
+    if v_source is not null then
+      if v_source not in (
+        'measurement.gross_quantity',
+        'measurement.excluded_quantity',
+        'measurement.net_quantity',
+        'measurement.total_quantity',
+        'measurement.repeat_count',
+        'measurement.unit_of_measure',
+        'measurement.measurement_type',
+        'work_package.name',
+        'work_package.type'
+      ) and left(v_source,length('measurement.calculation_inputs.')) <> 'measurement.calculation_inputs.' then
+        raise exception 'Unsupported calculator measurement source: %',v_source;
+      end if;
+      if v_source='measurement.calculation_inputs.' then
+        raise exception 'Calculator input source must identify a calculation_inputs key';
+      end if;
+
+      if v_source in ('measurement.gross_quantity','measurement.excluded_quantity',
+                      'measurement.net_quantity','measurement.total_quantity','measurement.repeat_count')
+         and v_type <> 'number' then
+        raise exception 'Measurement quantity source % must bind to a numeric calculator input',v_source;
+      end if;
+      if v_source in ('measurement.unit_of_measure','measurement.measurement_type',
+                      'work_package.name','work_package.type')
+         and v_type <> 'string' then
+        raise exception 'Measurement source % must bind to a string calculator input',v_source;
+      end if;
+    end if;
+
+    if v_field ? 'default' then
+      v_default_type := jsonb_typeof(v_field->'default');
+      if v_default_type is distinct from v_type then
+        raise exception 'Default value for calculator input % must match its declared type',v_key;
+      end if;
+    end if;
+
+    if v_field ? 'min' or v_field ? 'max' then
+      if v_type <> 'number' then
+        raise exception 'Minimum and maximum constraints are only valid for numeric input %',v_key;
+      end if;
+      if v_field ? 'min' then v_min := (v_field->>'min')::numeric; else v_min := null; end if;
+      if v_field ? 'max' then v_max := (v_field->>'max')::numeric; else v_max := null; end if;
+      if v_min is not null and v_max is not null and v_min>v_max then
+        raise exception 'Minimum cannot exceed maximum for calculator input %',v_key;
+      end if;
+    end if;
+  end loop;
+
+  return new;
+end;
+$guard$;
+
+drop trigger if exists estimation_calculator_input_schema_guard on public.estimation_calculator_versions;
+create trigger estimation_calculator_input_schema_guard
+before insert or update of input_schema on public.estimation_calculator_versions
+for each row execute function public.estimation_guard_calculator_input_schema();
+
 alter table public.estimation_takeoff_runs enable row level security;
 alter table public.estimation_takeoff_items enable row level security;
 alter table public.estimation_takeoff_boq_lines enable row level security;
