@@ -28,6 +28,10 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['estimate ownership foreign key', /foreign key \(estimate_id,company_id\)[\s\S]*references public\.estimation_estimates\(id,company_id\)/i],
   ['measurement ownership foreign key', /foreign key \(measurement_id,company_id,estimate_id\)[\s\S]*references public\.estimation_measurements\(id,company_id,estimate_id\)/i],
   ['calculator version ownership foreign key', /foreign key \(calculator_version_id,company_id\)[\s\S]*references public\.estimation_calculator_versions\(id,company_id\)/i],
+  ['measurement selects its calculator with company and service scope', /foreign key \(calculator_id, company_id, service_id\)[\s\S]*references public\.estimation_calculators\(id, company_id, service_id\)/i],
+  ['legacy measurement backfill requires one active calculator', /having count\(\*\)=1/i],
+  ['take-off uses the selected measurement calculator', /m\.calculator_id[\s\S]*c\.id=m\.calculator_id[\s\S]*c\.service_id=m\.service_id/i],
+  ['take-off refuses measurements without a selected calculator', /m\.calculator_id is null[\s\S]*Every measured work item must select a calculator/i],
   ['company-scoped SELECT RLS', /create policy estimation_takeoff_runs_select[\s\S]*auth_has_company_id_access\(company_id\)[\s\S]*auth_has_permission\('estimation\.view'\)/i],
   ['direct table writes revoked', /revoke all on table public\.estimation_takeoff_runs from public, anon, authenticated/i],
   ['read-only client table grants', /grant select on public\.estimation_takeoff_runs to authenticated/i],
@@ -60,11 +64,6 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['calculator maximum must be numeric', /Maximum for calculator input % must be numeric/i],
   ['input-schema and output size trigger', /create trigger estimation_calculator_input_schema_guard[\s\S]*before insert or update of input_schema, outputs, evidence_refs/i],
   ['source allowlist enforced', /Unsupported calculator measurement source/i],
-  ['legacy duplicate profiles fail migration preflight', /Duplicate active calculator profiles exist/i],
-  ['race-safe partial unique index', /create unique index if not exists estimation_calculators_one_active_per_service_uidx[\s\S]*where is_active=true/i],
-  ['duplicate active calculator profiles rejected at build time', /create trigger estimation_calculator_one_active_per_service[\\s\\S]*before insert or update on public\\.estimation_calculators/i],
-  ['calculator trigger guard direct execution revoked', /revoke all on function public\\.estimation_guard_single_active_calculator\\(\\) from public, anon, authenticated/i],
-  ['legacy duplicate profiles detected at take-off time', /having count\\(c\\.id\\)>1/i],
 ];
 
 for (const [label, pattern] of requiredDatabaseContracts) {
@@ -74,6 +73,9 @@ for (const [label, pattern] of requiredDatabaseContracts) {
 const requiredUiContracts = [
   ['measurement calculator input state', "const [measurementCalculationInputs, setMeasurementCalculationInputs]"],
   ['measurement input persistence', 'calculation_inputs: calculationInputs'],
+  ['calculator profile loaded into measurement form', "supabase.from('estimation_calculators').select('id,company_id,service_id,calculator_code,name,calculator_type,is_active,active_version_id')"],
+  ['measurement saves selected calculator profile', 'calculator_id: measurementCalculatorId'],
+  ['measurement shows work method selector', 'Calculator / work method'],
   ['project take-off RPC call', "supabase.rpc('estimation_generate_project_takeoff'"],
   ['idempotent request key', 'p_request_key: crypto.randomUUID()'],
   ['generated BOQ query', "supabase.from('estimation_takeoff_boq_lines')"],
