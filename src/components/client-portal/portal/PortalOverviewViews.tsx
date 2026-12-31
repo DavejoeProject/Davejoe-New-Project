@@ -74,8 +74,8 @@ export const PortalProjectOverviewView: React.FC<{ ctx: PortalCommonContext }> =
           <div className="lg:col-span-8 space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-md bg-white/10 text-emerald-200 font-medium tracking-tight">
-                {DELIVERY_MODEL_LABELS[project.project_delivery_model || 'not_set'] ||
-                  'Residential Project'}
+                {(project.project_delivery_model ? DELIVERY_MODEL_LABELS[project.project_delivery_model] : null) ||
+                  'Delivery model not set'}
               </span>
               <span className="font-mono text-white/75">{project.project_code}</span>
               <span className="text-white/40">·</span>
