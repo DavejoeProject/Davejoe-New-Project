@@ -74,13 +74,13 @@ export const PortalProjectOverviewView: React.FC<{ ctx: PortalCommonContext }> =
           <div className="lg:col-span-8 space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-md bg-white/10 text-emerald-200 font-medium tracking-tight">
-                {DELIVERY_MODEL_LABELS[project.project_delivery_model || 'direct_residential'] ||
-                  'Residential Project'}
+                {(project.project_delivery_model ? DELIVERY_MODEL_LABELS[project.project_delivery_model] : null) ||
+                  'Delivery model not set'}
               </span>
               <span className="font-mono text-white/75">{project.project_code}</span>
               <span className="text-white/40">·</span>
               <span className="text-emerald-200 font-medium">
-                {project.client_visible_stage || 'Active Execution'}
+                {project.client_visible_stage || 'Stage not published'}
               </span>
             </div>
 
@@ -89,8 +89,7 @@ export const PortalProjectOverviewView: React.FC<{ ctx: PortalCommonContext }> =
             </h1>
 
             <p className="text-sm text-white/80 max-w-2xl leading-relaxed">
-              {project.description ||
-                'Verified finishes, room-by-room approvals, and transparent quality checkpoints from Davejoe Interiors.'}
+              {project.description || 'No client-facing project description has been published yet.'}
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-white/75">
@@ -665,12 +664,16 @@ export const PortalPortfolioView: React.FC<{ ctx: PortalCommonContext }> = ({ ct
   const [enquiryOpen, setEnquiryOpen] = useState(false);
   const [enqName, setEnqName] = useState('');
   const [enqLocation, setEnqLocation] = useState('');
-  const [enqType, setEnqType] = useState('Residential');
+  const [enqType, setEnqType] = useState('');
   const [enqScope, setEnqScope] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmitEnquiry = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!enqName.trim() || !enqLocation.trim() || !enqType || !enqScope.trim()) {
+      onError('Enter the new project name, location, project type and scope before submitting.');
+      return;
+    }
     if (!bundle.project.client_id) {
       onError('Client account linkage is required before submitting a new project enquiry.');
       return;
@@ -691,6 +694,7 @@ export const PortalPortfolioView: React.FC<{ ctx: PortalCommonContext }> = ({ ct
       setEnquiryOpen(false);
       setEnqName('');
       setEnqLocation('');
+      setEnqType('');
       setEnqScope('');
       onSuccess(
         'Your linked New Project Enquiry has been submitted to Davejoe Client Services & Estimating.'
@@ -877,10 +881,12 @@ export const PortalPortfolioView: React.FC<{ ctx: PortalCommonContext }> = ({ ct
                 <div>
                   <label className="block font-semibold text-[#1d231e] mb-1">Project Category</label>
                   <select
+                    required
                     value={enqType}
                     onChange={(e) => setEnqType(e.target.value)}
                     className="w-full h-9 px-3 rounded-[9px] border border-[#d6d9ce]"
                   >
+                    <option value="">Select project category…</option>
                     <option value="Residential">Residential</option>
                     <option value="Corporate">Corporate Office / Retail</option>
                     <option value="Subcontract">Main Contractor Subcontract</option>

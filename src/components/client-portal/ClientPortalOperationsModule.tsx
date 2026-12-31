@@ -43,6 +43,7 @@ import { ClientSubmissionsReviewModule } from '../evidence/ClientSubmissionsRevi
 import { MobilisationGovernancePanel } from './MobilisationGovernancePanel';
 import { ClientFinancialManagementModule } from '../accounts/ClientFinancialManagementModule';
 import { ClientProjectPublishingCenter } from './ClientProjectPublishingCenter';
+import { ClientProjectDesignApprovalPanel } from './ClientProjectDesignApprovalPanel';
 
 export type OpsTab =
   | 'accounts'
@@ -55,6 +56,7 @@ export type OpsTab =
   | 'client-release'
   | 'client-submissions'
   | 'brief'
+  | 'design-review'
   | 'quotations'
   | 'prework'
   | 'progress'
@@ -90,6 +92,8 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
   ]);
   const canReleaseEvidence = hasPermission('evidence.release');
   const canVerifyQC = hasPermission('evidence.qc_verify');
+  // Matches project_specs_internal_write RLS: portal managers, or assigned technical/supervisor staff.
+  const canManageDesignSpecs = isPortalManager || hasRole('technical') || hasRole('supervisor');
   const canReviewSubmissions =
     hasAnyPermission(['evidence.review_client_submissions', 'evidence.qc_verify']);
   const canManageWorkPackages =
@@ -165,6 +169,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         ...(canViewMobilisationGate ? [{ id: 'mobilisation' as OpsTab, label: 'Mobilisation Gate', icon: ShieldCheck }] : []),
         ...(canViewClientFinancials ? [{ id: 'client-financials' as OpsTab, label: 'Client Invoices & Payments', icon: FileText }] : []),
         { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
+        ...(canManageDesignSpecs ? [{ id: 'design-review' as OpsTab, label: 'Design & Image Review', icon: Palette }] : []),
         { id: 'evidence-register', label: 'Evidence Register', icon: Camera },
         ...(canVerifyQC ? [{ id: 'qc-verification' as OpsTab, label: 'QC Verification', icon: CheckCircle2 }] : []),
         ...(canReleaseEvidence ? [{ id: 'client-release' as OpsTab, label: 'Client Release Queue', icon: Send }] : []),
@@ -200,6 +205,7 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         : []),
       { id: 'work-packages', label: 'Work Packages & Controls', icon: Layers },
       { id: 'brief', label: 'Brief & Colour Specs', icon: Palette },
+      ...(canManageDesignSpecs ? [{ id: 'design-review' as OpsTab, label: 'Design & Image Review', icon: Palette }] : []),
       { id: 'quotations', label: 'Quotations & Contracts', icon: FileText },
       { id: 'prework', label: 'Pre-Work QC', icon: ClipboardCheck },
       { id: 'progress', label: '5-Stage Progress', icon: Activity },
@@ -466,6 +472,15 @@ export const ClientPortalOperationsModule: React.FC<ClientPortalOperationsModule
         <ClientFinancialManagementModule
           fixedProjectId={fixedProjectId || selectedProjectId}
           onDataChanged={loadProjectBundle}
+        />
+      ) : activeTab === 'design-review' && canManageDesignSpecs && bundle ? (
+        <ClientProjectDesignApprovalPanel
+          bundle={bundle}
+          actorUserId={user?.id}
+          actorName={actorName}
+          onRefresh={loadProjectBundle}
+          onSuccess={showSuccess}
+          onError={setError}
         />
       ) : activeTab === 'work-packages' && (fixedProjectId || selectedProjectId) ? (
         <WorkPackagesControlPanel

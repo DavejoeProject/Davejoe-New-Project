@@ -29,11 +29,11 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   // Project portal settings
   const [linkedClientId, setLinkedClientId] = useState(bundle.project.client_id || '');
-  const [deliveryModel, setDeliveryModel] = useState<ProjectDeliveryModel>(
-    bundle.project.project_delivery_model || 'direct_residential'
+  const [deliveryModel, setDeliveryModel] = useState<ProjectDeliveryModel | ''>(
+    bundle.project.project_delivery_model || ''
   );
   const [visibleStage, setVisibleStage] = useState(bundle.project.client_visible_stage || '');
-  const [verifiedPct, setVerifiedPct] = useState(String(bundle.project.verified_progress_pct ?? 0));
+  const [verifiedPct, setVerifiedPct] = useState(bundle.project.verified_progress_pct == null ? '' : String(bundle.project.verified_progress_pct));
   const [contactName, setContactName] = useState(bundle.project.official_contact_name || '');
   const [contactPhone, setContactPhone] = useState(bundle.project.official_contact_phone || '');
   const [contactEmail, setContactEmail] = useState(bundle.project.official_contact_email || '');
@@ -41,19 +41,20 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   // Work package & Specification forms
   const [wpTitle, setWpTitle] = useState('');
-  const [wpScopeType, setWpScopeType] = useState<'residential_room' | 'commercial_floor' | 'commercial_zone' | 'elevation' | 'work_package'>('residential_room');
+  const [wpScopeType, setWpScopeType] = useState<'residential_room' | 'commercial_floor' | 'commercial_zone' | 'elevation' | 'work_package' | ''>('');
   const [wpFloor, setWpFloor] = useState('');
 
   const [specArea, setSpecArea] = useState('');
   const [specWorkPkgId, setSpecWorkPkgId] = useState('');
+  const [specWorkCategory, setSpecWorkCategory] = useState('');
   const [specMaterial, setSpecMaterial] = useState('');
   const [specManufacturer, setSpecManufacturer] = useState('');
   const [specColourName, setSpecColourName] = useState('');
   const [specColourCode, setSpecColourCode] = useState('');
-  const [specHex, setSpecHex] = useState('#e8e5dc');
-  const [specFinish, setSpecFinish] = useState('Silk Matt');
-  const [specPrep, setSpecPrep] = useState('Sanding, primer & 2-coat skim screeding');
-  const [specCoats, setSpecCoats] = useState('2');
+  const [specHex, setSpecHex] = useState('');
+  const [specFinish, setSpecFinish] = useState('');
+  const [specPrep, setSpecPrep] = useState('');
+  const [specCoats, setSpecCoats] = useState('');
   const [specSampleRef, setSpecSampleRef] = useState('');
   const [specNotes, setSpecNotes] = useState('');
   const [specAttachments, setSpecAttachments] = useState<MediaEvidenceItem[]>([]);
@@ -63,9 +64,9 @@ export const ClientPortalCommercialPanel: React.FC<{
   const [qTitle, setQTitle] = useState('');
   const [qScope, setQScope] = useState('');
   const [qExclusions, setQExclusions] = useState('');
-  const [qPaymentTerms, setQPaymentTerms] = useState('50% mobilisation · 30% mid-progress · 20% verified handover');
+  const [qPaymentTerms, setQPaymentTerms] = useState('');
   const [qSubtotal, setQSubtotal] = useState('');
-  const [qTax, setQTax] = useState('0');
+  const [qTax, setQTax] = useState('');
   const [qValidUntil, setQValidUntil] = useState('');
   const [qSubcontractConf, setQSubcontractConf] = useState(false);
   const [qFiles, setQFiles] = useState<MediaEvidenceItem[]>([]);
@@ -82,18 +83,28 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleSaveProjectSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!deliveryModel) {
+      onError('Select the actual project delivery model before saving the project setup.');
+      return;
+    }
+    const progressValue = verifiedPct.trim() === '' ? null : Number(verifiedPct);
+    if (progressValue !== null && (!Number.isFinite(progressValue) || progressValue < 0 || progressValue > 100)) {
+      onError('Verified project progress must be a value between 0 and 100.');
+      return;
+    }
     setSaving(true);
     try {
-      await ClientPortalService.updateProjectPortalSettings(bundle.project.id, {
+      const settings: Parameters<typeof ClientPortalService.updateProjectPortalSettings>[1] = {
         client_id: linkedClientId || null,
         project_delivery_model: deliveryModel,
         client_visible_stage: visibleStage || null,
-        verified_progress_pct: Math.max(0, Math.min(100, Number(verifiedPct || 0))),
         official_contact_name: contactName || null,
         official_contact_phone: contactPhone || null,
         official_contact_email: contactEmail || null,
         contract_reference: contractRef || null,
-      });
+      };
+      if (progressValue !== null) settings.verified_progress_pct = progressValue;
+      await ClientPortalService.updateProjectPortalSettings(bundle.project.id, settings);
       await onRefresh();
       onSuccess('Project portal settings saved.');
     } catch (err: any) {
@@ -105,6 +116,10 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleCreateWorkPackage = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!wpTitle.trim() || !wpScopeType) {
+      onError('Enter the work package title and select its actual scope type.');
+      return;
+    }
     setSaving(true);
     try {
       await ClientPortalService.createWorkPackage({
@@ -127,12 +142,17 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleCreateSpec = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!specArea.trim() || !specMaterial.trim() || !specWorkCategory) {
+      onError('Enter the actual project area and product, and select the work category for this specification.');
+      return;
+    }
     setSaving(true);
     try {
       await ClientPortalService.createSpecification({
         project_id: bundle.project.id,
         work_package_id: specWorkPkgId || null,
         area_label: specArea,
+        work_category: specWorkCategory,
         material_product: specMaterial,
         manufacturer: specManufacturer || undefined,
         colour_name: specColourName || undefined,
@@ -140,7 +160,7 @@ export const ClientPortalCommercialPanel: React.FC<{
         preview_hex: specHex || undefined,
         finish_type: specFinish || undefined,
         surface_preparation: specPrep || undefined,
-        number_of_coats: specCoats ? Number(specCoats) : null,
+        number_of_coats: specCoats.trim() ? Number(specCoats) : null,
         approved_sample_ref: specSampleRef || undefined,
         technical_notes: specNotes || undefined,
         attachments: specAttachments,
@@ -149,6 +169,7 @@ export const ClientPortalCommercialPanel: React.FC<{
         prepared_by_name: actorName,
       });
       setSpecArea('');
+      setSpecWorkCategory('');
       setSpecMaterial('');
       setSpecColourName('');
       setSpecColourCode('');
@@ -190,6 +211,16 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleCreateQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!qTitle.trim() || !qScope.trim() || qSubtotal.trim() === '' || qTax.trim() === '') {
+      onError('Enter the actual quotation title, scope, subtotal and tax amount. Enter zero explicitly when no tax applies.');
+      return;
+    }
+    const subtotalCheck = Number(qSubtotal);
+    const taxCheck = Number(qTax);
+    if (!Number.isFinite(subtotalCheck) || subtotalCheck < 0 || !Number.isFinite(taxCheck) || taxCheck < 0) {
+      onError('Quotation subtotal and tax must be valid non-negative amounts.');
+      return;
+    }
     const clientId = bundle.project.client_id || linkedClientId;
     if (!clientId) {
       onError('Link this project to a Client Account first in the Brief & Setup tab.');
@@ -197,8 +228,8 @@ export const ClientPortalCommercialPanel: React.FC<{
     }
     setSaving(true);
     try {
-      const subtotalNum = Number(qSubtotal || 0);
-      const taxNum = Number(qTax || 0);
+      const subtotalNum = Number(qSubtotal);
+      const taxNum = Number(qTax);
       const firstDoc = qFiles[0];
       await ClientPortalService.createQuotationContract({
         project_id: bundle.project.id,
@@ -222,7 +253,7 @@ export const ClientPortalCommercialPanel: React.FC<{
       setQScope('');
       setQExclusions('');
       setQSubtotal('');
-      setQTax('0');
+      setQTax('');
       setQFiles([]);
       await onRefresh();
       onSuccess('Commercial quotation/contract issued to authorized client contacts.');
@@ -331,10 +362,12 @@ export const ClientPortalCommercialPanel: React.FC<{
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Model</label>
               <select
+                required
                 value={deliveryModel}
-                onChange={(e) => setDeliveryModel(e.target.value as ProjectDeliveryModel)}
+                onChange={(e) => setDeliveryModel(e.target.value as ProjectDeliveryModel | '')}
                 className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs"
               >
+                <option value="">Select project delivery model…</option>
                 <option value="direct_residential">Direct Residential</option>
                 <option value="diaspora_remote">Diaspora / Remote Homeowner</option>
                 <option value="direct_corporate">Direct Corporate</option>
@@ -427,10 +460,12 @@ export const ClientPortalCommercialPanel: React.FC<{
               className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 text-xs"
             />
             <select
+              required
               value={wpScopeType}
               onChange={(e) => setWpScopeType(e.target.value as any)}
               className="h-9 px-3 rounded-lg border border-slate-200 text-xs"
             >
+              <option value="">Select scope type…</option>
               <option value="residential_room">Residential Room</option>
               <option value="commercial_floor">Commercial Floor</option>
               <option value="commercial_zone">Commercial Zone</option>
@@ -489,6 +524,19 @@ export const ClientPortalCommercialPanel: React.FC<{
               </select>
             </div>
             <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Work Category *</label>
+              <select required value={specWorkCategory} onChange={(e) => setSpecWorkCategory(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs">
+                <option value="">Select work category…</option>
+                <option>Painting & Interior Finishes</option>
+                <option>Flooring & Tiling</option>
+                <option>Ceiling & Wall Systems</option>
+                <option>Joinery & Furniture</option>
+                <option>Lighting & Fixtures</option>
+                <option>Other Project Specification</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Material / Product *</label>
               <input
                 type="text"
@@ -532,11 +580,12 @@ export const ClientPortalCommercialPanel: React.FC<{
               <label className="block text-xs font-semibold text-slate-700 mb-1">Ref Swatch / Finish / Coats</label>
               <div className="flex gap-1.5">
                 <input
-                  type="color"
+                  type="text"
                   value={specHex}
                   onChange={(e) => setSpecHex(e.target.value)}
-                  title="Visual reference only"
-                  className="w-9 h-9 rounded border border-slate-200 p-0.5 cursor-pointer"
+                  placeholder="Optional HEX code"
+                  title="Optional visual reference only"
+                  className="w-32 h-9 rounded border border-slate-200 px-2 text-xs"
                 />
                 <input
                   type="text"
@@ -717,6 +766,7 @@ export const ClientPortalCommercialPanel: React.FC<{
               <label className="block text-xs font-semibold text-slate-700 mb-1">VAT / Tax (NGN)</label>
               <input
                 type="number"
+                required
                 min="0"
                 step="0.01"
                 value={qTax}

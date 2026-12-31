@@ -1040,10 +1040,18 @@ export class ClientPortalService {
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    return ((data || []) as unknown as Array<ClientProjectAccess & { project?: Record<string, any> | null }>).map((row) => ({
-      ...row,
-      project: row.project ? normalizeProjectSummary(row.project) : undefined,
-    }));
+    return ((data || []) as unknown as Array<ClientProjectAccess & { project?: Record<string, any> | null; contact?: ClientContact | null }> )
+      .filter((row) => Boolean(
+        row.project &&
+        row.project.client_id === row.client_id &&
+        row.contact &&
+        row.contact.client_id === row.client_id &&
+        (!row.user_id || !row.contact.user_id || row.user_id === row.contact.user_id)
+      ))
+      .map((row) => ({
+        ...row,
+        project: row.project ? normalizeProjectSummary(row.project) : undefined,
+      }));
   }
 
   static async updateProjectAccessAuthorities(
@@ -1214,21 +1222,33 @@ export class ClientPortalService {
     const records = ((accessRes.data || []) as unknown as ClientProjectAccess[])
       .filter((r) => {
         const matchesUser = r.user_id === userId || r.contact?.user_id === userId;
-        const contactActive = r.contact ? r.contact.is_active !== false : true;
-        const portalEnabled = r.client ? r.client.portal_enabled !== false : true;
+        const dbMasked = maskedById.get(r.project_id);
+        const projectClientId = dbMasked?.client_id ? String(dbMasked.client_id) : null;
+        const linkedContactIsValid = Boolean(
+          r.contact &&
+          r.contact.is_active !== false &&
+          r.contact.client_id === r.client_id &&
+          (!r.user_id || !r.contact.user_id || r.user_id === r.contact.user_id)
+        );
+        const portalEnabled = r.client ? r.client.portal_enabled !== false : false;
         return (
           matchesUser &&
           r.is_active &&
           !r.revoked_at &&
-          contactActive &&
+          linkedContactIsValid &&
           portalEnabled &&
-          maskedById.has(r.project_id)
+          Boolean(dbMasked) &&
+          projectClientId === r.client_id
         );
       })
       .map((r) => {
         const dbMasked = maskedById.get(r.project_id)!;
         const summary = normalizeProjectSummary(dbMasked);
-        // Defense-in-depth mirror of DB-boundary financial & subcontract masking
+        // Defense-in-depth: a selected project must remain under this exact client account.
+        if (summary.client_id !== r.client_id) {
+          throw new Error('The selected project is not linked to this client account.');
+        }
+        // Mirror the database-boundary financial and subcontract masking.
         if (!canContactViewProjectFinancials(r, summary.project_delivery_model)) {
           summary.contract_value = null;
           summary.budget_amount = null;
@@ -1250,11 +1270,15 @@ export class ClientPortalService {
     projectId: string,
     options?: {
       isClientView?: boolean;
-      access?: Partial<ProjectAuthorityMatrix>;
+      access?: Partial<ClientProjectAccess>;
     }
   ): Promise<ProjectPortalBundle> {
     const isClientView = Boolean(options?.isClientView);
     const access = options?.access;
+
+    if (isClientView && (!access?.client_id || !access.is_active || access.revoked_at)) {
+      throw new Error('An active client-project access grant is required to open this project.');
+    }
 
     const clientRequestsColumns = isClientView
       ? 'id, reference_no, project_id, client_id, record_kind, category, priority, subject, description, is_confidential_management, subject_user_id, subject_person_name, attachments, submitted_by_user_id, submitted_by_contact_id, submitted_by_name, status, assigned_to_name, resolution_summary, resolved_by_name, resolved_at, created_at, updated_at'
@@ -1366,6 +1390,9 @@ export class ClientPortalService {
         throw new Error('You do not have active authorized access to this project.');
       }
       rawProjectData = maskedProjectRes.data[0] as Record<string, any>;
+      if (!access?.client_id || String(rawProjectData.client_id || '') !== access.client_id) {
+        throw new Error('This project is not linked to your authorized client account.');
+      }
     } else {
       if (projectRes.error) {
         throw new Error(sanitizeClientPortalError(projectRes.error, 'Unable to load project details.'));
@@ -1759,7 +1786,7 @@ export class ClientPortalService {
         parent_id: payload.parent_id || null,
         area_label: payload.area_label.trim(),
         floor_zone: payload.floor_zone?.trim() || null,
-        work_category: payload.work_category?.trim() || 'Painting & Interior Finishes',
+        work_category: payload.work_category?.trim() || null,
         material_product: payload.material_product.trim(),
         manufacturer: payload.manufacturer?.trim() || null,
         colour_name: payload.colour_name?.trim() || null,
@@ -1898,8 +1925,8 @@ export class ClientPortalService {
     other_contractor_observation?: string;
     recommended_correction?: string;
     scope_responsibility: PreworkSurfaceInspection['scope_responsibility'];
-    estimated_cost_impact?: number;
-    estimated_time_impact_days?: number;
+    estimated_cost_impact?: number | null;
+    estimated_time_impact_days?: number | null;
     evidence_media?: MediaEvidenceItem[];
     clearance_to_proceed?: boolean;
     clearance_notes?: string;
@@ -1925,8 +1952,8 @@ export class ClientPortalService {
         other_contractor_observation: payload.other_contractor_observation?.trim() || null,
         recommended_correction: payload.recommended_correction?.trim() || null,
         scope_responsibility: payload.scope_responsibility,
-        estimated_cost_impact: Number(payload.estimated_cost_impact || 0),
-        estimated_time_impact_days: Number(payload.estimated_time_impact_days || 0),
+        estimated_cost_impact: payload.estimated_cost_impact ?? null,
+        estimated_time_impact_days: payload.estimated_time_impact_days ?? null,
         evidence_media: payload.evidence_media || [],
         clearance_to_proceed: Boolean(payload.clearance_to_proceed),
         clearance_notes: payload.clearance_notes?.trim() || null,
@@ -2337,8 +2364,8 @@ export class ClientPortalService {
     reported_by_name?: string | null;
     rework_classification: ReworkClassification;
     proposed_correction?: string;
-    estimated_cost_impact?: number;
-    estimated_time_impact_days?: number;
+    estimated_cost_impact?: number | null;
+    estimated_time_impact_days?: number | null;
   }): Promise<SubsequentDamageIncident> {
     if (!payload.area_completion_id) {
       throw new Error('A subsequent damage incident must reference an existing Area Completion Record.');
@@ -2362,8 +2389,8 @@ export class ClientPortalService {
         liability_status: 'under_assessment',
         is_chargeable: false, // Never auto-charged without assessment & governance approval
         proposed_correction: payload.proposed_correction?.trim() || null,
-        estimated_cost_impact: Number(payload.estimated_cost_impact || 0),
-        estimated_time_impact_days: Number(payload.estimated_time_impact_days || 0),
+        estimated_cost_impact: payload.estimated_cost_impact ?? null,
+        estimated_time_impact_days: payload.estimated_time_impact_days ?? null,
         resolution_status: 'open',
         client_visible: true,
       })
