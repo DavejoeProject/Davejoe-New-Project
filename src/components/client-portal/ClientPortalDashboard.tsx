@@ -307,6 +307,13 @@ export const ClientPortalDashboard: React.FC = () => {
     [selectedProjectId, activeAccess, authorizedProjects, user]
   );
 
+  // Never display the previous project's records while another authorized project is loading.
+  useEffect(() => {
+    setBundle(null);
+    setExtendedBundle(EMPTY_EXTENDED_BUNDLE);
+    setEffectiveAuthority(null);
+  }, [selectedProjectId]);
+
   useEffect(() => {
     void refreshBundle();
   }, [refreshBundle]);
