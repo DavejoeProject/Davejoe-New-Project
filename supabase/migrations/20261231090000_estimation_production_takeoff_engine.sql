@@ -126,6 +126,7 @@ set search_path = public, pg_temp
 as $guard$
 declare
   v_field jsonb;
+  v_ref jsonb;
   v_key text;
   v_type text;
   v_source text;
@@ -161,6 +162,12 @@ begin
   if octet_length(new.evidence_refs::text)>16384 then
     raise exception 'Calculator evidence references cannot exceed 16 KB';
   end if;
+  for v_ref in select value from jsonb_array_elements(new.evidence_refs)
+  loop
+    if jsonb_typeof(v_ref) is distinct from 'string' or trim(coalesce(v_ref #>> '{}',''))='' then
+      raise exception 'Calculator evidence references must be non-empty strings';
+    end if;
+  end loop;
 
   for v_field in select value from jsonb_array_elements(new.input_schema)
   loop
@@ -173,6 +180,9 @@ begin
     if v_key='' or v_type is null or v_type not in ('number','string','boolean') then
       raise exception 'Every calculator input needs a key and supported type (number, string or boolean)';
     end if;
+    if v_key is distinct from v_field->>'key' then
+      raise exception 'Calculator input keys cannot contain leading or trailing whitespace';
+    end if;
     if v_seen ? v_key then
       raise exception 'Duplicate calculator input key: %',v_key;
     end if;
@@ -181,8 +191,8 @@ begin
     if v_field ? 'required' and jsonb_typeof(v_field->'required') is distinct from 'boolean' then
       raise exception 'The required flag for input % must be boolean',v_key;
     end if;
-    if v_field ? 'unit' and jsonb_typeof(v_field->'unit') is distinct from 'string' then
-      raise exception 'The unit for input % must be a string',v_key;
+    if v_field ? 'unit' and (jsonb_typeof(v_field->'unit') is distinct from 'string' or trim(coalesce(v_field->>'unit',''))='') then
+      raise exception 'The unit for input % must be a non-empty string',v_key;
     end if;
 
     if v_field ? 'source' and (jsonb_typeof(v_field->'source') is distinct from 'string' or trim(coalesce(v_field->>'source',''))='') then
@@ -229,6 +239,12 @@ begin
     if v_field ? 'min' or v_field ? 'max' then
       if v_type <> 'number' then
         raise exception 'Minimum and maximum constraints are only valid for numeric input %',v_key;
+      end if;
+      if v_field ? 'min' and jsonb_typeof(v_field->'min') is distinct from 'number' then
+        raise exception 'Minimum for calculator input % must be numeric',v_key;
+      end if;
+      if v_field ? 'max' and jsonb_typeof(v_field->'max') is distinct from 'number' then
+        raise exception 'Maximum for calculator input % must be numeric',v_key;
       end if;
       if v_field ? 'min' then v_min := (v_field->>'min')::numeric; else v_min := null; end if;
       if v_field ? 'max' then v_max := (v_field->>'max')::numeric; else v_max := null; end if;
