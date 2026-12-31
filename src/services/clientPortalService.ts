@@ -1786,7 +1786,7 @@ export class ClientPortalService {
         parent_id: payload.parent_id || null,
         area_label: payload.area_label.trim(),
         floor_zone: payload.floor_zone?.trim() || null,
-        work_category: payload.work_category?.trim() || 'Painting & Interior Finishes',
+        work_category: payload.work_category?.trim() || null,
         material_product: payload.material_product.trim(),
         manufacturer: payload.manufacturer?.trim() || null,
         colour_name: payload.colour_name?.trim() || null,
