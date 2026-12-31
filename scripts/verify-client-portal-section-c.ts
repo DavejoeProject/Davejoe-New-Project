@@ -623,6 +623,92 @@ assert(
 );
 
 // ============================================================================
+// SUITE 10: Project-to-Client Binding, Invitation Ownership & Image Vetting
+// ============================================================================
+const designApprovalSrc = readRepoFile('src/components/client-portal/ClientProjectDesignApprovalPanel.tsx');
+const portalOperationsSrc = readRepoFile('src/components/client-portal/ClientPortalOperationsModule.tsx');
+const portalHardeningSql = readRepoFile('supabase/migrations/20261231130000_harden_client_project_portal_scope.sql');
+const invitationOwnershipSql = readRepoFile('supabase/migrations/20261231140000_validate_client_invitation_project_ownership.sql');
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Client project access must match the project client and the active contact',
+  portalHardeningSql.includes('ap.client_id = cpa.client_id') &&
+    portalHardeningSql.includes('cc.client_id = cpa.client_id') &&
+    portalHardeningSql.includes('create trigger client_project_access_scope_guard') &&
+    portalHardeningSql.includes('Client project access client_id must match the selected project client'),
+  'RPC and BEFORE INSERT/UPDATE trigger enforce matching project, account, contact and company scope'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Invitation RPC rejects projects not owned by the selected client account',
+  invitationOwnershipSql.includes('p.client_id is distinct from p_client_id') &&
+    invitationOwnershipSql.includes('Every invited project must belong to the selected client account and company'),
+  'Server-side invitation validation checks each submitted project ID against client_id and company scope'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Client dashboard fails closed without the exact project access grant',
+  dashboardSrc.includes('accessRecords.find((r) => r.project_id === selectedProjectId) || null') &&
+    dashboardSrc.includes('activeAccess.client_id !== selectedProject.client_id') &&
+    dashboardSrc.includes('access: activeAccess'),
+  'Project switching never falls back to another client contact access record'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Portal service filters mismatched project/client/contact relationships',
+  portalServiceSrc.includes('projectClientId === r.client_id') &&
+    portalServiceSrc.includes('r.contact.client_id === r.client_id') &&
+    portalServiceSrc.includes("String(rawProjectData.client_id || '') !== access.client_id") &&
+    portalServiceSrc.includes('access?: Partial<ClientProjectAccess>'),
+  'Both portal context and project bundle require matching project, client and access data'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Invitation UI offers only projects linked to the selected client account',
+  accountsPanelSrc.includes('projects.filter((project) => project.client_id === invClientId)') &&
+    accountsPanelSrc.includes('selectedProjectsMatchClient') &&
+    accountsPanelSrc.includes('Project ↔ Client Portal Connection'),
+  'The invitation project list and quick-invite matrix are driven by real project.client_id'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'New design/image submissions require project images and create an awaiting-approval project specification',
+  designApprovalSrc.includes('EvidenceUploader') &&
+    designApprovalSrc.includes("mime_type?.startsWith('image/')") &&
+    designApprovalSrc.includes('images.length === 0') &&
+    designApprovalSrc.includes('ClientPortalService.createSpecification') &&
+    designApprovalSrc.includes("status: 'awaiting_approval'") &&
+    designApprovalSrc.includes('project_id: bundle.project.id'),
+  'Staff submit image-backed specifications against the selected project only'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Internal operations exposes project-scoped Design & Image Review and client portal renders attached specification media',
+  portalOperationsSrc.includes("id: 'design-review'") &&
+    portalOperationsSrc.includes('<ClientProjectDesignApprovalPanel') &&
+    projectInfoViewsSrc.includes('EvidenceMediaGallery items={spec.attachments || []}') &&
+    projectInfoViewsSrc.includes('cap.canApproveSpecifications'),
+  'Submitted project images render in the client specification review and use existing client approval controls'
+);
+
+assert(
+  '10. Project ↔ Client Binding',
+  'Client account country and timezone are not silently populated with assumed defaults',
+  !accountsPanelSrc.includes("setAccCountry('Nigeria')") &&
+    !accountsPanelSrc.includes("setAccTimezone('Africa/Lagos')") &&
+    !accountsPanelSrc.includes("acc.country || 'Nigeria'") &&
+    !accountsPanelSrc.includes("acc.timezone || 'Africa/Lagos'"),
+  'Unknown location and timezone remain unknown instead of being written or displayed as assumed project/client facts'
+);
+
+// ============================================================================
 // SUMMARY OUTPUT
 // ============================================================================
 let failed = 0;
