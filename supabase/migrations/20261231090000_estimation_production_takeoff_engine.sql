@@ -690,7 +690,7 @@ begin
       else
         ti.output_type || '|service:' || ti.service_id::text || '|output:' || ti.output_key || '|unit:' || ti.output_unit
     end as grouping_key,
-    case when ti.catalog_item_id is null then min(ti.service_id) else null end,
+    case when ti.catalog_item_id is null then ti.service_id else null end,
     ti.output_type,
     ti.catalog_item_id,
     coalesce(min(nullif(ti.catalog_item_snapshot->>'name','')),min(ti.output_label)),
@@ -702,6 +702,7 @@ begin
   where ti.run_id=v_run_id and ti.company_id=v_company_id
   group by
     ti.output_type,ti.catalog_item_id,ti.output_unit,
+    case when ti.catalog_item_id is null then ti.service_id else null end,
     case
       when ti.catalog_item_id is not null then
         ti.output_type || '|catalog:' || ti.catalog_item_id::text || '|unit:' || ti.output_unit
