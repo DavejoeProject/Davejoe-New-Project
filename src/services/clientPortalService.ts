@@ -1270,7 +1270,7 @@ export class ClientPortalService {
     projectId: string,
     options?: {
       isClientView?: boolean;
-      access?: Partial<ProjectAuthorityMatrix>;
+      access?: Partial<ClientProjectAccess>;
     }
   ): Promise<ProjectPortalBundle> {
     const isClientView = Boolean(options?.isClientView);
