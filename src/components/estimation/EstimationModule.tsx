@@ -128,6 +128,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [takeoffRuns, setTakeoffRuns] = useState<Row[]>([]);
   const [boqLines, setBoqLines] = useState<Row[]>([]);
   const [takeoffEstimateId, setTakeoffEstimateId] = useState('');
+  const [takeoffRequestKey, setTakeoffRequestKey] = useState('');
   const [packageType, setPackageType] = useState('building');
   const [packageName, setPackageName] = useState('');
   const [packageCode, setPackageCode] = useState('');
@@ -648,14 +649,17 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
       setError('');
       setNotice('');
       try {
+        const requestKey = takeoffRequestKey || crypto.randomUUID();
+        if (!takeoffRequestKey) setTakeoffRequestKey(requestKey);
         const { data, error: rpcError } = await supabase.rpc('estimation_generate_project_takeoff', {
           p_estimate_id: takeoffEstimateId,
-          p_request_key: crypto.randomUUID(),
+          p_request_key: requestKey,
         });
         if (rpcError) throw rpcError;
         const result = data as Row;
         if (!result?.run_id || result.status !== 'completed') throw new Error('The server did not return a completed take-off run.');
         setNotice(`Project take-off run #${result.run_number} completed: ${result.measurement_count} measurements, ${result.output_count} calculated outputs and ${result.boq_line_count} consolidated BOQ lines.`);
+        setTakeoffRequestKey('');
         await loadData(true);
       } catch (err) {
         setError(messageFor(err) || 'The project take-off could not be generated.');
@@ -921,7 +925,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </div>
                   <div className="flex min-w-[240px] flex-col gap-2">
                     <Field label="Estimate revision">
-                      <select value={takeoffEstimateId} onChange={(e) => { setTakeoffEstimateId(e.target.value); setPackageParentId(''); setMeasurementPackageId(''); }} className={inputClass}>
+                      <select value={takeoffEstimateId} onChange={(e) => { setTakeoffEstimateId(e.target.value); setTakeoffRequestKey(''); setPackageParentId(''); setMeasurementPackageId(''); }} className={inputClass}>
                         <option value="">Choose estimate</option>
                         {estimates.map((item) => <option key={item.id} value={item.id}>{item.estimate_ref} · {item.project_name || item.client_name || 'Project'} · {item.workflow_stage || item.status}</option>)}
                       </select>
