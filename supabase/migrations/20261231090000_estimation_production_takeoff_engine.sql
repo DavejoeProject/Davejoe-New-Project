@@ -143,17 +143,23 @@ begin
   if octet_length(new.input_schema::text)>65536 then
     raise exception 'Calculator input schema cannot exceed 64 KB';
   end if;
-  if jsonb_typeof(new.outputs) is distinct from 'array'
-     or jsonb_array_length(new.outputs) not between 1 and 100 then
+  if jsonb_typeof(new.outputs) is distinct from 'array' then
+    raise exception 'Calculator outputs must be a JSON array';
+  end if;
+  if jsonb_array_length(new.outputs) not between 1 and 100 then
     raise exception 'Calculator versions must define between 1 and 100 outputs';
   end if;
   if octet_length(new.outputs::text)>262144 then
     raise exception 'Calculator output definitions cannot exceed 256 KB';
   end if;
-  if jsonb_typeof(new.evidence_refs) is distinct from 'array'
-     or jsonb_array_length(new.evidence_refs)>100
-     or octet_length(new.evidence_refs::text)>16384 then
-    raise exception 'Calculator evidence references must be an array of no more than 100 entries and 16 KB';
+  if jsonb_typeof(new.evidence_refs) is distinct from 'array' then
+    raise exception 'Calculator evidence references must be a JSON array';
+  end if;
+  if jsonb_array_length(new.evidence_refs)>100 then
+    raise exception 'Calculator evidence references cannot contain more than 100 entries';
+  end if;
+  if octet_length(new.evidence_refs::text)>16384 then
+    raise exception 'Calculator evidence references cannot exceed 16 KB';
   end if;
 
   for v_field in select value from jsonb_array_elements(new.input_schema)
