@@ -34,20 +34,22 @@ create index if not exists estimation_measurements_calculator_profile_idx
 -- Backfill legacy measurements only when the service has one unambiguous active profile.
 -- Ambiguous rows remain unassigned and must be resolved by an estimator before take-off.
 update public.estimation_measurements m
-set calculator_id = candidate.calculator_id
-from (
-  select m2.id as measurement_id, min(c.id) as calculator_id
-  from public.estimation_measurements m2
-  join public.estimation_calculators c
-    on c.company_id=m2.company_id
-   and c.service_id=m2.service_id
-   and c.is_active=true
-  where m2.calculator_id is null
-    and m2.service_id is not null
-  group by m2.id
-  having count(c.id)=1
-) candidate
-where m.id=candidate.measurement_id;
+set calculator_id = (
+  select c.id
+  from public.estimation_calculators c
+  where c.company_id=m.company_id
+    and c.service_id=m.service_id
+    and c.is_active=true
+)
+where m.calculator_id is null
+  and m.service_id is not null
+  and (
+    select count(*)
+    from public.estimation_calculators c
+    where c.company_id=m.company_id
+      and c.service_id=m.service_id
+      and c.is_active=true
+  )=1;
 
 create table if not exists public.estimation_takeoff_runs (
   id uuid primary key default gen_random_uuid(),
