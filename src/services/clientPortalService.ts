@@ -1040,10 +1040,18 @@ export class ClientPortalService {
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    return ((data || []) as unknown as Array<ClientProjectAccess & { project?: Record<string, any> | null }>).map((row) => ({
-      ...row,
-      project: row.project ? normalizeProjectSummary(row.project) : undefined,
-    }));
+    return ((data || []) as unknown as Array<ClientProjectAccess & { project?: Record<string, any> | null; contact?: ClientContact | null }> )
+      .filter((row) => Boolean(
+        row.project &&
+        row.project.client_id === row.client_id &&
+        row.contact &&
+        row.contact.client_id === row.client_id &&
+        (!row.user_id || !row.contact.user_id || row.user_id === row.contact.user_id)
+      ))
+      .map((row) => ({
+        ...row,
+        project: row.project ? normalizeProjectSummary(row.project) : undefined,
+      }));
   }
 
   static async updateProjectAccessAuthorities(
@@ -1214,21 +1222,33 @@ export class ClientPortalService {
     const records = ((accessRes.data || []) as unknown as ClientProjectAccess[])
       .filter((r) => {
         const matchesUser = r.user_id === userId || r.contact?.user_id === userId;
-        const contactActive = r.contact ? r.contact.is_active !== false : true;
-        const portalEnabled = r.client ? r.client.portal_enabled !== false : true;
+        const dbMasked = maskedById.get(r.project_id);
+        const projectClientId = dbMasked?.client_id ? String(dbMasked.client_id) : null;
+        const linkedContactIsValid = Boolean(
+          r.contact &&
+          r.contact.is_active !== false &&
+          r.contact.client_id === r.client_id &&
+          (!r.user_id || !r.contact.user_id || r.user_id === r.contact.user_id)
+        );
+        const portalEnabled = r.client ? r.client.portal_enabled !== false : false;
         return (
           matchesUser &&
           r.is_active &&
           !r.revoked_at &&
-          contactActive &&
+          linkedContactIsValid &&
           portalEnabled &&
-          maskedById.has(r.project_id)
+          Boolean(dbMasked) &&
+          projectClientId === r.client_id
         );
       })
       .map((r) => {
         const dbMasked = maskedById.get(r.project_id)!;
         const summary = normalizeProjectSummary(dbMasked);
-        // Defense-in-depth mirror of DB-boundary financial & subcontract masking
+        // Defense-in-depth: a selected project must remain under this exact client account.
+        if (summary.client_id !== r.client_id) {
+          throw new Error('The selected project is not linked to this client account.');
+        }
+        // Mirror the database-boundary financial and subcontract masking.
         if (!canContactViewProjectFinancials(r, summary.project_delivery_model)) {
           summary.contract_value = null;
           summary.budget_amount = null;
@@ -1255,6 +1275,10 @@ export class ClientPortalService {
   ): Promise<ProjectPortalBundle> {
     const isClientView = Boolean(options?.isClientView);
     const access = options?.access;
+
+    if (isClientView && (!access?.client_id || !access.is_active || access.revoked_at)) {
+      throw new Error('An active client-project access grant is required to open this project.');
+    }
 
     const clientRequestsColumns = isClientView
       ? 'id, reference_no, project_id, client_id, record_kind, category, priority, subject, description, is_confidential_management, subject_user_id, subject_person_name, attachments, submitted_by_user_id, submitted_by_contact_id, submitted_by_name, status, assigned_to_name, resolution_summary, resolved_by_name, resolved_at, created_at, updated_at'
@@ -1366,6 +1390,9 @@ export class ClientPortalService {
         throw new Error('You do not have active authorized access to this project.');
       }
       rawProjectData = maskedProjectRes.data[0] as Record<string, any>;
+      if (!access?.client_id || String(rawProjectData.client_id || '') !== access.client_id) {
+        throw new Error('This project is not linked to your authorized client account.');
+      }
     } else {
       if (projectRes.error) {
         throw new Error(sanitizeClientPortalError(projectRes.error, 'Unable to load project details.'));
