@@ -391,8 +391,43 @@ create trigger estimation_takeoff_boq_lines_immutable
 before update or delete on public.estimation_takeoff_boq_lines
 for each row execute function public.estimation_guard_takeoff_snapshot();
 
+-- The selected work-method calculator is validated at the database boundary,
+-- not only by the measurement form. Existing unassigned legacy rows may remain
+-- untouched, but new measurement rows must select an active same-company/service profile.
+create or replace function public.estimation_guard_measurement_calculator()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $guard$
+begin
+  if new.calculator_id is null then
+    raise exception 'A calculator/work method must be selected for every new or reassigned measurement';
+  end if;
+
+  if not exists (
+    select 1
+    from public.estimation_calculators c
+    where c.id=new.calculator_id
+      and c.company_id=new.company_id
+      and c.service_id=new.service_id
+      and c.is_active=true
+  ) then
+    raise exception 'Selected calculator must be active and belong to the same company and service as the measurement';
+  end if;
+
+  return new;
+end;
+$guard$;
+
+drop trigger if exists estimation_measurements_calculator_guard on public.estimation_measurements;
+create trigger estimation_measurements_calculator_guard
+before insert or update of calculator_id, service_id, company_id
+on public.estimation_measurements
+for each row execute function public.estimation_guard_measurement_calculator();
+
 -- Trigger functions are not exposed as callable client RPCs.
 revoke all on function public.estimation_guard_calculator_input_schema() from public, anon, authenticated;
+revoke all on function public.estimation_guard_measurement_calculator() from public, anon, authenticated;
 revoke all on function public.estimation_guard_takeoff_run() from public, anon, authenticated;
 revoke all on function public.estimation_guard_takeoff_snapshot() from public, anon, authenticated;
 
