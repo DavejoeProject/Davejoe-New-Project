@@ -1925,8 +1925,8 @@ export class ClientPortalService {
     other_contractor_observation?: string;
     recommended_correction?: string;
     scope_responsibility: PreworkSurfaceInspection['scope_responsibility'];
-    estimated_cost_impact?: number;
-    estimated_time_impact_days?: number;
+    estimated_cost_impact?: number | null;
+    estimated_time_impact_days?: number | null;
     evidence_media?: MediaEvidenceItem[];
     clearance_to_proceed?: boolean;
     clearance_notes?: string;
@@ -1952,8 +1952,8 @@ export class ClientPortalService {
         other_contractor_observation: payload.other_contractor_observation?.trim() || null,
         recommended_correction: payload.recommended_correction?.trim() || null,
         scope_responsibility: payload.scope_responsibility,
-        estimated_cost_impact: Number(payload.estimated_cost_impact || 0),
-        estimated_time_impact_days: Number(payload.estimated_time_impact_days || 0),
+        estimated_cost_impact: payload.estimated_cost_impact ?? null,
+        estimated_time_impact_days: payload.estimated_time_impact_days ?? null,
         evidence_media: payload.evidence_media || [],
         clearance_to_proceed: Boolean(payload.clearance_to_proceed),
         clearance_notes: payload.clearance_notes?.trim() || null,
