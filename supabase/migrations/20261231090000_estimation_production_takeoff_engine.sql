@@ -708,6 +708,7 @@ begin
               and kv.company_id=v_company_id
               and kv.status='approved'
               and kv.demo_only=false
+              and ki.is_active=true
               and (ki.service_id is null or ki.service_id=v_measurement.service_id)
           ) then
             raise exception 'Calculator output "%" references unapproved or out-of-scope technical knowledge',v_output_key;
