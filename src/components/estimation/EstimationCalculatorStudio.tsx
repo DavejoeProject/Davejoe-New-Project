@@ -37,6 +37,17 @@ function dateLabel(value?: string | null) {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-NG', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function isCatalogTypeCompatible(itemType: unknown, outputType: unknown) {
+  const item = String(itemType || '');
+  const output = String(outputType || '');
+  if (output === 'material') return ['material', 'product'].includes(item);
+  if (output === 'accessory') return item === 'accessory';
+  if (output === 'consumable') return item === 'consumable';
+  if (output === 'equipment') return ['equipment', 'tool'].includes(item);
+  if (output === 'waste') return ['material', 'consumable'].includes(item);
+  return false;
+}
+
 function Status({ value }: { value?: string }) {
   const styles: Record<string,string> = {
     approved: 'border-emerald-200 bg-emerald-50 text-emerald-700',
@@ -152,8 +163,8 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
       if (!Array.isArray(parsed)) throw new Error('Output definitions must be a JSON array.');
       const selectedItem = catalogItems.find((item) => item.id === catalogItemId && item.is_active);
       const targetOutput = parsed.find((item: Row) => item?.key === outputKey);
-      if (catalogItemId && (!selectedItem || selectedItem.unit_of_measure !== targetOutput?.unit)) {
-        throw new Error('Choose an active catalogue item whose unit exactly matches this output.');
+      if (catalogItemId && (!selectedItem || selectedItem.unit_of_measure !== targetOutput?.unit || !isCatalogTypeCompatible(selectedItem.item_type, targetOutput?.output_type))) {
+        throw new Error('Choose an active catalogue item with a compatible resource type and an exact unit match for this output.');
       }
       const updated = parsed.map((item: Row) => {
         if (item?.key !== outputKey) return item;
@@ -291,6 +302,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
           const catalogItem = catalogItems.find((item) => item.id === output.catalog_item_id && item.is_active);
           if (!catalogItem) throw new Error(`Output "${output.key}" references an inactive or unavailable company catalogue item.`);
           if (catalogItem.unit_of_measure !== output.unit) throw new Error(`Output "${output.key}" unit must exactly match its linked catalogue item (${catalogItem.unit_of_measure}).`);
+          if (!isCatalogTypeCompatible(catalogItem.item_type, output.output_type)) throw new Error(`Output "${output.key}" resource type is not compatible with catalogue item type "${catalogItem.item_type}".`);
         }
         if (!demoOnly && selectedCalculator.calculator_code === 'CALC-CAT-PAINTING' &&
           ['material','accessory','consumable'].includes(output.output_type) && !output.catalog_item_id) {
@@ -493,13 +505,13 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                         <div><p className="text-xs font-semibold text-slate-800">Product and material bindings</p><p className="mt-1 text-[10px] leading-4 text-slate-500">Link each physical output to a company catalogue item with the same unit. The take-off snapshot will retain the selected product identity.</p></div>
                         {catalogItems.length === 0 && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] leading-4 text-amber-800">The company catalogue is currently empty. Add the actual paint and primer products in Brands & Products before approving this calculator.</p>}
                         {outputBindingRows.filter((item) => item.output_type !== 'labour').map((item: Row) => {
-                          const eligible = catalogItems.filter((catalogItem) => catalogItem.is_active && catalogItem.unit_of_measure === item.unit);
+                          const eligible = catalogItems.filter((catalogItem) => catalogItem.is_active && catalogItem.unit_of_measure === item.unit && isCatalogTypeCompatible(catalogItem.item_type, item.output_type));
                           const current = catalogItems.find((catalogItem) => catalogItem.id === item.catalog_item_id);
                           return <div key={item.key} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(220px,1fr)] sm:items-center">
                             <div><p className="text-xs font-semibold text-slate-700">{item.label}</p><p className="text-[10px] text-slate-500">{item.output_type} · output unit {item.unit}</p></div>
                             <select value={item.catalog_item_id || ''} onChange={(event) => setOutputCatalogBinding(item.key, event.target.value)} className={inputClass}>
                               <option value="">Unlinked quantity output</option>
-                              {current && !eligible.some((catalogItem) => catalogItem.id === current.id) && <option value={current.id}>Current link: {current.name} · inactive or unit mismatch</option>}
+                              {current && !eligible.some((catalogItem) => catalogItem.id === current.id) && <option value={current.id}>Current link: {current.name} · inactive, type or unit mismatch</option>}
                               {eligible.map((catalogItem) => <option key={catalogItem.id} value={catalogItem.id}>{catalogItem.name}{catalogItem.brand ? ` · ${catalogItem.brand}` : ''} · {catalogItem.unit_of_measure}</option>)}
                             </select>
                           </div>;
