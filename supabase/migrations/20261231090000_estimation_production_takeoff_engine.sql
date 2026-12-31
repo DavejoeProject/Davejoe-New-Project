@@ -43,6 +43,14 @@ set calculator_id = (
 )
 where m.calculator_id is null
   and m.service_id is not null
+  and exists (
+    select 1
+    from public.estimation_estimates e
+    where e.id=m.estimate_id
+      and e.company_id=m.company_id
+      and e.status in ('draft','rejected')
+      and e.workflow_stage in ('draft','rejected')
+  )
   and (
     select count(*)
     from public.estimation_calculators c
