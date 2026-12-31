@@ -111,7 +111,7 @@ export const ClientPortalDashboard: React.FC = () => {
   }, [profile, user]);
 
   const activeAccess = useMemo(
-    () => accessRecords.find((r) => r.project_id === selectedProjectId) || accessRecords[0] || null,
+    () => accessRecords.find((r) => r.project_id === selectedProjectId) || null,
     [accessRecords, selectedProjectId]
   );
 
@@ -231,8 +231,26 @@ export const ClientPortalDashboard: React.FC = () => {
 
   const refreshBundle = useCallback(
     async (options?: { silent?: boolean }) => {
-      if (!selectedProjectId) return;
+      if (!selectedProjectId) {
+        setBundle(null);
+        setExtendedBundle(EMPTY_EXTENDED_BUNDLE);
+        return;
+      }
       const silent = Boolean(options?.silent);
+      const selectedProject = authorizedProjects.find((project) => project.id === selectedProjectId);
+      if (
+        !activeAccess ||
+        !selectedProject ||
+        activeAccess.project_id !== selectedProjectId ||
+        activeAccess.client_id !== selectedProject.client_id
+      ) {
+        setBundle(null);
+        setExtendedBundle(EMPTY_EXTENDED_BUNDLE);
+        setEffectiveAuthority(null);
+        setUnauthorizedProjectBlocked(true);
+        if (!silent) setError('This project is not assigned to your authorized client account.');
+        return;
+      }
       if (!silent) {
         setBundleLoading(true);
         setError(null);
@@ -241,7 +259,7 @@ export const ClientPortalDashboard: React.FC = () => {
         const [data, authEval] = await Promise.all([
           ClientPortalService.getProjectPortalBundle(selectedProjectId, {
             isClientView: true,
-            access: activeAccess || undefined,
+            access: activeAccess,
           }),
           user
             ? CorporateAuthorityService.evaluateEffectiveAuthority(activeAccess, user.id).catch(
@@ -250,10 +268,14 @@ export const ClientPortalDashboard: React.FC = () => {
             : Promise.resolve(null),
         ]);
 
+        if (data.project.client_id !== activeAccess.client_id) {
+          throw new Error('The returned project does not match your authorized client account.');
+        }
+
         const ext = await ClientPortalWorkflowService.loadExtendedBundle(
           selectedProjectId,
-          activeAccess?.client_id || data.project.client_id,
-          activeAccess || null,
+          activeAccess.client_id,
+          activeAccess,
           data.project.project_delivery_model
         ).catch((extErr) => ({
           ...EMPTY_EXTENDED_BUNDLE,
@@ -270,7 +292,11 @@ export const ClientPortalDashboard: React.FC = () => {
         setBundle(data);
         setExtendedBundle(ext);
         setEffectiveAuthority(authEval);
+        setUnauthorizedProjectBlocked(false);
       } catch (err) {
+        setBundle(null);
+        setExtendedBundle(EMPTY_EXTENDED_BUNDLE);
+        setEffectiveAuthority(null);
         if (!silent) {
           setError(sanitizeClientPortalError(err, 'Unable to load project details.'));
         }
@@ -278,7 +304,7 @@ export const ClientPortalDashboard: React.FC = () => {
         if (!silent) setBundleLoading(false);
       }
     },
-    [selectedProjectId, activeAccess, user]
+    [selectedProjectId, activeAccess, authorizedProjects, user]
   );
 
   useEffect(() => {
