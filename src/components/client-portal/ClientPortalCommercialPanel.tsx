@@ -29,11 +29,11 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   // Project portal settings
   const [linkedClientId, setLinkedClientId] = useState(bundle.project.client_id || '');
-  const [deliveryModel, setDeliveryModel] = useState<ProjectDeliveryModel>(
-    bundle.project.project_delivery_model || 'direct_residential'
+  const [deliveryModel, setDeliveryModel] = useState<ProjectDeliveryModel | ''>(
+    bundle.project.project_delivery_model || ''
   );
   const [visibleStage, setVisibleStage] = useState(bundle.project.client_visible_stage || '');
-  const [verifiedPct, setVerifiedPct] = useState(String(bundle.project.verified_progress_pct ?? 0));
+  const [verifiedPct, setVerifiedPct] = useState(bundle.project.verified_progress_pct == null ? '' : String(bundle.project.verified_progress_pct));
   const [contactName, setContactName] = useState(bundle.project.official_contact_name || '');
   const [contactPhone, setContactPhone] = useState(bundle.project.official_contact_phone || '');
   const [contactEmail, setContactEmail] = useState(bundle.project.official_contact_email || '');
@@ -82,18 +82,28 @@ export const ClientPortalCommercialPanel: React.FC<{
 
   const handleSaveProjectSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!deliveryModel) {
+      onError('Select the actual project delivery model before saving the project setup.');
+      return;
+    }
+    const progressValue = verifiedPct.trim() === '' ? null : Number(verifiedPct);
+    if (progressValue !== null && (!Number.isFinite(progressValue) || progressValue < 0 || progressValue > 100)) {
+      onError('Verified project progress must be a value between 0 and 100.');
+      return;
+    }
     setSaving(true);
     try {
-      await ClientPortalService.updateProjectPortalSettings(bundle.project.id, {
+      const settings: Parameters<typeof ClientPortalService.updateProjectPortalSettings>[1] = {
         client_id: linkedClientId || null,
         project_delivery_model: deliveryModel,
         client_visible_stage: visibleStage || null,
-        verified_progress_pct: Math.max(0, Math.min(100, Number(verifiedPct || 0))),
         official_contact_name: contactName || null,
         official_contact_phone: contactPhone || null,
         official_contact_email: contactEmail || null,
         contract_reference: contractRef || null,
-      });
+      };
+      if (progressValue !== null) settings.verified_progress_pct = progressValue;
+      await ClientPortalService.updateProjectPortalSettings(bundle.project.id, settings);
       await onRefresh();
       onSuccess('Project portal settings saved.');
     } catch (err: any) {
@@ -345,10 +355,12 @@ export const ClientPortalCommercialPanel: React.FC<{
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Model</label>
               <select
+                required
                 value={deliveryModel}
-                onChange={(e) => setDeliveryModel(e.target.value as ProjectDeliveryModel)}
+                onChange={(e) => setDeliveryModel(e.target.value as ProjectDeliveryModel | '')}
                 className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs"
               >
+                <option value="">Select project delivery model…</option>
                 <option value="direct_residential">Direct Residential</option>
                 <option value="diaspora_remote">Diaspora / Remote Homeowner</option>
                 <option value="direct_corporate">Direct Corporate</option>
