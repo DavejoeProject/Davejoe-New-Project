@@ -95,14 +95,15 @@ for (const [label, fragment] of requiredUiContracts) {
 
 assert(
   calculatorStudio.includes('measurement.total_quantity')
+    && calculatorStudio.includes('measurement.calculation_inputs.<key>'),
+  'Calculator Studio must document supported measurement input bindings.',
+);
+
 assert(
   calculatorStudio.includes('Archive profile')
     && calculatorStudio.includes('Activate profile')
     && calculatorStudio.includes(".eq('company_id', companyId)"),
   'Calculator profile archive/reactivation must be company-scoped in Calculator Studio.',
-);
-    && calculatorStudio.includes('measurement.calculation_inputs.<key>'),
-  'Calculator Studio must document supported measurement input bindings.',
 );
 
 assert(
