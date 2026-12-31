@@ -130,6 +130,31 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     [selectedVersions, selectedVersionId],
   );
 
+  const setCalculatorActive = async (isActive: boolean) => {
+    if (!canConfigure || !companyId || !selectedCalculator) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const { error: updateError } = await supabase
+        .from('estimation_calculators')
+        .update({ is_active: isActive, updated_at: new Date().toISOString() })
+        .eq('id', selectedCalculator.id)
+        .eq('company_id', companyId);
+      if (updateError) throw updateError;
+      setNotice(isActive
+        ? 'Calculator profile activated. It can now be selected for new measured work.'
+        : 'Calculator profile archived. Its versions and historical take-off snapshots have been retained.');
+      await load(false);
+    } catch (updateError) {
+      setError(updateError && typeof updateError === 'object' && 'message' in updateError
+        ? String((updateError as { message: unknown }).message)
+        : String(updateError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleNewService = (serviceId: string) => {
     setNewServiceId(serviceId);
     const service = services.find((item) => item.id === serviceId);
@@ -337,7 +362,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                     return <button type="button" key={calculator.id} onClick={() => { setSelectedCalculatorId(calculator.id); setSelectedVersionId(versions.find((item) => item.calculator_id === calculator.id)?.id || ''); setTestResult(null); }} className={`w-full rounded-lg border p-3 text-left transition ${active ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-100 hover:bg-slate-50'}`}>
                       <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-slate-800">{calculator.name}</span><ChevronRight className={`h-3.5 w-3.5 ${active ? 'text-emerald-700' : 'text-slate-300'}`} /></div>
                       <p className="mt-1 text-[10px] text-slate-500">{service?.service_code || calculator.calculator_code} · {calculator.calculator_type.replaceAll('_',' ')}</p>
-                      <p className="mt-1 text-[10px]">{serviceHasVersion ? <span className="text-emerald-700">Configured</span> : <span className="text-amber-700">Needs calculator definition</span>}</p>
+                      <p className="mt-1 text-[10px]">{serviceHasVersion ? <span className="text-emerald-700">Configured</span> : <span className="text-amber-700">Needs calculator definition</span>} · <span className={calculator.is_active ? 'text-emerald-700' : 'text-slate-400'}>{calculator.is_active ? 'Active' : 'Archived'}</span></p>
                     </button>;
                   })}
                   {calculators.length === 0 && <p className="py-6 text-center text-xs text-slate-400">No calculator profiles found for this company.</p>}
@@ -365,8 +390,13 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                 <>
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div><h3 className="text-sm font-bold text-slate-900">{selectedCalculator.name}</h3><p className="mt-1 text-[11px] text-slate-500">{selectedCalculator.calculator_code} · {selectedService?.name || 'Service'} · {selectedCalculator.calculator_type}</p></div>
-                      <Status value={selectedVersions.find((item) => item.id === selectedCalculator.active_version_id)?.status || 'draft'} />
+                      <div><h3 className="text-sm font-bold text-slate-900">{selectedCalculator.name}</h3><p className="mt-1 text-[11px] text-slate-500">{selectedCalculator.calculator_code} · {selectedService?.name || 'Service'} · {selectedCalculator.calculator_type}</p><p className={`mt-1 text-[10px] font-semibold ${selectedCalculator.is_active ? 'text-emerald-700' : 'text-slate-500'}`}>{selectedCalculator.is_active ? 'Active profile' : 'Archived profile · read-only for new take-offs'}</p></div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Status value={selectedVersions.find((item) => item.id === selectedCalculator.active_version_id)?.status || 'draft'} />
+                        {canConfigure && <button type="button" className={secondaryButtonClass} onClick={() => void setCalculatorActive(!selectedCalculator.is_active)} disabled={saving}>
+                          {selectedCalculator.is_active ? 'Archive profile' : 'Activate profile'}
+                        </button>}
+                      </div>
                     </div>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <label className="text-[11px] font-semibold text-slate-600">Calculator version</label>
@@ -380,7 +410,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
 
                   {canConfigure && <form onSubmit={createVersion} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                     <div><h3 className="text-xs font-bold text-slate-900">Create draft calculator version</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">All outputs use the same input schema. Each output formula returns one numeric quantity. Approved formulas and technical knowledge are referenced by UUID.</p></div>
-                    <Field label="Shared input schema (JSON array)" hint='Fields use key, type (number/string/boolean), unit, required, min and max.'><textarea rows={5} value={inputSchemaText} onChange={(event) => setInputSchemaText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
+                    <Field label="Shared input schema (JSON array)" hint='Fields use key, type, unit, required, min, max and optional default. Optional source bindings: measurement.gross_quantity, measurement.excluded_quantity, measurement.net_quantity, measurement.total_quantity, measurement.repeat_count, measurement.unit_of_measure, measurement.measurement_type, work_package.name, work_package.type, or measurement.calculation_inputs.<key>. Unbound keys are read from the measurement Calculator inputs JSON.'><textarea rows={5} value={inputSchemaText} onChange={(event) => setInputSchemaText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
                     <Field label="Multiple output definitions (JSON array)" hint='Each row: key, label, output_type, unit, formula, optional catalog_item_id and knowledge_version_refs.'><textarea rows={10} value={outputsText} onChange={(event) => setOutputsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} placeholder='[{"key":"material_qty","label":"Material quantity","output_type":"material","unit":"L","formula":{"op":"input","key":"approved_material_quantity"}}]' /></Field>
                     <Field label="Technical evidence references (JSON array)" hint="Required when a version is changed from demonstration-only to production-ready."><textarea rows={2} value={evidenceRefsText} onChange={(event) => setEvidenceRefsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
                     <Field label="Technical notes"><textarea rows={2} value={technicalNotes} onChange={(event) => setTechnicalNotes(event.target.value)} className={inputClass} /></Field>
