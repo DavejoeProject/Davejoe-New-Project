@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Beaker, CheckCircle2, ChevronRight, ClipboardList, Loader2, Plus, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { parseFormulaDefinition } from '../../services/estimationFormulaEngine';
+import { getCalculatorStarterTemplate } from './calculatorStarterTemplates';
 
 type Row = Record<string, any>;
 type ServiceCalculatorStudioProps = {
@@ -125,6 +126,10 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     () => versions.filter((item) => item.calculator_id === selectedCalculatorId),
     [versions, selectedCalculatorId],
   );
+  const selectedStarterTemplate = useMemo(
+    () => getCalculatorStarterTemplate(selectedCalculator?.calculator_code),
+    [selectedCalculator],
+  );
   const selectedVersion = useMemo(
     () => selectedVersions.find((item) => item.id === selectedVersionId) || null,
     [selectedVersions, selectedVersionId],
@@ -153,6 +158,27 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     } finally {
       setSaving(false);
     }
+  };
+
+  const applyStarterTemplate = () => {
+    if (!selectedStarterTemplate) return;
+    setInputSchemaText(pretty(selectedStarterTemplate.inputSchema));
+    setOutputsText(pretty(selectedStarterTemplate.outputs));
+    setEvidenceRefsText('[]');
+    setTechnicalNotes(selectedStarterTemplate.technicalNote);
+    setDemoOnly(true);
+    setNotice('Starter template loaded as a demonstration-only draft. Replace every illustrative value with Davejoe-approved technical data before production approval.');
+    setError('');
+  };
+
+  const loadStarterSandboxFixture = () => {
+    if (!selectedStarterTemplate) return;
+    setTestName(selectedStarterTemplate.sampleName);
+    setTestInputsText(pretty(selectedStarterTemplate.sampleInputs));
+    setExpectedOutputsText(pretty(selectedStarterTemplate.sampleExpectedOutputs));
+    setTestResult(null);
+    setNotice('Illustrative sandbox fixture loaded. These arbitrary values verify arithmetic only and are not product coverage or installation standards.');
+    setError('');
   };
 
   const handleNewService = (serviceId: string) => {
@@ -359,7 +385,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                     const service = services.find((item) => item.id === calculator.service_id);
                     const active = selectedCalculatorId === calculator.id;
                     const serviceHasVersion = versions.some((item) => item.calculator_id === calculator.id);
-                    return <button type="button" key={calculator.id} onClick={() => { setSelectedCalculatorId(calculator.id); setSelectedVersionId(versions.find((item) => item.calculator_id === calculator.id)?.id || ''); setTestResult(null); }} className={`w-full rounded-lg border p-3 text-left transition ${active ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-100 hover:bg-slate-50'}`}>
+                    return <button type="button" key={calculator.id} onClick={() => { setSelectedCalculatorId(calculator.id); setSelectedVersionId(versions.find((item) => item.calculator_id === calculator.id)?.id || ''); setInputSchemaText('[]'); setOutputsText('[]'); setEvidenceRefsText('[]'); setTechnicalNotes(''); setDemoOnly(true); setTestInputsText('{}'); setExpectedOutputsText(''); setTestResult(null); setNotice(''); setError(''); }} className={`w-full rounded-lg border p-3 text-left transition ${active ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-100 hover:bg-slate-50'}`}>
                       <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-slate-800">{calculator.name}</span><ChevronRight className={`h-3.5 w-3.5 ${active ? 'text-emerald-700' : 'text-slate-300'}`} /></div>
                       <p className="mt-1 text-[10px] text-slate-500">{service?.service_code || calculator.calculator_code} · {calculator.calculator_type.replaceAll('_',' ')}</p>
                       <p className="mt-1 text-[10px]">{serviceHasVersion ? <span className="text-emerald-700">Configured</span> : <span className="text-amber-700">Needs calculator definition</span>} · <span className={calculator.is_active ? 'text-emerald-700' : 'text-slate-400'}>{calculator.is_active ? 'Active' : 'Archived'}</span></p>
@@ -410,6 +436,11 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
 
                   {canConfigure && <form onSubmit={createVersion} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                     <div><h3 className="text-xs font-bold text-slate-900">Create draft calculator version</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">All outputs use the same input schema. Each output formula returns one numeric quantity. Approved formulas and technical knowledge are referenced by UUID.</p></div>
+                    {selectedStarterTemplate && <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold text-slate-800">Starter template · {selectedStarterTemplate.title}</p><p className="mt-1 max-w-3xl text-[10px] leading-4 text-slate-600">{selectedStarterTemplate.technicalNote}</p></div><span className="rounded bg-amber-100 px-2 py-1 text-[9px] font-bold uppercase text-amber-800">Demo only</span></div>
+                      <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondaryButtonClass} onClick={applyStarterTemplate} disabled={saving}>Load calculator structure</button><button type="button" className={secondaryButtonClass} onClick={loadStarterSandboxFixture} disabled={saving}>Load illustrative test values</button></div>
+                      <p className="mt-2 text-[10px] leading-4 text-amber-800">The template contains no assumed material coverage, wastage, board size, fixing density or labour rate. Its sandbox fixture is arbitrary arithmetic data, not a technical standard.</p>
+                    </div>}
                     <Field label="Shared input schema (JSON array)" hint='Fields use key, type, unit, required, min, max and optional default. Optional source bindings: measurement.gross_quantity, measurement.excluded_quantity, measurement.net_quantity, measurement.total_quantity, measurement.repeat_count, measurement.unit_of_measure, measurement.measurement_type, work_package.name, work_package.type, or measurement.calculation_inputs.<key>. Unbound keys are read from the measurement Calculator inputs JSON.'><textarea rows={5} value={inputSchemaText} onChange={(event) => setInputSchemaText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
                     <Field label="Multiple output definitions (JSON array)" hint='Each row: key, label, output_type, unit, formula, optional catalog_item_id and knowledge_version_refs.'><textarea rows={10} value={outputsText} onChange={(event) => setOutputsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} placeholder='[{"key":"material_qty","label":"Material quantity","output_type":"material","unit":"L","formula":{"op":"input","key":"approved_material_quantity"}}]' /></Field>
                     <Field label="Technical evidence references (JSON array)" hint="Required when a version is changed from demonstration-only to production-ready."><textarea rows={2} value={evidenceRefsText} onChange={(event) => setEvidenceRefsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
