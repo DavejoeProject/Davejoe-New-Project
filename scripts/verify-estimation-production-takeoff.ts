@@ -31,6 +31,7 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['take-off item calculator is service and company scoped', /foreign key \(calculator_id,company_id,service_id\)[\s\S]*references public\.estimation_calculators\(id,company_id,service_id\)/i],
   ['measurement selects its calculator with company and service scope', /foreign key \(calculator_id, company_id, service_id\)[\s\S]*references public\.estimation_calculators\(id, company_id, service_id\)/i],
   ['legacy measurement backfill requires one unambiguous active calculator', /select count\(\*[\s\S]*\)=1/i],
+  ['legacy measurement backfill follows existing editable scope policy', /e\.status in \('draft','pending_approval','rejected'\)[\s\S]*e\.workflow_stage in \('draft','technical_review'\)/i],
   ['take-off uses the selected measurement calculator', /m\.calculator_id[\s\S]*c\.id=m\.calculator_id[\s\S]*c\.service_id=m\.service_id/i],
   ['take-off refuses measurements without a selected calculator', /m\.calculator_id is null[\s\S]*Every measured work item must select a calculator/i],
   ['company-scoped SELECT RLS', /create policy estimation_takeoff_runs_select[\s\S]*auth_has_company_id_access\(company_id\)[\s\S]*auth_has_permission\('estimation\.view'\)/i],
