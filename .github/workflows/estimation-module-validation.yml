@@ -14,11 +14,12 @@ on:
       - "scripts/verify-estimation-formula-engine.ts"
       - "scripts/verify-estimation-work-package-contract.ts"
       - "scripts/verify-estimation-production-takeoff.ts"
+      - "scripts/verify-estimation-painting-ceiling-starters.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
   push:
-    branches: [feat/configuration-driven-estimation, feat/estimation-work-packages-measurements]
+    branches: [feat/configuration-driven-estimation, feat/estimation-work-packages-measurements, feat/estimation-painting-ceiling-starters]
     paths:
       - "src/components/estimation/**"
       - "src/services/estimationFormulaEngine.ts"
@@ -30,6 +31,7 @@ on:
       - "scripts/verify-estimation-formula-engine.ts"
       - "scripts/verify-estimation-work-package-contract.ts"
       - "scripts/verify-estimation-production-takeoff.ts"
+      - "scripts/verify-estimation-painting-ceiling-starters.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
@@ -59,5 +61,7 @@ jobs:
         run: npx tsx scripts/verify-estimation-work-package-contract.ts
       - name: Production take-off contract tests
         run: npx tsx scripts/verify-estimation-production-takeoff.ts
+      - name: Painting and ceiling starter formula tests
+        run: npx tsx scripts/verify-estimation-painting-ceiling-starters.ts
       - name: Production build
         run: npm run build
