@@ -300,6 +300,18 @@ begin
   end if;
 
   if exists (
+    select m.id
+    from public.estimation_measurements m
+    join public.estimation_calculators c
+      on c.service_id=m.service_id and c.company_id=m.company_id and c.is_active=true
+    where m.company_id=v_company_id and m.estimate_id=p_estimate_id
+    group by m.id
+    having count(c.id)>1
+  ) then
+    raise exception 'A measured service has more than one active calculator profile; archive the duplicate profile before generating the BOQ';
+  end if;
+
+  if exists (
     select 1
     from public.estimation_measurements m
     where m.company_id=v_company_id and m.estimate_id=p_estimate_id
@@ -458,7 +470,7 @@ begin
       if v_output_key='' or v_output_label='' or v_output_unit='' then
         raise exception 'Every calculator output needs a key, label and unit (service "%")',v_measurement.service_name;
       end if;
-      if v_output_type not in ('material','accessory','labour','equipment','consumable','waste') then
+      if v_output_type is null or v_output_type not in ('material','accessory','labour','equipment','consumable','waste') then
         raise exception 'Calculator output "%" has an unsupported resource type',v_output_key;
       end if;
       if v_seen ? v_output_key then
@@ -480,6 +492,10 @@ begin
         where ci.id=v_catalog_item_id and ci.company_id=v_company_id and ci.is_active=true;
         if v_catalog_snapshot is null then
           raise exception 'Calculator output "%" references an inactive or unavailable company catalogue item',v_output_key;
+        end if;
+        if nullif(trim(v_catalog_snapshot->>'unit_of_measure'),'') is not null
+           and trim(v_catalog_snapshot->>'unit_of_measure') <> v_output_unit then
+          raise exception 'Calculator output "%" unit does not match its catalogue item unit',v_output_key;
         end if;
       end if;
 
