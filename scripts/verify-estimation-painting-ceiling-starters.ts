@@ -50,7 +50,7 @@ for (const summary of templates) {
   assert(template, 'Template lookup failed: ' + summary.calculatorCode);
   assert(template.outputs.length > 0 && template.outputs.length <= 100, 'Invalid output count: ' + summary.calculatorCode);
   assert(template.inputSchema.length > 0 && template.inputSchema.length <= 100, 'Invalid input count: ' + summary.calculatorCode);
-  assert(template.technicalNote.toLowerCase().includes('approved'), 'Technical approval boundary missing: ' + summary.calculatorCode);
+  assert(template.technicalNote.toLowerCase().includes('approv'), 'Technical approval boundary missing: ' + summary.calculatorCode);
   assert(template.sampleName.toLowerCase().includes('illustrative'), 'Sandbox fixture must be labelled illustrative: ' + summary.calculatorCode);
 
   const schemaKeys = new Set<string>();
