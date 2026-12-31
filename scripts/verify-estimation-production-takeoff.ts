@@ -29,7 +29,7 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['measurement ownership foreign key', /foreign key \(measurement_id,company_id,estimate_id\)[\s\S]*references public\.estimation_measurements\(id,company_id,estimate_id\)/i],
   ['calculator version ownership foreign key', /foreign key \(calculator_version_id,company_id\)[\s\S]*references public\.estimation_calculator_versions\(id,company_id\)/i],
   ['measurement selects its calculator with company and service scope', /foreign key \(calculator_id, company_id, service_id\)[\s\S]*references public\.estimation_calculators\(id, company_id, service_id\)/i],
-  ['legacy measurement backfill requires one active calculator', /having count\(\*\)=1/i],
+  ['legacy measurement backfill requires one unambiguous active calculator', /select count\(\*[\s\S]*\)=1/i],
   ['take-off uses the selected measurement calculator', /m\.calculator_id[\s\S]*c\.id=m\.calculator_id[\s\S]*c\.service_id=m\.service_id/i],
   ['take-off refuses measurements without a selected calculator', /m\.calculator_id is null[\s\S]*Every measured work item must select a calculator/i],
   ['company-scoped SELECT RLS', /create policy estimation_takeoff_runs_select[\s\S]*auth_has_company_id_access\(company_id\)[\s\S]*auth_has_permission\('estimation\.view'\)/i],
@@ -64,6 +64,9 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['calculator maximum must be numeric', /Maximum for calculator input % must be numeric/i],
   ['input-schema and output size trigger', /create trigger estimation_calculator_input_schema_guard[\s\S]*before insert or update of input_schema, outputs, evidence_refs/i],
   ['source allowlist enforced', /Unsupported calculator measurement source/i],
+  ['measurement calculator assignment is validated at write time', /create trigger estimation_measurements_calculator_guard[\s\S]*before insert or update of calculator_id, service_id, company_id/i],
+  ['measurement calculator must be active and same-service', /Selected calculator must be active and belong to the same company and service/i],
+  ['measurement trigger is not directly exposed', /revoke all on function public\.estimation_guard_measurement_calculator\(\) from public, anon, authenticated/i],
 ];
 
 for (const [label, pattern] of requiredDatabaseContracts) {
