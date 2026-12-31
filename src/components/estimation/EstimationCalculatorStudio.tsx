@@ -130,6 +130,31 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     [selectedVersions, selectedVersionId],
   );
 
+  const setCalculatorActive = async (isActive: boolean) => {
+    if (!canConfigure || !companyId || !selectedCalculator) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const { error: updateError } = await supabase
+        .from('estimation_calculators')
+        .update({ is_active: isActive, updated_at: new Date().toISOString() })
+        .eq('id', selectedCalculator.id)
+        .eq('company_id', companyId);
+      if (updateError) throw updateError;
+      setNotice(isActive
+        ? 'Calculator profile activated. Only one active calculator is allowed per service.'
+        : 'Calculator profile archived. Its versions and historical take-off snapshots have been retained.');
+      await load(false);
+    } catch (updateError) {
+      setError(updateError && typeof updateError === 'object' && 'message' in updateError
+        ? String((updateError as { message: unknown }).message)
+        : String(updateError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleNewService = (serviceId: string) => {
     setNewServiceId(serviceId);
     const service = services.find((item) => item.id === serviceId);
@@ -337,7 +362,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                     return <button type="button" key={calculator.id} onClick={() => { setSelectedCalculatorId(calculator.id); setSelectedVersionId(versions.find((item) => item.calculator_id === calculator.id)?.id || ''); setTestResult(null); }} className={`w-full rounded-lg border p-3 text-left transition ${active ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-100 hover:bg-slate-50'}`}>
                       <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-slate-800">{calculator.name}</span><ChevronRight className={`h-3.5 w-3.5 ${active ? 'text-emerald-700' : 'text-slate-300'}`} /></div>
                       <p className="mt-1 text-[10px] text-slate-500">{service?.service_code || calculator.calculator_code} · {calculator.calculator_type.replaceAll('_',' ')}</p>
-                      <p className="mt-1 text-[10px]">{serviceHasVersion ? <span className="text-emerald-700">Configured</span> : <span className="text-amber-700">Needs calculator definition</span>}</p>
+                      <p className="mt-1 text-[10px]">{serviceHasVersion ? <span className="text-emerald-700">Configured</span> : <span className="text-amber-700">Needs calculator definition</span>} · <span className={calculator.is_active ? 'text-emerald-700' : 'text-slate-400'}>{calculator.is_active ? 'Active' : 'Archived'}</span></p>
                     </button>;
                   })}
                   {calculators.length === 0 && <p className="py-6 text-center text-xs text-slate-400">No calculator profiles found for this company.</p>}
@@ -365,8 +390,13 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                 <>
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div><h3 className="text-sm font-bold text-slate-900">{selectedCalculator.name}</h3><p className="mt-1 text-[11px] text-slate-500">{selectedCalculator.calculator_code} · {selectedService?.name || 'Service'} · {selectedCalculator.calculator_type}</p></div>
-                      <Status value={selectedVersions.find((item) => item.id === selectedCalculator.active_version_id)?.status || 'draft'} />
+                      <div><h3 className="text-sm font-bold text-slate-900">{selectedCalculator.name}</h3><p className="mt-1 text-[11px] text-slate-500">{selectedCalculator.calculator_code} · {selectedService?.name || 'Service'} · {selectedCalculator.calculator_type}</p><p className={`mt-1 text-[10px] font-semibold ${selectedCalculator.is_active ? 'text-emerald-700' : 'text-slate-500'}`}>{selectedCalculator.is_active ? 'Active profile' : 'Archived profile · read-only for new take-offs'}</p></div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Status value={selectedVersions.find((item) => item.id === selectedCalculator.active_version_id)?.status || 'draft'} />
+                        {canConfigure && <button type="button" className={secondaryButtonClass} onClick={() => void setCalculatorActive(!selectedCalculator.is_active)} disabled={saving}>
+                          {selectedCalculator.is_active ? 'Archive profile' : 'Activate profile'}
+                        </button>}
+                      </div>
                     </div>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <label className="text-[11px] font-semibold text-slate-600">Calculator version</label>
