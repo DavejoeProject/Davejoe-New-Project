@@ -2364,8 +2364,8 @@ export class ClientPortalService {
     reported_by_name?: string | null;
     rework_classification: ReworkClassification;
     proposed_correction?: string;
-    estimated_cost_impact?: number;
-    estimated_time_impact_days?: number;
+    estimated_cost_impact?: number | null;
+    estimated_time_impact_days?: number | null;
   }): Promise<SubsequentDamageIncident> {
     if (!payload.area_completion_id) {
       throw new Error('A subsequent damage incident must reference an existing Area Completion Record.');
@@ -2389,8 +2389,8 @@ export class ClientPortalService {
         liability_status: 'under_assessment',
         is_chargeable: false, // Never auto-charged without assessment & governance approval
         proposed_correction: payload.proposed_correction?.trim() || null,
-        estimated_cost_impact: Number(payload.estimated_cost_impact || 0),
-        estimated_time_impact_days: Number(payload.estimated_time_impact_days || 0),
+        estimated_cost_impact: payload.estimated_cost_impact ?? null,
+        estimated_time_impact_days: payload.estimated_time_impact_days ?? null,
         resolution_status: 'open',
         client_visible: true,
       })
