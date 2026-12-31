@@ -165,7 +165,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const [catalogCode, setCatalogCode] = useState('');
   const [catalogName, setCatalogName] = useState('');
   const [catalogType, setCatalogType] = useState('material');
-  const [catalogUnit, setCatalogUnit] = useState('L');
+  const [catalogUnit, setCatalogUnit] = useState('');
   const [catalogBrand, setCatalogBrand] = useState('');
   const [catalogSpec, setCatalogSpec] = useState('{}');
   const [catalogPrice, setCatalogPrice] = useState('');
@@ -364,7 +364,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
         });
         if (priceError) throw priceError;
       }
-      setCatalogCode(''); setCatalogName(''); setCatalogBrand(''); setCatalogPrice(''); setCatalogUnit('L');
+      setCatalogCode(''); setCatalogName(''); setCatalogBrand(''); setCatalogPrice(''); setCatalogUnit('');
     }, 'Brand/product catalogue item saved.');
   };
 
