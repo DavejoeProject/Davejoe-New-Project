@@ -93,6 +93,11 @@ export const ClientPortalAccountsPanel: React.FC<{
     email: string;
   } | null>(null);
 
+  // A contact can only be invited to projects owned by the selected client account.
+  const inviteProjectOptions = invClientId
+    ? projects.filter((project) => project.client_id === invClientId)
+    : [];
+
   const openEditAccount = (acc: ClientAccount) => {
     setEditingAccountId(acc.id);
     setAccName(acc.name);
@@ -228,6 +233,17 @@ export const ClientPortalAccountsPanel: React.FC<{
       onError('Select a client account and at least one project.');
       return;
     }
+    const selectedProjectsMatchClient = invProjectIds.every((projectId) =>
+      projects.some((project) => project.id === projectId && project.client_id === invClientId)
+    );
+    if (!selectedProjectsMatchClient) {
+      onError('Every invited project must be linked to the selected client account. Refresh the project/client assignment and try again.');
+      return;
+    }
+    if (!invEmail.trim() || !invName.trim()) {
+      onError('Enter the named contact and their email address before generating access.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await ClientPortalService.createClientInvitation({
@@ -294,7 +310,24 @@ export const ClientPortalAccountsPanel: React.FC<{
   };
 
   const toggleProjectSelection = (pid: string) => {
+    if (!inviteProjectOptions.some((project) => project.id === pid)) return;
     setInvProjectIds((prev) => (prev.includes(pid) ? prev.filter((id) => id !== pid) : [...prev, pid]));
+  };
+
+  const startInvitationForProject = (project: PortalProjectSummary) => {
+    const client = accounts.find((account) => account.id === project.client_id);
+    if (!project.client_id || !client) {
+      onError('This project does not have a matching registered client account. Link the correct client to the project before inviting anyone.');
+      return;
+    }
+    setInvClientId(client.id);
+    setInvProjectIds([project.id]);
+    setInvName(client.contact_person || '');
+    setInvEmail(client.email || '');
+    setInvPhone(client.phone || '');
+    setInvDesignation('');
+    setShowInviteForm(true);
+    setGeneratedLink(null);
   };
 
   return (
@@ -535,7 +568,10 @@ export const ClientPortalAccountsPanel: React.FC<{
               <select
                 required
                 value={invClientId}
-                onChange={(e) => setInvClientId(e.target.value)}
+                onChange={(e) => {
+                  setInvClientId(e.target.value);
+                  setInvProjectIds([]);
+                }}
                 className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs"
               >
                 <option value="">Select client account...</option>
@@ -611,7 +647,7 @@ export const ClientPortalAccountsPanel: React.FC<{
               Authorized Projects * ({invProjectIds.length} selected)
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto p-2.5 rounded-lg border border-slate-200 bg-slate-50/50">
-              {projects.map((p) => {
+              {inviteProjectOptions.map((p) => {
                 const checked = invProjectIds.includes(p.id);
                 return (
                   <label
@@ -633,7 +669,15 @@ export const ClientPortalAccountsPanel: React.FC<{
                   </label>
                 );
               })}
+              {invClientId && inviteProjectOptions.length === 0 && (
+                <p className="col-span-full px-2 py-3 text-xs text-amber-700">
+                  No projects are currently linked to this client account. Assign the client to the project first; projects belonging to other accounts cannot be granted here.
+                </p>
+              )}
             </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Only projects whose registered client account matches the selection above are available to this contact.
+            </p>
           </div>
 
           {/* Authority Matrix Checkboxes */}
@@ -738,6 +782,67 @@ export const ClientPortalAccountsPanel: React.FC<{
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Explicit project-to-client linkage and portal readiness, sourced from Projects, Clients, grants and invitations. */}
+      <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-100">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Project ↔ Client Portal Connection ({projects.length})
+          </h4>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Each row is read from the actual project.client_id relationship. An account link alone does not create portal login access; a named contact must receive and accept a secure invitation.
+          </p>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {projects.map((project) => {
+            const client = accounts.find((account) => account.id === project.client_id);
+            const activeGrants = accessList.filter((grant) =>
+              grant.project_id === project.id &&
+              grant.client_id === project.client_id &&
+              grant.is_active &&
+              !grant.revoked_at &&
+              grant.contact?.is_active !== false
+            );
+            const pendingInvite = invitations.find((invitation) =>
+              invitation.client_id === project.client_id &&
+              invitation.project_ids.includes(project.id) &&
+              invitation.status === 'pending'
+            );
+            const isConnected = activeGrants.length > 0;
+            return (
+              <div key={project.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-[220px]">
+                  <p className="font-semibold text-slate-900">{project.project_code} · {project.name}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Client: {client ? (client.company_name || client.name) : 'No matching client account'}
+                    {client?.email ? ` · ${client.email}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isConnected ? (
+                    <StatusText label={`Portal connected · ${activeGrants.length} active contact(s)`} tone="emerald" />
+                  ) : pendingInvite ? (
+                    <StatusText label="Invitation pending acceptance" tone="amber" />
+                  ) : client ? (
+                    <StatusText label="Client linked · portal access not set up" tone="slate" />
+                  ) : (
+                    <StatusText label="Client link required" tone="rose" />
+                  )}
+                  {client && !isConnected && !pendingInvite && (
+                    <button type="button" onClick={() => startInvitationForProject(project)}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-semibold hover:bg-emerald-100">
+                      Invite this client
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {projects.length === 0 && (
+            <p className="px-5 py-6 text-center text-xs text-slate-400">No projects are available in this company workspace.</p>
+          )}
         </div>
       </div>
 
