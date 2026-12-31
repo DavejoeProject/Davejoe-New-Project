@@ -276,6 +276,26 @@ create trigger estimation_calculator_one_active_per_service
 before insert or update on public.estimation_calculators
 for each row execute function public.estimation_guard_single_active_calculator();
 
+-- The trigger gives a clear validation message; the partial unique index is the
+-- concurrency-safe invariant. Do not silently choose/disable a legacy duplicate.
+do $preflight$
+begin
+  if exists (
+    select 1
+    from public.estimation_calculators
+    where is_active=true
+    group by company_id,service_id
+    having count(*)>1
+  ) then
+    raise exception 'Duplicate active calculator profiles exist. Archive all but the approved profile for each service, then reapply this migration.';
+  end if;
+end;
+$preflight$;
+
+create unique index if not exists estimation_calculators_one_active_per_service_uidx
+  on public.estimation_calculators(company_id,service_id)
+  where is_active=true;
+
 alter table public.estimation_takeoff_runs enable row level security;
 alter table public.estimation_takeoff_items enable row level security;
 alter table public.estimation_takeoff_boq_lines enable row level security;
