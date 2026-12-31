@@ -112,8 +112,8 @@ create table if not exists public.estimation_takeoff_items (
     foreign key (service_id,company_id)
     references public.estimation_services(id,company_id) on delete restrict,
   constraint estimation_takeoff_items_calculator_fk
-    foreign key (calculator_id,company_id)
-    references public.estimation_calculators(id,company_id) on delete restrict,
+    foreign key (calculator_id,company_id,service_id)
+    references public.estimation_calculators(id,company_id,service_id) on delete restrict,
   constraint estimation_takeoff_items_version_fk
     foreign key (calculator_version_id,company_id)
     references public.estimation_calculator_versions(id,company_id) on delete restrict,
