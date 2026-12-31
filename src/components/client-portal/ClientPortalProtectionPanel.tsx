@@ -59,7 +59,7 @@ export const ClientPortalProtectionPanel: React.FC<{
 
   // Pre-work inspection form
   const [pwArea, setPwArea] = useState('');
-  const [pwSubstrate, setPwSubstrate] = useState('Sand-cement plaster');
+  const [pwSubstrate, setPwSubstrate] = useState('');
   const [pwCondition, setPwCondition] = useState('');
   const [pwScreeding, setPwScreeding] = useState('');
   const [pwCracks, setPwCracks] = useState(false);
@@ -69,15 +69,15 @@ export const ClientPortalProtectionPanel: React.FC<{
   const [pwObs, setPwObs] = useState('');
   const [pwCorrection, setPwCorrection] = useState('');
   const [pwResp, setPwResp] = useState<PreworkSurfaceInspection['scope_responsibility']>('under_review');
-  const [pwCost, setPwCost] = useState('0');
-  const [pwDays, setPwDays] = useState('0');
+  const [pwCost, setPwCost] = useState('');
+  const [pwDays, setPwDays] = useState('');
   const [pwMedia, setPwMedia] = useState<MediaEvidenceItem[]>([]);
 
   // 5-Stage Progress form
   const [pgTitle, setPgTitle] = useState('');
   const [pgStage, setPgStage] = useState('');
   const [pgType, setPgType] = useState<'milestone' | 'completed_activity' | 'work_in_progress' | 'upcoming_activity' | 'pending_client_decision' | 'delay' | 'technical_concern'>('work_in_progress');
-  const [pgPct, setPgPct] = useState('25');
+  const [pgPct, setPgPct] = useState('');
   const [pgSummary, setPgSummary] = useState('');
   const [pgDelay, setPgDelay] = useState('');
   const [pgMedia, setPgMedia] = useState<MediaEvidenceItem[]>([]);
@@ -87,15 +87,15 @@ export const ClientPortalProtectionPanel: React.FC<{
   const [acSpecId, setAcSpecId] = useState('');
   const [acWork, setAcWork] = useState('');
   const [acQty, setAcQty] = useState('');
-  const [acUnit, setAcUnit] = useState('sqm');
+  const [acUnit, setAcUnit] = useState('');
   const [acTeam, setAcTeam] = useState('');
   const [acMedia, setAcMedia] = useState<MediaEvidenceItem[]>([]);
   const [qcNotesMap, setQcNotesMap] = useState<Record<string, string>>({});
   const [releaseFormId, setReleaseFormId] = useState<string | null>(null);
-  const [relCondition, setRelCondition] = useState('All surfaces inspected, uniform finish verified, clean and free of defects.');
-  const [relSnags, setRelSnags] = useState('None');
+  const [relCondition, setRelCondition] = useState('');
+  const [relSnags, setRelSnags] = useState('');
   const [relReceiver, setRelReceiver] = useState('');
-  const [relProtection, setRelProtection] = useState('Floor masking & corner edge guards installed');
+  const [relProtection, setRelProtection] = useState('');
   const [relFormalHandover, setRelFormalHandover] = useState(false);
 
   // Subsequent Damage form
@@ -104,20 +104,20 @@ export const ClientPortalProtectionPanel: React.FC<{
   const [dmDesc, setDmDesc] = useState('');
   const [dmCause, setDmCause] = useState('');
   const [dmTrades, setDmTrades] = useState('');
-  const [dmClass, setDmClass] = useState<ReworkClassification>('damage_by_another_trade');
+  const [dmClass, setDmClass] = useState<ReworkClassification | ''>('');
   const [dmCorrection, setDmCorrection] = useState('');
-  const [dmCost, setDmCost] = useState('0');
-  const [dmDays, setDmDays] = useState('0');
+  const [dmCost, setDmCost] = useState('');
+  const [dmDays, setDmDays] = useState('');
   const [dmMedia, setDmMedia] = useState<MediaEvidenceItem[]>([]);
 
   // Variation form
   const [varTitle, setVarTitle] = useState('');
-  const [varClass, setVarClass] = useState<ReworkClassification>('client_requested_change');
+  const [varClass, setVarClass] = useState<ReworkClassification | ''>('');
   const [varOrigSpec, setVarOrigSpec] = useState('');
   const [varRevSpec, setVarRevSpec] = useState('');
-  const [varChargeable, setVarChargeable] = useState(true);
-  const [varCost, setVarCost] = useState('0');
-  const [varDays, setVarDays] = useState('0');
+  const [varChargeable, setVarChargeable] = useState(false);
+  const [varCost, setVarCost] = useState('');
+  const [varDays, setVarDays] = useState('');
   const [varContractType, setVarContractType] = useState<'standard' | 'pending_valuation' | 'disputed' | 'instructed_unpriced'>('standard');
   const [varSubcontractConf, setVarSubcontractConf] = useState(false);
 
@@ -127,6 +127,10 @@ export const ClientPortalProtectionPanel: React.FC<{
   // --- Handlers ---
   const handleCreatePrework = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pwArea.trim() || !pwCondition.trim()) {
+      onError('Enter the actual area and observed substrate condition before recording this inspection.');
+      return;
+    }
     setSaving(true);
     try {
       await ClientPortalService.createPreworkInspection({
@@ -144,8 +148,8 @@ export const ClientPortalProtectionPanel: React.FC<{
         other_contractor_observation: pwObs,
         recommended_correction: pwCorrection,
         scope_responsibility: pwResp,
-        estimated_cost_impact: Number(pwCost || 0),
-        estimated_time_impact_days: Number(pwDays || 0),
+        estimated_cost_impact: pwCost.trim() ? Number(pwCost) : undefined,
+        estimated_time_impact_days: pwDays.trim() ? Number(pwDays) : undefined,
         evidence_media: pwMedia,
       });
       setPwArea('');
@@ -169,6 +173,11 @@ export const ClientPortalProtectionPanel: React.FC<{
 
   const handleCreateProgress = async (e: React.FormEvent) => {
     e.preventDefault();
+    const progressValue = Number(pgPct);
+    if (!pgTitle.trim() || !pgSummary.trim() || pgPct.trim() === '' || !Number.isFinite(progressValue) || progressValue < 0 || progressValue > 100) {
+      onError('Enter the actual update title, factual summary and a measured progress value from 0 to 100.');
+      return;
+    }
     setSaving(true);
     try {
       await ClientPortalService.createProgressUpdate({
@@ -176,7 +185,7 @@ export const ClientPortalProtectionPanel: React.FC<{
         title: pgTitle,
         stage_name: pgStage || undefined,
         activity_type: pgType,
-        progress_percent: Number(pgPct || 0),
+        progress_percent: Number(pgPct),
         summary: pgSummary,
         delay_reason: pgDelay || undefined,
         media_items: pgMedia,
@@ -217,6 +226,10 @@ export const ClientPortalProtectionPanel: React.FC<{
 
   const handleCreateAreaCompletion = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!acArea.trim() || !acWork.trim() || !acUnit.trim()) {
+      onError('Enter the completed area, actual work performed and unit of measure.');
+      return;
+    }
     setSaving(true);
     try {
       const linkedSpec = bundle.specifications.find((s) => s.id === acSpecId);
@@ -304,6 +317,10 @@ export const ClientPortalProtectionPanel: React.FC<{
 
   const handleCreateDamage = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!dmClass) {
+      onError('Select the observed damage classification before submitting.');
+      return;
+    }
     const linkedArea = bundle.areaCompletions.find((a) => a.id === dmAreaCompId);
     if (!linkedArea) {
       onError('Select the verified Area Completion Record affected by subsequent damage.');
@@ -324,15 +341,15 @@ export const ClientPortalProtectionPanel: React.FC<{
         reported_by_name: actorName,
         rework_classification: dmClass,
         proposed_correction: dmCorrection,
-        estimated_cost_impact: Number(dmCost || 0),
-        estimated_time_impact_days: Number(dmDays || 0),
+        estimated_cost_impact: dmCost.trim() ? Number(dmCost) : undefined,
+        estimated_time_impact_days: dmDays.trim() ? Number(dmDays) : undefined,
       });
       setDmDesc('');
       setDmCause('');
       setDmTrades('');
       setDmCorrection('');
-      setDmCost('0');
-      setDmDays('0');
+      setDmCost('');
+      setDmDays('');
       setDmMedia([]);
       await onRefresh();
       onSuccess('Subsequent damage incident logged and linked to original area completion evidence.');
@@ -371,6 +388,10 @@ export const ClientPortalProtectionPanel: React.FC<{
 
   const handleCreateVariation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!varClass || !varDays.trim() || !Number.isFinite(Number(varDays)) || Number(varDays) < 0 || (varClass !== 'davejoe_workmanship_defect' && (!varCost.trim() || !Number.isFinite(Number(varCost)) || Number(varCost) < 0))) {
+      onError('Select a variation classification and enter the assessed cost and time impact. Use zero only when that is the actual assessed value.');
+      return;
+    }
     const isDefect = varClass === 'davejoe_workmanship_defect';
     setSaving(true);
     try {
@@ -381,8 +402,8 @@ export const ClientPortalProtectionPanel: React.FC<{
         original_spec_summary: varOrigSpec,
         revised_spec_summary: varRevSpec,
         is_chargeable: isDefect ? false : varChargeable,
-        estimated_cost: isDefect ? 0 : Number(varCost || 0),
-        time_impact_days: Number(varDays || 0),
+        estimated_cost: isDefect ? 0 : Number(varCost),
+        time_impact_days: Number(varDays),
         contract_variation_type: varContractType,
         is_subcontract_confidential: varSubcontractConf,
         requested_by: currentUserId,
@@ -391,8 +412,8 @@ export const ClientPortalProtectionPanel: React.FC<{
       setVarTitle('');
       setVarOrigSpec('');
       setVarRevSpec('');
-      setVarCost('0');
-      setVarDays('0');
+      setVarCost('');
+      setVarDays('');
       await onRefresh();
       onSuccess('Variation created at Governance Step 1 (Request Received).');
     } catch (err: any) {
@@ -637,6 +658,7 @@ export const ClientPortalProtectionPanel: React.FC<{
             </select>
             <input
               type="number"
+              required
               min={0}
               max={100}
               value={pgPct}
@@ -797,6 +819,7 @@ export const ClientPortalProtectionPanel: React.FC<{
             />
             <input
               type="text"
+              required
               value={acUnit}
               onChange={(e) => setAcUnit(e.target.value)}
               placeholder="Unit (sqm, rooms)"
@@ -931,6 +954,7 @@ export const ClientPortalProtectionPanel: React.FC<{
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <input
                       type="text"
+                      required
                       value={relReceiver}
                       onChange={(e) => setRelReceiver(e.target.value)}
                       placeholder="Receiving client / main-contractor representative *"
@@ -938,6 +962,7 @@ export const ClientPortalProtectionPanel: React.FC<{
                     />
                     <input
                       type="text"
+                      required
                       value={relSnags}
                       onChange={(e) => setRelSnags(e.target.value)}
                       placeholder="Outstanding snags at release"
@@ -946,6 +971,7 @@ export const ClientPortalProtectionPanel: React.FC<{
                   </div>
                   <input
                     type="text"
+                    required
                     value={relCondition}
                     onChange={(e) => setRelCondition(e.target.value)}
                     placeholder="Verified condition at release"
@@ -953,6 +979,7 @@ export const ClientPortalProtectionPanel: React.FC<{
                   />
                   <input
                     type="text"
+                    required
                     value={relProtection}
                     onChange={(e) => setRelProtection(e.target.value)}
                     placeholder="Protection measures & coordination notes"
@@ -1027,10 +1054,12 @@ export const ClientPortalProtectionPanel: React.FC<{
               className="h-9 px-3 rounded-lg border border-slate-200 text-xs"
             />
             <select
+              required
               value={dmClass}
-              onChange={(e) => setDmClass(e.target.value as ReworkClassification)}
+              onChange={(e) => setDmClass(e.target.value as ReworkClassification | '')}
               className="h-9 px-3 rounded-lg border border-slate-200 text-xs"
             >
+              <option value="">Select damage classification…</option>
               {(Object.keys(REWORK_CLASSIFICATION_LABELS) as ReworkClassification[]).map((k) => (
                 <option key={k} value={k}>
                   {REWORK_CLASSIFICATION_LABELS[k]}
@@ -1165,9 +1194,10 @@ export const ClientPortalProtectionPanel: React.FC<{
               className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 text-xs"
             />
             <select
+              required
               value={varClass}
               onChange={(e) => {
-                const next = e.target.value as ReworkClassification;
+                const next = e.target.value as ReworkClassification | '';
                 setVarClass(next);
                 if (next === 'davejoe_workmanship_defect') {
                   setVarChargeable(false);
@@ -1176,6 +1206,7 @@ export const ClientPortalProtectionPanel: React.FC<{
               }}
               className="h-9 px-3 rounded-lg border border-slate-200 text-xs"
             >
+              <option value="">Select variation classification…</option>
               {(Object.keys(REWORK_CLASSIFICATION_LABELS) as ReworkClassification[]).map((k) => (
                 <option key={k} value={k}>
                   {REWORK_CLASSIFICATION_LABELS[k]}
