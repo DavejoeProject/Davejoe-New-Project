@@ -889,7 +889,6 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </div>
                   <div className="flex min-w-[240px] flex-col gap-2">
                     <Field label="Estimate revision">
-                    <Field label="Estimate revision">
                       <select value={takeoffEstimateId} onChange={(e) => { setTakeoffEstimateId(e.target.value); setPackageParentId(''); setMeasurementPackageId(''); }} className={inputClass}>
                         <option value="">Choose estimate</option>
                         {estimates.map((item) => <option key={item.id} value={item.id}>{item.estimate_ref} · {item.project_name || item.client_name || 'Project'} · {item.workflow_stage || item.status}</option>)}
