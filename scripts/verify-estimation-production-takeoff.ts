@@ -80,6 +80,8 @@ const requiredUiContracts = [
   ['calculator profile loaded into measurement form', "supabase.from('estimation_calculators').select('id,company_id,service_id,calculator_code,name,calculator_type,is_active,active_version_id')"],
   ['measurement saves selected calculator profile', 'calculator_id: measurementCalculatorId'],
   ['measurement shows work method selector', 'Calculator / work method'],
+  ['editable measurement can reassign work method', 'assignMeasurementCalculator'],
+  ['work-method assignment updates calculator id', '.update({ calculator_id: calculatorId })'],
   ['project take-off RPC call', "supabase.rpc('estimation_generate_project_takeoff'"],
   ['idempotent request key', 'p_request_key: crypto.randomUUID()'],
   ['generated BOQ query', "supabase.from('estimation_takeoff_boq_lines')"],
