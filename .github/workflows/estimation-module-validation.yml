@@ -13,6 +13,7 @@ on:
       - "supabase/migrations/*estimation*.sql"
       - "scripts/verify-estimation-formula-engine.ts"
       - "scripts/verify-estimation-work-package-contract.ts"
+      - "scripts/verify-estimation-production-takeoff.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
@@ -27,6 +28,8 @@ on:
       - "src/App.tsx"
       - "supabase/migrations/*estimation*.sql"
       - "scripts/verify-estimation-formula-engine.ts"
+      - "scripts/verify-estimation-work-package-contract.ts"
+      - "scripts/verify-estimation-production-takeoff.ts"
       - ".github/workflows/estimation-module-validation.yml"
       - "package.json"
       - "package-lock.json"
@@ -54,5 +57,7 @@ jobs:
         run: npx tsx scripts/verify-estimation-formula-engine.ts
       - name: Estimation work-package and measurement contract tests
         run: npx tsx scripts/verify-estimation-work-package-contract.ts
+      - name: Production take-off contract tests
+        run: npx tsx scripts/verify-estimation-production-takeoff.ts
       - name: Production build
         run: npm run build
