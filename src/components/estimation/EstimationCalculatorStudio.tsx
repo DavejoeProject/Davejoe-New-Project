@@ -37,6 +37,17 @@ function dateLabel(value?: string | null) {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-NG', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function isCatalogTypeCompatible(itemType: unknown, outputType: unknown) {
+  const item = String(itemType || '');
+  const output = String(outputType || '');
+  if (output === 'material') return ['material', 'product'].includes(item);
+  if (output === 'accessory') return item === 'accessory';
+  if (output === 'consumable') return item === 'consumable';
+  if (output === 'equipment') return ['equipment', 'tool'].includes(item);
+  if (output === 'waste') return ['material', 'consumable'].includes(item);
+  return false;
+}
+
 function Status({ value }: { value?: string }) {
   const styles: Record<string,string> = {
     approved: 'border-emerald-200 bg-emerald-50 text-emerald-700',
@@ -57,6 +68,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
 }) => {
   const [calculators, setCalculators] = useState<Row[]>([]);
   const [versions, setVersions] = useState<Row[]>([]);
+  const [catalogItems, setCatalogItems] = useState<Row[]>([]);
   const [testRuns, setTestRuns] = useState<Row[]>([]);
   const [selectedCalculatorId, setSelectedCalculatorId] = useState('');
   const [selectedVersionId, setSelectedVersionId] = useState('');
@@ -91,16 +103,18 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     if (showSpinner) setLoading(true);
     setError('');
     try {
-      const [calculatorRes, versionRes, runRes] = await Promise.all([
+      const [calculatorRes, versionRes, runRes, catalogRes] = await Promise.all([
         supabase.from('estimation_calculators').select('*').eq('company_id', companyId).order('calculator_code'),
         supabase.from('estimation_calculator_versions').select('*').eq('company_id', companyId).order('created_at', { ascending: false }),
         supabase.from('estimation_calculator_test_runs').select('*').eq('company_id', companyId).order('run_at', { ascending: false }).limit(20),
+        supabase.from('estimation_catalog_items').select('id,item_code,item_type,name,brand,product_model,unit_of_measure,is_active').eq('company_id', companyId).order('name'),
       ]);
-      const failure = [calculatorRes, versionRes, runRes].find((result) => result.error);
+      const failure = [calculatorRes, versionRes, runRes, catalogRes].find((result) => result.error);
       if (failure?.error) throw failure.error;
       setCalculators(calculatorRes.data || []);
       setVersions(versionRes.data || []);
       setTestRuns(runRes.data || []);
+      setCatalogItems(catalogRes.data || []);
     } catch (loadError) {
       setError(loadError && typeof loadError === 'object' && 'message' in loadError
         ? String((loadError as { message: unknown }).message)
@@ -134,6 +148,39 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
     () => selectedVersions.find((item) => item.id === selectedVersionId) || null,
     [selectedVersions, selectedVersionId],
   );
+  const outputBindingRows = useMemo(() => {
+    try {
+      const parsed = JSON.parse(outputsText);
+      return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item === 'object' && typeof item.key === 'string') : [];
+    } catch {
+      return [];
+    }
+  }, [outputsText]);
+
+  const setOutputCatalogBinding = (outputKey: string, catalogItemId: string) => {
+    try {
+      const parsed = parseJson(outputsText, 'Output definitions');
+      if (!Array.isArray(parsed)) throw new Error('Output definitions must be a JSON array.');
+      const selectedItem = catalogItems.find((item) => item.id === catalogItemId && item.is_active);
+      const targetOutput = parsed.find((item: Row) => item?.key === outputKey);
+      if (catalogItemId && (!selectedItem || selectedItem.unit_of_measure !== targetOutput?.unit || !isCatalogTypeCompatible(selectedItem.item_type, targetOutput?.output_type))) {
+        throw new Error('Choose an active catalogue item with a compatible resource type and an exact unit match for this output.');
+      }
+      const updated = parsed.map((item: Row) => {
+        if (item?.key !== outputKey) return item;
+        const next = { ...item };
+        if (catalogItemId) next.catalog_item_id = catalogItemId;
+        else delete next.catalog_item_id;
+        return next;
+      });
+      setOutputsText(pretty(updated));
+      setError('');
+    } catch (bindingError) {
+      setError(bindingError && typeof bindingError === 'object' && 'message' in bindingError
+        ? String((bindingError as { message: unknown }).message)
+        : String(bindingError));
+    }
+  };
 
   const setCalculatorActive = async (isActive: boolean) => {
     if (!canConfigure || !companyId || !selectedCalculator) return;
@@ -250,6 +297,16 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
         if (output.knowledge_version_refs !== undefined &&
           (!Array.isArray(output.knowledge_version_refs) || output.knowledge_version_refs.some((id: unknown) => typeof id !== 'string'))) {
           throw new Error(`Output "${output.key}" technical references must be an array of version IDs.`);
+        }
+        if (output.catalog_item_id) {
+          const catalogItem = catalogItems.find((item) => item.id === output.catalog_item_id && item.is_active);
+          if (!catalogItem) throw new Error(`Output "${output.key}" references an inactive or unavailable company catalogue item.`);
+          if (catalogItem.unit_of_measure !== output.unit) throw new Error(`Output "${output.key}" unit must exactly match its linked catalogue item (${catalogItem.unit_of_measure}).`);
+          if (!isCatalogTypeCompatible(catalogItem.item_type, output.output_type)) throw new Error(`Output "${output.key}" resource type is not compatible with catalogue item type "${catalogItem.item_type}".`);
+        }
+        if (!demoOnly && selectedCalculator.calculator_code === 'CALC-CAT-PAINTING' &&
+          ['material','accessory','consumable'].includes(output.output_type) && !output.catalog_item_id) {
+          throw new Error(`Link the ${output.label} output to a company catalogue product before making the wall-emulsion calculator production-ready.`);
         }
       }
       const versionNumber = Math.max(0, ...versions.filter((item) => item.calculator_id === selectedCalculator.id).map((item) => Number(item.version_number) || 0)) + 1;
@@ -443,6 +500,24 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
                     </div>}
                     <Field label="Shared input schema (JSON array)" hint='Fields use key, type, unit, required, min, max and optional default. Optional source bindings: measurement.gross_quantity, measurement.excluded_quantity, measurement.net_quantity, measurement.total_quantity, measurement.repeat_count, measurement.unit_of_measure, measurement.measurement_type, work_package.name, work_package.type, or measurement.calculation_inputs.<key>. Unbound keys are read from the measurement Calculator inputs JSON.'><textarea rows={5} value={inputSchemaText} onChange={(event) => setInputSchemaText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
                     <Field label="Multiple output definitions (JSON array)" hint='Each row: key, label, output_type, unit, formula, optional catalog_item_id and knowledge_version_refs.'><textarea rows={10} value={outputsText} onChange={(event) => setOutputsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} placeholder='[{"key":"material_qty","label":"Material quantity","output_type":"material","unit":"L","formula":{"op":"input","key":"approved_material_quantity"}}]' /></Field>
+                    {outputBindingRows.some((item) => item.output_type !== 'labour') && (
+                      <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div><p className="text-xs font-semibold text-slate-800">Product and material bindings</p><p className="mt-1 text-[10px] leading-4 text-slate-500">Link each physical output to a company catalogue item with the same unit. The take-off snapshot will retain the selected product identity.</p></div>
+                        {catalogItems.length === 0 && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] leading-4 text-amber-800">The company catalogue is currently empty. Add the actual paint and primer products in Brands & Products before approving this calculator.</p>}
+                        {outputBindingRows.filter((item) => item.output_type !== 'labour').map((item: Row) => {
+                          const eligible = catalogItems.filter((catalogItem) => catalogItem.is_active && catalogItem.unit_of_measure === item.unit && isCatalogTypeCompatible(catalogItem.item_type, item.output_type));
+                          const current = catalogItems.find((catalogItem) => catalogItem.id === item.catalog_item_id);
+                          return <div key={item.key} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(220px,1fr)] sm:items-center">
+                            <div><p className="text-xs font-semibold text-slate-700">{item.label}</p><p className="text-[10px] text-slate-500">{item.output_type} · output unit {item.unit}</p></div>
+                            <select value={item.catalog_item_id || ''} onChange={(event) => setOutputCatalogBinding(item.key, event.target.value)} className={inputClass}>
+                              <option value="">Unlinked quantity output</option>
+                              {current && !eligible.some((catalogItem) => catalogItem.id === current.id) && <option value={current.id}>Current link: {current.name} · inactive, type or unit mismatch</option>}
+                              {eligible.map((catalogItem) => <option key={catalogItem.id} value={catalogItem.id}>{catalogItem.name}{catalogItem.brand ? ` · ${catalogItem.brand}` : ''} · {catalogItem.unit_of_measure}</option>)}
+                            </select>
+                          </div>;
+                        })}
+                      </div>
+                    )}
                     <Field label="Technical evidence references (JSON array)" hint="Required when a version is changed from demonstration-only to production-ready."><textarea rows={2} value={evidenceRefsText} onChange={(event) => setEvidenceRefsText(event.target.value)} className={inputClass + ' font-mono text-[11px]'} /></Field>
                     <Field label="Technical notes"><textarea rows={2} value={technicalNotes} onChange={(event) => setTechnicalNotes(event.target.value)} className={inputClass} /></Field>
                     <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" checked={demoOnly} onChange={(event) => setDemoOnly(event.target.checked)} className="mt-0.5" />Keep as DEMONSTRATION ONLY until the service inputs, outputs and source evidence are approved.</label>
