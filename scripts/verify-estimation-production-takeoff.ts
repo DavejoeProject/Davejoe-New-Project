@@ -57,6 +57,8 @@ const requiredDatabaseContracts: Array<[string, RegExp]> = [
   ['calculator configuration size guards', /octet_length\(new\.input_schema::text\)>65536[\s\S]*octet_length\(new\.outputs::text\)>262144[\s\S]*octet_length\(new\.evidence_refs::text\)>16384/i],
   ['input-schema and output size trigger', /create trigger estimation_calculator_input_schema_guard[\s\S]*before insert or update of input_schema, outputs, evidence_refs/i],
   ['source allowlist enforced', /Unsupported calculator measurement source/i],
+  ['legacy duplicate profiles fail migration preflight', /Duplicate active calculator profiles exist/i],
+  ['race-safe partial unique index', /create unique index if not exists estimation_calculators_one_active_per_service_uidx[\s\S]*where is_active=true/i],
   ['duplicate active calculator profiles rejected at build time', /create trigger estimation_calculator_one_active_per_service[\\s\\S]*before insert or update on public\\.estimation_calculators/i],
   ['calculator trigger guard direct execution revoked', /revoke all on function public\\.estimation_guard_single_active_calculator\\(\\) from public, anon, authenticated/i],
   ['legacy duplicate profiles detected at take-off time', /having count\\(c\\.id\\)>1/i],
