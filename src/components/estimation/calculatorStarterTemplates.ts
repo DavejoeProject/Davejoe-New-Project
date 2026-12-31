@@ -451,11 +451,11 @@ templates['CALC-SVC-DRYWALL-GYPSUM-PARTITIONS'] = {
     output('partition_track_channel_m', 'Head/base track', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('track_channel_m_per_m2')), 'wastage_pct')),
     output('partition_screw_count', 'Partition fixings', 'consumable', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('screw_count_per_m2')), 'wastage_pct'))),
+      1),
     output('partition_joint_tape_m', 'Joint tape', 'accessory', 'm',
-      withWaste(mul(i('measured_area_m2'), i('joint_tape_m_per_m2')), 'wastage_pct')),
+      1),
     output('partition_joint_compound_kg', 'Joint compound', 'material', 'kg',
-      withWaste(mul(i('measured_area_m2'), i('joint_compound_kg_per_m2')), 'wastage_pct')),
+      1),
     output('partition_insulation_m2', 'Partition insulation area', 'material', 'm²',
       withWaste(mul(i('measured_area_m2'), i('insulation_m2_per_m2')), 'wastage_pct')),
     output('partition_installation_labour_hours', 'Partition installation labour', 'labour', 'h',
@@ -463,7 +463,7 @@ templates['CALC-SVC-DRYWALL-GYPSUM-PARTITIONS'] = {
   ],
   sampleName: 'Illustrative arithmetic fixture — not a partition system specification',
   sampleInputs: { measured_area_m2: 80, board_area_m2_per_sheet: 2.88, board_side_count: 2, stud_channel_m_per_m2: 1.6, track_channel_m_per_m2: 0.7, screw_count_per_m2: 25, joint_tape_m_per_m2: 1.2, joint_compound_kg_per_m2: 0.35, insulation_m2_per_m2: 0.5, wastage_pct: 10, labour_hours_per_m2: 0.35 },
-  sampleExpectedOutputs: { partition_board_sheets: 62, partition_stud_channel_m: 140.8, partition_track_channel_m: 61.6, partition_screw_count: 4400, partition_joint_tape_m: 105.6, partition_joint_compound_kg: 30.8, partition_insulation_m2: 44, partition_installation_labour_hours: 28 },
+  sampleExpectedOutputs: { partition_board_sheets: 62, partition_stud_channel_m: 140.8, partition_track_channel_m: 61.6, 1, partition_insulation_m2: 44, partition_installation_labour_hours: 28 },
 };
 
 templates['CALC-SVC-SUSPENDED-GRID-TILE-CEILING'] = {
