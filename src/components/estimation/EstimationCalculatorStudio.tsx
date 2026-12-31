@@ -143,7 +143,7 @@ export const EstimationCalculatorStudio: React.FC<ServiceCalculatorStudioProps> 
         .eq('company_id', companyId);
       if (updateError) throw updateError;
       setNotice(isActive
-        ? 'Calculator profile activated. Only one active calculator is allowed per service.'
+        ? 'Calculator profile activated. It can now be selected for new measured work.'
         : 'Calculator profile archived. Its versions and historical take-off snapshots have been retained.');
       await load(false);
     } catch (updateError) {
