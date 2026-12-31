@@ -68,8 +68,8 @@ export const ClientPortalAccountsPanel: React.FC<{
   const [accContactPerson, setAccContactPerson] = useState('');
   const [accEmail, setAccEmail] = useState('');
   const [accPhone, setAccPhone] = useState('');
-  const [accCountry, setAccCountry] = useState('Nigeria');
-  const [accTimezone, setAccTimezone] = useState('Africa/Lagos');
+  const [accCountry, setAccCountry] = useState('');
+  const [accTimezone, setAccTimezone] = useState('');
   const [accAddress, setAccAddress] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -106,8 +106,8 @@ export const ClientPortalAccountsPanel: React.FC<{
     setAccContactPerson(acc.contact_person || '');
     setAccEmail(acc.email || '');
     setAccPhone(acc.phone || '');
-    setAccCountry(acc.country || 'Nigeria');
-    setAccTimezone(acc.timezone || 'Africa/Lagos');
+    setAccCountry(acc.country || '');
+    setAccTimezone(acc.timezone || '');
     setAccAddress(acc.address || '');
     setShowAccountForm(true);
   };
@@ -120,8 +120,8 @@ export const ClientPortalAccountsPanel: React.FC<{
     setAccContactPerson('');
     setAccEmail('');
     setAccPhone('');
-    setAccCountry('Nigeria');
-    setAccTimezone('Africa/Lagos');
+    setAccCountry('');
+    setAccTimezone('');
     setAccAddress('');
     setShowAccountForm(false);
   };
@@ -138,8 +138,8 @@ export const ClientPortalAccountsPanel: React.FC<{
         contact_person: accContactPerson || undefined,
         email: accEmail || undefined,
         phone: accPhone || undefined,
-        country: accCountry,
-        timezone: accTimezone,
+        country: accCountry.trim() || undefined,
+        timezone: accTimezone.trim() || undefined,
         address: accAddress || undefined,
         portal_enabled: true,
       });
@@ -760,7 +760,7 @@ export const ClientPortalAccountsPanel: React.FC<{
                     <p className="text-[11px] text-slate-400">{acc.phone || ''}</p>
                   </td>
                   <td className="py-3 px-4 text-slate-600">
-                    {acc.country || 'Nigeria'} · <span className="font-mono text-[11px]">{acc.timezone || 'Africa/Lagos'}</span>
+                    {acc.country || '—'} · <span className="font-mono text-[11px]">{acc.timezone || '—'}</span>
                   </td>
                   <td className="py-3 px-5 text-right">
                     <button
