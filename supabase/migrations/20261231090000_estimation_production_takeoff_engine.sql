@@ -147,7 +147,7 @@ begin
 
     v_key := trim(coalesce(v_field->>'key',''));
     v_type := v_field->>'type';
-    if v_key='' or v_type not in ('number','string','boolean') then
+    if v_key='' or v_type is null or v_type not in ('number','string','boolean') then
       raise exception 'Every calculator input needs a key and supported type (number, string or boolean)';
     end if;
     if v_seen ? v_key then
@@ -162,6 +162,9 @@ begin
       raise exception 'The unit for input % must be a string',v_key;
     end if;
 
+    if v_field ? 'source' and (jsonb_typeof(v_field->'source') is distinct from 'string' or trim(coalesce(v_field->>'source',''))='') then
+      raise exception 'Calculator input source for % must be a non-empty string',v_key;
+    end if;
     v_source := nullif(trim(v_field->>'source'),'');
     if v_source is not null then
       if v_source not in (
