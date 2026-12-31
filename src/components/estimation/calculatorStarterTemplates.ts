@@ -45,6 +45,7 @@ const mul = (...args: FormulaNode[]): FormulaNode => ({ op: 'multiply', args });
 const add = (...args: FormulaNode[]): FormulaNode => ({ op: 'add', args });
 const div = (...args: FormulaNode[]): FormulaNode => ({ op: 'divide', args });
 const ceil = (arg: FormulaNode): FormulaNode => ({ op: 'ceil', arg });
+const ceilStable = (arg: FormulaNode): FormulaNode => ceil({ op: 'round', arg, precision: 8 });
 const wasteFactor = (key: string): FormulaNode => add(c(1), div(i(key), c(100)));
 const withWaste = (quantity: FormulaNode, key: string): FormulaNode =>
   mul(quantity, wasteFactor(key));
@@ -315,9 +316,9 @@ templates['CALC-CAT-POP-CEILINGS'] = {
     output('furring_channel_m', 'Furring channel', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('furring_channel_m_per_m2')), 'wastage_pct')),
     output('hanger_count', 'Ceiling hanger count', 'accessory', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('hanger_count_per_m2')), 'wastage_pct'))),
+      ceilStable(withWaste(mul(i('measured_area_m2'), i('hanger_count_per_m2')), 'wastage_pct'))),
     output('screw_count', 'Ceiling screw / fixing count', 'consumable', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('screw_count_per_m2')), 'wastage_pct'))),
+      ceilStable(withWaste(mul(i('measured_area_m2'), i('screw_count_per_m2')), 'wastage_pct'))),
     output('pop_ceiling_labour_hours', 'POP ceiling installation labour', 'labour', 'h',
       mul(i('measured_area_m2'), i('labour_hours_per_m2'))),
   ],
@@ -373,7 +374,7 @@ templates['CALC-CAT-POP-CEILINGS-CORNICE'] = {
   ],
   outputs: [
     output('cornice_piece_count', 'POP cornice / moulding pieces', 'material', 'pcs',
-      ceil(withWaste(div(i('measured_length_m'), i('cornice_piece_length_m')), 'wastage_pct'))),
+      ceilStable(withWaste(div(i('measured_length_m'), i('cornice_piece_length_m')), 'wastage_pct'))),
     output('cornice_adhesive_kg', 'Cornice adhesive', 'consumable', 'kg',
       withWaste(mul(i('measured_length_m'), i('adhesive_kg_per_m')), 'wastage_pct')),
     output('cornice_installation_labour_hours', 'Cornice installation labour', 'labour', 'h',
@@ -404,13 +405,13 @@ templates['CALC-CAT-POP-CEILINGS-GYPSUM-BOARD'] = {
   ],
   outputs: [
     output('gypsum_board_sheets', 'Gypsum board sheets', 'material', 'sheets',
-      ceil(withWaste(div(mul(i('measured_area_m2'), i('board_side_count')), i('board_area_m2_per_sheet')), 'wastage_pct'))),
+      ceilStable(withWaste(div(mul(i('measured_area_m2'), i('board_side_count')), i('board_area_m2_per_sheet')), 'wastage_pct'))),
     output('gypsum_main_channel_m', 'Main ceiling channel', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('main_channel_m_per_m2')), 'wastage_pct')),
     output('gypsum_furring_channel_m', 'Furring channel', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('furring_channel_m_per_m2')), 'wastage_pct')),
     output('gypsum_screw_count', 'Gypsum board screws', 'consumable', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('screw_count_per_m2')), 'wastage_pct'))),
+      ceilStable(withWaste(mul(i('measured_area_m2'), i('screw_count_per_m2')), 'wastage_pct'))),
     output('gypsum_joint_tape_m', 'Joint tape', 'accessory', 'm',
       withWaste(mul(i('measured_area_m2'), i('joint_tape_m_per_m2')), 'wastage_pct')),
     output('gypsum_joint_compound_kg', 'Joint compound', 'material', 'kg',
@@ -445,13 +446,13 @@ templates['CALC-SVC-DRYWALL-GYPSUM-PARTITIONS'] = {
   ],
   outputs: [
     output('partition_board_sheets', 'Gypsum board sheets', 'material', 'sheets',
-      ceil(withWaste(div(mul(i('measured_area_m2'), i('board_side_count')), i('board_area_m2_per_sheet')), 'wastage_pct'))),
+      ceilStable(withWaste(div(mul(i('measured_area_m2'), i('board_side_count')), i('board_area_m2_per_sheet')), 'wastage_pct'))),
     output('partition_stud_channel_m', 'Partition stud/channel', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('stud_channel_m_per_m2')), 'wastage_pct')),
     output('partition_track_channel_m', 'Head/base track', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('track_channel_m_per_m2')), 'wastage_pct')),
     output('partition_screw_count', 'Partition fixings', 'consumable', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('board_side_count'), i('screw_count_per_m2')), 'wastage_pct'))),
+      ceilStable(withWaste(mul(i('measured_area_m2'), i('board_side_count'), i('screw_count_per_m2')), 'wastage_pct'))),
     output('partition_joint_tape_m', 'Joint tape', 'accessory', 'm',
       withWaste(mul(i('measured_area_m2'), i('board_side_count'), i('joint_tape_m_per_m2')), 'wastage_pct')),
     output('partition_joint_compound_kg', 'Joint compound', 'material', 'kg',
@@ -485,14 +486,14 @@ templates['CALC-SVC-SUSPENDED-GRID-TILE-CEILING'] = {
   ],
   outputs: [
     output('suspended_ceiling_tile_count', 'Ceiling tiles', 'material', 'pcs',
-      ceil(withWaste(div(i('measured_area_m2'), i('tile_face_area_m2_per_piece')), 'tile_wastage_pct')),
+      ceilStable(withWaste(div(i('measured_area_m2'), i('tile_face_area_m2_per_piece')), 'tile_wastage_pct')),
     ),
     output('suspended_main_runner_m', 'Main runner', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('main_runner_m_per_m2')), 'grid_component_wastage_pct')),
     output('suspended_cross_tee_m', 'Cross tee', 'material', 'm',
       withWaste(mul(i('measured_area_m2'), i('cross_tee_m_per_m2')), 'grid_component_wastage_pct')),
     output('suspended_hanger_count', 'Suspended ceiling hangers', 'accessory', 'pcs',
-      ceil(withWaste(mul(i('measured_area_m2'), i('hanger_count_per_m2')), 'grid_component_wastage_pct'))),
+      ceilStable(withWaste(mul(i('measured_area_m2'), i('hanger_count_per_m2')), 'grid_component_wastage_pct'))),
     output('suspended_wall_angle_m', 'Perimeter wall angle', 'material', 'm',
       withWaste(i('perimeter_length_m'), 'perimeter_wastage_pct')),
     output('suspended_grid_labour_hours', 'Grid/tile ceiling installation labour', 'labour', 'h',
