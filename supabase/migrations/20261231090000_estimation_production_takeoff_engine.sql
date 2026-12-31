@@ -226,6 +226,35 @@ create trigger estimation_calculator_input_schema_guard
 before insert or update of input_schema on public.estimation_calculator_versions
 for each row execute function public.estimation_guard_calculator_input_schema();
 
+-- One service must resolve to exactly one active calculator profile at run time.
+-- Old profiles may be archived/reactivated, but two active profiles for the same
+-- company/service cannot be created or re-enabled.
+create or replace function public.estimation_guard_single_active_calculator()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $guard$
+begin
+  if new.is_active and exists (
+    select 1
+    from public.estimation_calculators existing
+    where existing.company_id=new.company_id
+      and existing.service_id=new.service_id
+      and existing.is_active=true
+      and existing.id is distinct from new.id
+  ) then
+    raise exception 'Only one active calculator profile is allowed for a service; archive the existing profile first';
+  end if;
+  return new;
+end;
+$guard$;
+
+drop trigger if exists estimation_calculator_one_active_per_service on public.estimation_calculators;
+create trigger estimation_calculator_one_active_per_service
+before insert or update on public.estimation_calculators
+for each row execute function public.estimation_guard_single_active_calculator();
+
 alter table public.estimation_takeoff_runs enable row level security;
 alter table public.estimation_takeoff_items enable row level security;
 alter table public.estimation_takeoff_boq_lines enable row level security;
