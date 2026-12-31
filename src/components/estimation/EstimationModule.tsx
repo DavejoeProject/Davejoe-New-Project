@@ -277,6 +277,9 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
   const selectedMeasurements = measurements.filter((item) => item.estimate_id === takeoffEstimateId);
   const measurementCalculatorProfiles = calculatorProfiles.filter((item) => item.service_id === measurementServiceId && item.is_active);
   const selectedTakeoffEstimate = estimates.find((item) => item.id === takeoffEstimateId);
+  const canEditSelectedTakeoffScope = !!selectedTakeoffEstimate
+    && ['draft','pending_approval'].includes(selectedTakeoffEstimate.status)
+    && ['draft','technical_review'].includes(selectedTakeoffEstimate.workflow_stage || selectedTakeoffEstimate.status);
   const selectedTakeoffRun = takeoffRuns.find((item) => item.estimate_id === takeoffEstimateId && item.status === 'completed');
   const selectedBoqLines = boqLines.filter((item) => item.run_id === selectedTakeoffRun?.id);
   const canGenerateTakeoff = canCreate && !!selectedTakeoffEstimate && !selectedTakeoffEstimate.demo_only
@@ -620,8 +623,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
 
   const assignMeasurementCalculator = (measurementId: string, serviceId: string, calculatorId: string) => {
     if (!company?.id || !canEditScope || !calculatorId) return;
-    if (!selectedTakeoffEstimate || !['draft','rejected'].includes(selectedTakeoffEstimate.status)
-      || !['draft','rejected'].includes(selectedTakeoffEstimate.workflow_stage || selectedTakeoffEstimate.status)) {
+    if (!canEditSelectedTakeoffScope) {
       setError('Work methods can only be changed while an estimate revision is editable.');
       return;
     }
@@ -933,10 +935,11 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   </div>
                 </div>
                 {!takeoffEstimateId && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Create an estimate draft first, then return here to add locations and measurements.</p>}
+                {takeoffEstimateId && !canEditSelectedTakeoffScope && selectedTakeoffEstimate && <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">This estimate scope is locked at its current workflow stage. Work locations, measurements and calculator assignments can only be changed during draft or technical review.</p>}
               </div>
 
               <div className="grid gap-4 xl:grid-cols-2">
-                {canEditScope && <form onSubmit={createWorkPackage} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                {canEditSelectedTakeoffScope && <form onSubmit={createWorkPackage} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
                   <div><h3 className="text-sm font-bold text-slate-900">Add work location</h3><p className="mt-1 text-xs text-slate-500">Locations are specific to this estimate revision and cannot be moved to another estimate.</p></div>
                   <Field label="Location level">
                     <select value={packageType} onChange={(e) => setPackageType(e.target.value)} className={inputClass}>
@@ -956,7 +959,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                   <button type="submit" className={buttonClass} disabled={saving || !takeoffEstimateId}><Plus className="h-4 w-4" />Add location</button>
                 </form>}
 
-                {canEditScope && <form onSubmit={createMeasurement} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                {canEditSelectedTakeoffScope && <form onSubmit={createMeasurement} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
                   <div><h3 className="text-sm font-bold text-slate-900">Record a measurement</h3><p className="mt-1 text-xs text-slate-500">Net quantity is calculated by the database. Repeat count multiplies the net quantity to produce the total.</p></div>
                   <Field label="Work location">
                     <select required value={measurementPackageId} onChange={(e) => setMeasurementPackageId(e.target.value)} className={inputClass}>
@@ -1020,8 +1023,7 @@ export const EstimationModule: React.FC<{ onBackToDashboard?: () => void }> = ({
                       <tbody>{selectedMeasurements.map((item) => <tr key={item.id} className="border-b border-slate-50">
                         <td className="py-3"><span className="font-semibold text-slate-800">{item.name}</span><p className="mt-1 text-[10px] text-slate-400">{selectedWorkPackages.find((pkg) => pkg.id === item.work_package_id)?.name || 'Location'} · {item.measurement_type}</p></td>
                         <td className="py-3">
-                          {canEditScope && selectedTakeoffEstimate && ['draft','rejected'].includes(selectedTakeoffEstimate.status)
-                            && ['draft','rejected'].includes(selectedTakeoffEstimate.workflow_stage || selectedTakeoffEstimate.status) ? (
+                          {canEditSelectedTakeoffScope ? (
                             <select value={item.calculator_id || ''} onChange={(e) => assignMeasurementCalculator(item.id, item.service_id, e.target.value)} className="min-w-[190px] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px]">
                               {!item.calculator_id && <option value="">Assign calculator / method</option>}
                               {calculatorProfiles.filter((profile) => profile.service_id === item.service_id && (profile.is_active || profile.id === item.calculator_id)).map((profile) => <option key={profile.id} value={profile.id} disabled={!profile.is_active}>{profile.name} · {String(profile.calculator_type).replaceAll('_',' ')}{profile.is_active ? '' : ' · Archived'}</option>)}
